@@ -7,7 +7,7 @@ use pack_core::{
     client::context::{
         ClientChunkingContextOptions, get_client_chunking_context, get_client_compile_time_info,
     },
-    config::{Config, ModuleIds as ModuleIdStrategyConfig, OptionCompressType, Platform},
+    config::{Config, ModuleIds as ModuleIdStrategyConfig, OptionCompressOptions, Platform},
     emit_assets,
     library::contexts::{LibraryChunkingContextOptions, get_library_chunking_context},
     mode::Mode,
@@ -24,7 +24,7 @@ use std::{
 use tracing::{Instrument, field::Empty};
 use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{
-    Completion, Completions, FxIndexMap, NonLocalValue, OperationValue, OperationVc, ReadRef,
+    Completion, Completions, NonLocalValue, OperationValue, OperationVc, OrderedAutoMap, ReadRef,
     ResolvedVc, State, TransientInstance, TryFlatJoinIterExt, TryJoinIterExt, Vc,
 };
 use turbo_tasks_env::{EnvMap, ProcessEnv};
@@ -235,7 +235,7 @@ fn normalize_path_for_canonical_root(
 }
 
 fn extend_client_define_env_with_socket_server(
-    define_env: &mut FxIndexMap<RcStr, RcStr>,
+    define_env: &mut OrderedAutoMap<RcStr, RcStr>,
     socket_server: Option<RcStr>,
 ) {
     match socket_server {
@@ -851,6 +851,7 @@ impl Project {
             include_mergeable: *config.concatenate_modules(mode).await?,
             include_traced: is_production,
             include_binding_usage: is_production,
+            force_activated: false,
         })
     }
 }
@@ -1168,7 +1169,7 @@ impl Project {
     }
 
     #[turbo_tasks::function]
-    pub(super) fn compress(&self) -> Vc<OptionCompressType> {
+    pub(super) fn compress(&self) -> Vc<OptionCompressOptions> {
         self.config.compress()
     }
 

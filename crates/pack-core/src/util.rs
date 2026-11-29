@@ -5,12 +5,59 @@ use bincode::{Decode, Encode};
 use dunce::{canonicalize, simplified};
 use regex::Regex;
 use serde::Deserialize;
+use smallvec::{SmallVec, smallvec};
 use turbo_rcstr::RcStr;
-use turbo_tasks::Vc;
+use turbo_tasks::{ResolvedVc, Vc};
 use turbo_tasks_fs::FileSystem;
 use turbopack::{condition::ContextCondition, module_options::RuleCondition};
+use turbopack_core::chunk::EmitOption;
+use turbopack_css::emit_options::CssEmitOptions;
+use turbopack_ecmascript::emit_options::EcmascriptEmitOptions;
 
-use crate::config::Config;
+use crate::config::{Config, OptionCompressOptions};
+
+pub(crate) async fn minify_emit_options(
+    minify: bool,
+    no_mangling: Vc<bool>,
+    compress: Vc<OptionCompressOptions>,
+) -> Result<SmallVec<[ResolvedVc<Box<dyn EmitOption>>; 2]>> {
+    if !minify {
+        return Ok(SmallVec::new());
+    }
+
+    let builder = EcmascriptEmitOptions::builder();
+    let mut ecmascript = if *no_mangling.await? {
+        builder.preset_minify_no_mangle()
+    } else {
+        builder.preset_minify_optimal_size()
+    }
+    .build();
+
+    if let Some(options) = &mut ecmascript.swc_minify_options {
+        if let (Some(overrides), Some(compress)) = (*compress.await?, &mut options.compress) {
+            if let Some(passes) = overrides.passes {
+                compress.passes = usize::from(passes);
+            }
+            if let Some(sequences) = overrides.sequences {
+                compress.sequences = sequences;
+            }
+            if let Some(keep_classnames) = overrides.keep_classnames {
+                compress.keep_classnames = keep_classnames;
+            }
+            if let Some(keep_fnames) = overrides.keep_fnames {
+                compress.keep_fnames = keep_fnames;
+            }
+        } else {
+            options.compress = None;
+        }
+    }
+
+    let css = CssEmitOptions::builder().preset_minify().build();
+    Ok(smallvec![
+        ResolvedVc::upcast(ecmascript.resolved_cell()),
+        ResolvedVc::upcast(css.resolved_cell()),
+    ])
+}
 
 static WINDOWS_PATH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z]:[/\\]|^\\\\").unwrap());

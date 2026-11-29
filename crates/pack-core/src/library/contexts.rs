@@ -5,16 +5,16 @@ use turbo_tasks::Vc;
 use turbo_tasks_fs::FileSystemPath;
 use turbopack_core::{
     chunk::{
-        ChunkingContext, MangleType, MinifyType, SourceMapSourceType, UnusedReferences,
-        chunk_id_strategy::ModuleIdStrategy,
+        ChunkingContext, SourceMapSourceType, UnusedReferences, chunk_id_strategy::ModuleIdStrategy,
     },
     environment::Environment,
     module_graph::binding_usage_info::OptionBindingUsageInfo,
 };
 
 use crate::{
-    config::{Config, OptionCompressType, Platform},
+    config::{Config, OptionCompressOptions, Platform},
     mode::Mode,
+    util::minify_emit_options,
 };
 
 use super::LibraryChunkingContext;
@@ -35,7 +35,7 @@ pub struct LibraryChunkingContextOptions {
     pub environment: Vc<Environment>,
     pub module_id_strategy: Vc<ModuleIdStrategy>,
     pub no_mangling: Vc<bool>,
-    pub compress: Vc<OptionCompressType>,
+    pub compress: Vc<OptionCompressOptions>,
     pub runtime_root: Vc<Option<RcStr>>,
     pub runtime_export: Vc<Vec<RcStr>>,
     pub config: Vc<Config>,
@@ -104,14 +104,14 @@ pub async fn get_library_chunking_context(
         (*runtime_root.await?).clone(),
         (*runtime_export.await?).clone(),
     )
-    .minify_type(if mode.is_production() && *minify.await? {
-        MinifyType::Minify {
-            mangle: (!*no_mangling.await?).then_some(MangleType::OptimalSize),
-            compress: *compress.await?,
-        }
-    } else {
-        MinifyType::NoMinify
-    })
+    .emit_options(
+        minify_emit_options(
+            mode.is_production() && *minify.await?,
+            no_mangling,
+            compress,
+        )
+        .await?,
+    )
     .extract_comments(*config.extract_comments().await?)
     .emitted_source_map_type(*config.emitted_source_map_type().await?)
     .source_map_generation_options(*config.source_map_generation_options().await?)

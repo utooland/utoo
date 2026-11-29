@@ -3,53 +3,53 @@
     "detail-server": {
       "name": "detail-server",
       "chunks": [
-        "chunks/server-shared.fbcd5f75.js",
-        "entries/detail-server.b1ab83f5.js"
+        "chunks/server-shared.59c4631a.js",
+        "entries/detail-server.26729380.js"
       ],
       "assets": [
         {
-          "name": "chunks/server-shared.fbcd5f75.js"
+          "name": "chunks/server-shared.59c4631a.js"
         },
         {
-          "name": "entries/detail-server.b1ab83f5.js"
+          "name": "entries/detail-server.26729380.js"
         }
       ]
     },
     "index-server": {
       "name": "index-server",
       "chunks": [
-        "chunks/server-shared-0-1.1b081f62.js",
-        "chunks/server-shared.fbcd5f75.js",
-        "entries/index-server.f88edfa9.js"
+        "chunks/server-shared-0-1.e1a84e8a.js",
+        "chunks/server-shared.59c4631a.js",
+        "entries/index-server.31e143f3.js"
       ],
       "assets": [
         {
-          "name": "chunks/server-shared-0-1.1b081f62.js"
+          "name": "chunks/server-shared-0-1.e1a84e8a.js"
         },
         {
-          "name": "chunks/server-shared.fbcd5f75.js"
+          "name": "chunks/server-shared.59c4631a.js"
         },
         {
-          "name": "entries/index-server.f88edfa9.js"
+          "name": "entries/index-server.31e143f3.js"
         }
       ]
     },
     "server": {
       "name": "server",
       "chunks": [
-        "chunks/server-shared-0-1.1b081f62.js",
-        "chunks/server-shared.fbcd5f75.js",
-        "entries/server.882b3b69.js"
+        "chunks/server-shared-0-1.e1a84e8a.js",
+        "chunks/server-shared.59c4631a.js",
+        "entries/server.d94fbf77.js"
       ],
       "assets": [
         {
-          "name": "chunks/server-shared-0-1.1b081f62.js"
+          "name": "chunks/server-shared-0-1.e1a84e8a.js"
         },
         {
-          "name": "chunks/server-shared.fbcd5f75.js"
+          "name": "chunks/server-shared.59c4631a.js"
         },
         {
-          "name": "entries/server.882b3b69.js"
+          "name": "entries/server.d94fbf77.js"
         }
       ]
     }
@@ -60,11 +60,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "chunks/server-shared-0-1.1b081f62.js",
+      "id": "chunks/server-shared-0-1.e1a84e8a.js",
       "size": 686,
       "hash": "",
       "files": [
-        "chunks/server-shared-0-1.1b081f62.js"
+        "chunks/server-shared-0-1.e1a84e8a.js"
       ]
     },
     {
@@ -72,11 +72,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "chunks/server-shared.fbcd5f75.js",
+      "id": "chunks/server-shared.59c4631a.js",
       "size": 262,
       "hash": "",
       "files": [
-        "chunks/server-shared.fbcd5f75.js"
+        "chunks/server-shared.59c4631a.js"
       ]
     },
     {
@@ -84,11 +84,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "entries/detail-server.b1ab83f5.js",
+      "id": "entries/detail-server.26729380.js",
       "size": 40723,
       "hash": "",
       "files": [
-        "entries/detail-server.b1ab83f5.js"
+        "entries/detail-server.26729380.js"
       ]
     },
     {
@@ -96,11 +96,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "entries/index-server.f88edfa9.js",
+      "id": "entries/index-server.31e143f3.js",
       "size": 40735,
       "hash": "",
       "files": [
-        "entries/index-server.f88edfa9.js"
+        "entries/index-server.31e143f3.js"
       ]
     },
     {
@@ -108,73 +108,73 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "entries/server.882b3b69.js",
+      "id": "entries/server.d94fbf77.js",
       "size": 40702,
       "hash": "",
       "files": [
-        "entries/server.882b3b69.js"
+        "entries/server.d94fbf77.js"
       ]
     }
   ],
   "assets": [
     {
       "type": "asset",
-      "name": "chunks/server-shared-0-1.1b081f62.js",
+      "name": "chunks/server-shared-0-1.e1a84e8a.js",
       "info": {},
       "size": 686,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "chunks/server-shared-0-1.1b081f62.js"
+        "chunks/server-shared-0-1.e1a84e8a.js"
       ]
     },
     {
       "type": "asset",
-      "name": "chunks/server-shared.fbcd5f75.js",
+      "name": "chunks/server-shared.59c4631a.js",
       "info": {},
       "size": 262,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "chunks/server-shared.fbcd5f75.js"
+        "chunks/server-shared.59c4631a.js"
       ]
     },
     {
       "type": "asset",
-      "name": "entries/detail-server.b1ab83f5.js",
+      "name": "entries/detail-server.26729380.js",
       "info": {},
       "size": 40723,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "entries/detail-server.b1ab83f5.js"
+        "entries/detail-server.26729380.js"
       ]
     },
     {
       "type": "asset",
-      "name": "entries/index-server.f88edfa9.js",
+      "name": "entries/index-server.31e143f3.js",
       "info": {},
       "size": 40735,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "entries/index-server.f88edfa9.js"
+        "entries/index-server.31e143f3.js"
       ]
     },
     {
       "type": "asset",
-      "name": "entries/server.882b3b69.js",
+      "name": "entries/server.d94fbf77.js",
       "info": {},
       "size": 40702,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "entries/server.882b3b69.js"
+        "entries/server.d94fbf77.js"
       ]
     }
   ],
@@ -183,7 +183,7 @@
       "name": "basic/multi_server_entries/input/detail.server.ts",
       "id": "[project]/basic/multi_server_entries/input/detail.server.ts [server] (ecmascript)",
       "chunks": [
-        "entries/detail-server.b1ab83f5.js"
+        "entries/detail-server.26729380.js"
       ],
       "size": 536
     },
@@ -191,7 +191,7 @@
       "name": "basic/multi_server_entries/input/index.server.ts",
       "id": "[project]/basic/multi_server_entries/input/index.server.ts [server] (ecmascript)",
       "chunks": [
-        "entries/index-server.f88edfa9.js"
+        "entries/index-server.31e143f3.js"
       ],
       "size": 514
     },
@@ -199,7 +199,7 @@
       "name": "basic/multi_server_entries/input/server.ts",
       "id": "[project]/basic/multi_server_entries/input/server.ts [server] (ecmascript)",
       "chunks": [
-        "entries/server.882b3b69.js"
+        "entries/server.d94fbf77.js"
       ],
       "size": 511
     },
@@ -207,7 +207,7 @@
       "name": "basic/multi_server_entries/input/shared-all.ts",
       "id": "[project]/basic/multi_server_entries/input/shared-all.ts [server] (ecmascript)",
       "chunks": [
-        "chunks/server-shared.fbcd5f75.js"
+        "chunks/server-shared.59c4631a.js"
       ],
       "size": 155
     },
@@ -215,7 +215,7 @@
       "name": "basic/multi_server_entries/input/shared.ts",
       "id": "[project]/basic/multi_server_entries/input/shared.ts [server] (ecmascript)",
       "chunks": [
-        "chunks/server-shared-0-1.1b081f62.js"
+        "chunks/server-shared-0-1.e1a84e8a.js"
       ],
       "size": 583
     }

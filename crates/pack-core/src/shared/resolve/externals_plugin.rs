@@ -1,7 +1,7 @@
 use anyhow::Result;
 use turbo_esregex::EsRegex;
 use turbo_rcstr::RcStr;
-use turbo_tasks::{FxIndexMap, ResolvedVc, Vc};
+use turbo_tasks::{OrderedAutoMap, ResolvedVc, Vc};
 use turbo_tasks_fs::{
     self, FileSystemPath,
     glob::{Glob, GlobOptions},
@@ -64,16 +64,14 @@ pub enum ProcessedExternalConfig {
 }
 
 #[turbo_tasks::value(transparent)]
-pub struct ProcessedExternalsConfig(
-    #[bincode(with = "turbo_bincode::indexmap")] pub FxIndexMap<RcStr, ProcessedExternalConfig>,
-);
+pub struct ProcessedExternalsConfig(pub OrderedAutoMap<RcStr, ProcessedExternalConfig>);
 
 #[turbo_tasks::function]
 pub async fn pre_process_externals_config(
     config: Vc<ExternalsConfig>,
 ) -> Result<Vc<ProcessedExternalsConfig>> {
     let config = config.await?;
-    let mut map = FxIndexMap::default();
+    let mut map = OrderedAutoMap::default();
 
     for (k, v) in &*config {
         let processed = match v {

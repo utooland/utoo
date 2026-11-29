@@ -251,7 +251,7 @@ async fn create_source_file_systems(
     map: OperationVc<DiskFileSystemMap>,
 ) -> Result<SourceFileSystems> {
     let project = DiskFileSystem::new_with_options_and_watched_ignored(
-        PROJECT_FILESYSTEM_NAME,
+        PROJECT_FILESYSTEM_NAME.clone(),
         Vc::cell(options.root),
         options.denied_paths,
         options.watcher_config,

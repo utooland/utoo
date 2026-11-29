@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use bincode::{Decode, Encode};
 use rustc_hash::FxHashSet;
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{ResolvedVc, Vc, fxindexmap};
+use turbo_tasks::{ResolvedVc, Vc};
 use turbopack::{ModuleAssetContext, module_options::CustomModuleType};
 use turbopack_core::{
     asset::{Asset, AssetContent},
@@ -126,7 +126,12 @@ impl InlineCssContentModule {
         }
 
         let chunk = Vc::<CssChunkType>::default()
-            .chunk(chunking_context, items_with_info, Vec::new(), Vec::new())
+            .chunk(
+                chunking_context,
+                items_with_info.into_boxed_slice(),
+                Box::default(),
+                Box::default(),
+            )
             .to_resolved()
             .await?;
         let css_chunk = ResolvedVc::try_downcast_type::<CssChunk>(chunk)
@@ -320,9 +325,13 @@ impl InlineCssModuleType {
             compile_time_info,
             module_options_context.side_effect_free_packages,
         )
-        .with_inner_assets(ResolvedVc::cell(fxindexmap!(
-            rcstr!(INLINE_CSS_CONTENT) => ResolvedVc::upcast(content_module)
-        )))
+        .with_inner_assets(ResolvedVc::cell(
+            [(
+                rcstr!(INLINE_CSS_CONTENT),
+                ResolvedVc::upcast(content_module),
+            )]
+            .into(),
+        ))
         .build()
         .to_resolved()
         .await?;

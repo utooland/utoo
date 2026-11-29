@@ -4,8 +4,8 @@ use pack_core::emit_assets;
 use rustc_hash::{FxHashMap, FxHashSet};
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    FxIndexSet, NonLocalValue, OperationValue, OperationVc, ResolvedVc, State, TryFlatJoinIterExt,
-    TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
+    NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State,
+    TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
 use turbopack_core::{
@@ -40,9 +40,7 @@ pub struct PathToOutputOperation(
 );
 
 #[derive(Clone, Default, PartialEq, Eq, ValueDebugFormat, Debug, NonLocalValue, Encode, Decode)]
-struct ExpandedOutputAssetsOperationSet(
-    #[bincode(with = "turbo_bincode::indexset")] FxIndexSet<OperationVc<ExpandedOutputAssets>>,
-);
+struct ExpandedOutputAssetsOperationSet(OrderedAutoSet<OperationVc<ExpandedOutputAssets>>);
 
 // HACK: This is technically incorrect because the map's key is a `ResolvedVc`...
 unsafe impl OperationValue for PathToOutputOperation {}
