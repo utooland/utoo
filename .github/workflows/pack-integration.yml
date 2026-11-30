@@ -89,7 +89,7 @@ jobs:
           # Exercise the generated NAPI loader on the minimum supported Node major.
           NAPI_RS_ENFORCE_VERSION_CHECK=1 node -e 'require("./packages/pack/src/binding.js")'
 
-          node --test packages/pack-cli/test/cache-recovery.test.cjs
+          node --test packages/pack-cli/test/*.test.cjs
 
           # Check worker cycles, content hashes and SharedWorker identity against this build.
           npm test --workspace @utoo/pack -- src/__test__/workerContentHash.test.ts
