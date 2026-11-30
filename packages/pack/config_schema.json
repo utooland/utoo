@@ -1115,6 +1115,40 @@
         }
       }
     },
+    "SchemaJsSplitChunkConfig": {
+      "description": "JavaScript split chunk configuration",
+      "type": "object",
+      "properties": {
+        "maxChunkCountPerGroup": {
+          "description": "Maximum chunk count per group",
+          "default": 40,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "maxChunkSize": {
+          "description": "Best-effort limit on estimated chunk size in bytes. Zero disables the limit. Positive values are raised to at least three times minChunkSize. An indivisible module can exceed the limit.",
+          "default": 0,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "maxMergeChunkSize": {
+          "description": "Maximum merge chunk size",
+          "default": 200000,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "minChunkSize": {
+          "description": "Minimum chunk size",
+          "default": 50000,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
     "SchemaLibraryOptions": {
       "description": "Library output configuration",
       "type": "object",
@@ -1559,13 +1593,14 @@
         },
         "splitChunks": {
           "description": "Split chunks configuration",
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": {
-            "$ref": "#/definitions/SchemaSplitChunkConfig"
-          }
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaSplitChunksConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "transpilePackages": {
           "description": "Packages to transpile",
@@ -2074,6 +2109,32 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0.0
+        }
+      }
+    },
+    "SchemaSplitChunksConfig": {
+      "description": "Chunking options for production browser applications",
+      "type": "object",
+      "properties": {
+        "css": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaSplitChunkConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "js": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaJsSplitChunkConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

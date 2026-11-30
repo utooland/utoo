@@ -577,7 +577,7 @@ pub struct OptimizationConfig {
     pub transpile_packages: Option<Vec<RcStr>>,
     pub remove_console: Option<RemoveConsoleConfig>,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
-    pub split_chunks: Option<FxIndexMap<RcStr, SplitChunkConfig>>,
+    pub split_chunks: Option<SplitChunksConfig>,
     pub css_chunking: Option<CssChunkingConfig>,
     /// Concatenate modules when possible to reduce the number of chunks.
     /// This can improve performance by reducing the number of requests and
@@ -1271,8 +1271,32 @@ pub fn default_max_merge_chunk_size() -> usize {
     200_000
 }
 
-#[turbo_tasks::value(transparent)]
-pub struct SplitChunksConfig(OrderedAutoMap<RcStr, SplitChunkConfig>);
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+pub struct SplitChunksConfig {
+    pub js: Option<JsSplitChunkConfig>,
+    pub css: Option<SplitChunkConfig>,
+}
+
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+#[serde(rename_all = "camelCase")]
+pub struct JsSplitChunkConfig {
+    #[serde(flatten)]
+    pub common: SplitChunkConfig,
+    /// Best-effort upper bound on estimated module bytes. Zero disables splitting.
+    #[serde(default)]
+    pub max_chunk_size: usize,
+}
+
+impl From<&JsSplitChunkConfig> for ChunkingConfig {
+    fn from(value: &JsSplitChunkConfig) -> Self {
+        Self {
+            max_chunk_size: value.max_chunk_size,
+            ..(&value.common).into()
+        }
+    }
+}
 
 #[turbo_tasks::value(transparent)]
 pub struct ResolveExtensions(Option<Vec<RcStr>>);
@@ -2203,6 +2227,35 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_js_chunk_size_limit_is_opt_in() {
+        for settings in [
+            serde_json::json!({}),
+            serde_json::json!({ "maxChunkSize": 0 }),
+        ] {
+            let js: JsSplitChunkConfig = serde_json::from_value(settings).unwrap();
+            let chunking = ChunkingConfig::from(&js);
+            assert_eq!(chunking.max_chunk_size, 0);
+            assert_eq!(chunking.min_chunk_size, default_min_chunk_size());
+            assert_eq!(
+                chunking.max_merge_chunk_size,
+                default_max_merge_chunk_size()
+            );
+        }
+
+        let split: SplitChunksConfig = serde_json::from_value(serde_json::json!({
+            "js": { "minChunkSize": 100, "maxChunkSize": 200, "maxMergeChunkSize": 500 },
+            "css": { "maxMergeChunkSize": 20 }
+        }))
+        .unwrap();
+        let js = ChunkingConfig::from(split.js.as_ref().unwrap()).normalized();
+        assert_eq!(js.max_chunk_size, 300);
+        assert_eq!(js.max_merge_chunk_size, 300);
+        let css = ChunkingConfig::from(split.css.as_ref().unwrap());
+        assert_eq!(css.max_merge_chunk_size, 20);
+        assert_eq!(css.max_chunk_size, 0);
+    }
 
     #[test]
     fn browser_to_terminal_preserves_supported_levels() {

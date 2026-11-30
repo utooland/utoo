@@ -276,6 +276,12 @@ export type CssChunkingConfig =
       weightDistribution?: number;
     };
 
+interface SplitChunkConfig {
+  minChunkSize?: number;
+  maxChunkCountPerGroup?: number;
+  maxMergeChunkSize?: number;
+}
+
 export interface ConfigComplete {
   entry: EntryOptions[];
   mode?: "production" | "development";
@@ -343,14 +349,18 @@ export interface ConfigComplete {
      * declare side effects. Defaults to `true`, matching Next.js.
      */
     inferModuleSideEffects?: boolean;
-    splitChunks?: Record<
-      "js" | "css",
-      {
-        minChunkSize?: number;
-        maxChunkCountPerGroup?: number;
-        maxMergeChunkSize?: number;
-      }
-    >;
+    /** Chunking options for production browser applications. */
+    splitChunks?: {
+      js?: SplitChunkConfig & {
+        /**
+         * Best-effort limit on estimated chunk size in bytes. Zero disables the
+         * limit (default). Positive values are raised to at least three times
+         * minChunkSize. An indivisible module can exceed the limit.
+         */
+        maxChunkSize?: number;
+      };
+      css?: SplitChunkConfig;
+    };
     cssChunking?: CssChunkingConfig;
     modularizeImports?: Record<
       string,

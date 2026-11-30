@@ -666,7 +666,7 @@ pub struct SchemaOptimizationConfig {
     /// Split chunks configuration
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Split chunks configuration")]
-    pub split_chunks: Option<HashMap<String, SchemaSplitChunkConfig>>,
+    pub split_chunks: Option<SchemaSplitChunksConfig>,
 
     /// CSS chunking algorithm
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -812,6 +812,28 @@ pub enum SchemaRemoveConsoleConfig {
         #[schemars(description = "Methods to exclude from removal")]
         exclude: Option<Vec<String>>,
     },
+}
+
+/// Chunking options for production browser applications
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SchemaSplitChunksConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js: Option<SchemaJsSplitChunkConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub css: Option<SchemaSplitChunkConfig>,
+}
+
+/// JavaScript split chunk configuration
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaJsSplitChunkConfig {
+    #[serde(flatten)]
+    pub common: SchemaSplitChunkConfig,
+    /// Best-effort limit on estimated chunk size in bytes. Zero disables the limit.
+    /// Positive values are raised to at least three times minChunkSize.
+    /// An indivisible module can exceed the limit.
+    #[serde(default)]
+    pub max_chunk_size: usize,
 }
 
 /// Split chunk configuration

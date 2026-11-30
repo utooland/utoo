@@ -822,7 +822,7 @@ pub async fn get_client_chunking_context(
         let shared_runtime = *shared_runtime.await?;
 
         let (ecmascript_chunking_config, css_chunking_config) = (
-            split_chunks.as_ref().and_then(|sc| sc.get("js")).map_or(
+            split_chunks.as_ref().and_then(|sc| sc.js.as_ref()).map_or(
                 ChunkingConfig {
                     min_chunk_size: default_min_chunk_size(),
                     max_chunk_count_per_group: default_max_chunk_count_per_group(),
@@ -831,7 +831,7 @@ pub async fn get_client_chunking_context(
                 },
                 Into::into,
             ),
-            match split_chunks.as_ref().and_then(|sc| sc.get("css")) {
+            match split_chunks.as_ref().and_then(|sc| sc.css.as_ref()) {
                 None => ChunkingConfig {
                     max_merge_chunk_size: 100_000,
                     style_groups_algorithm,
