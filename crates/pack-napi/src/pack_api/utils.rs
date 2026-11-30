@@ -74,7 +74,9 @@ pub fn create_turbo_tasks(
             backing_storage,
         ));
         if let StartupCacheState::Invalidated { reason_code } = cache_state {
-            tt.send_compilation_event(Arc::new(StartupCacheInvalidationEvent { reason_code }));
+            let event = StartupCacheInvalidationEvent { reason_code };
+            eprintln!("Warning: {}", event.message());
+            tt.send_compilation_event(Arc::new(event));
         }
 
         tt
