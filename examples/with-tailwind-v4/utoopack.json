@@ -1,0 +1,21 @@
+{
+  "$schema": "../../packages/pack/config_schema.json",
+  "entry": [
+    {
+      "name": "index",
+      "import": "./src/index.jsx",
+      "html": {
+        "template": "./index.html"
+      }
+    }
+  ],
+  "module": {
+    "rules": {
+      "*.css": {
+        "loaders": [
+          "@tailwindcss/turbopack"
+        ]
+      }
+    }
+  }
+}

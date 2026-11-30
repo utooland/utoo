@@ -46,6 +46,7 @@
     "examples/with-nodejs",
     "examples/with-sass",
     "examples/with-tailwind",
+    "examples/with-tailwind-v4",
     "examples/resolve",
     "examples/with-react",
     "examples/shared-runtime-async-module",

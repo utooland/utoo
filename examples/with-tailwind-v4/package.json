@@ -1,0 +1,18 @@
+{
+  "name": "with-tailwind-v4",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev": "up dev",
+    "build": "up build"
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.5",
+    "@utoo/pack-cli": "*",
+    "tailwindcss": "4.3.5"
+  }
+}

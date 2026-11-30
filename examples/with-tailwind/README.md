@@ -1,6 +1,5 @@
-## with-tailwindcss
+# Tailwind CSS 3 with PostCSS
 
-A example from muse, the following features need to enable:
+This example runs Tailwind CSS 3 and Autoprefixer through `postcss.config.js`.
 
-- postcss & postcss-loader
-- tailwindcss
+For Tailwind CSS 4, see the [Turbopack loader example](../with-tailwind-v4).
