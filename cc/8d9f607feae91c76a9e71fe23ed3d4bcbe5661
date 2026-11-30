@@ -1,0 +1,49 @@
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/config.json
+  s_d059449e2d662f::t_980f78f77d1393 1-14
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/input/alpha.js
+  s_d059449e2d662f::t_980f78f77d1393 1
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/output/1sgda-fzm_sij.js
+  s_d059449e2d662f::t_e33cec42478f85 1-4
+crates/pack-core/src/client/context.rs
+  s_d059449e2d662f::t_d868fc9f068cc7 825,834
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/input/beta.js
+  s_d059449e2d662f::t_980f78f77d1393 1
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/output/0a_gmch0mbgwb.js
+  s_d059449e2d662f::t_e33cec42478f85 1-9
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/output/turbopack-1vovz9rika6_f.js
+  s_d059449e2d662f::t_e33cec42478f85 1-5
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/assert.js
+  s_d059449e2d662f::t_980f78f77d1393 1-21
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/output/0cu_jisuiyi8m.js
+  s_d059449e2d662f::t_e33cec42478f85 1-4
+packages/pack/config_schema.json
+  s_d059449e2d662f::t_48c07ebe835e05 1118-1151,1596-1603,2115-2140
+crates/pack-tests/tests/snapshot/optimization/max_chunk_size/input/index.js
+  s_d059449e2d662f::t_980f78f77d1393 1-2
+crates/pack-schema/src/lib.rs
+  s_d059449e2d662f::t_d868fc9f068cc7 669,817-831,835-837
+  s_d059449e2d662f::t_f9d0824ed804df 832-834
+  s_d059449e2d662f::t_655406de0c10d2 838
+crates/pack-core/src/config.rs
+  s_d059449e2d662f::t_980f78f77d1393 2232-2234,2236-2259
+  s_d059449e2d662f::t_d868fc9f068cc7 580,1274-1299
+  s_d059449e2d662f::t_97b04bdf7cca4b 2231,2235
+packages/pack-shared/src/config.ts
+  s_d059449e2d662f::t_d868fc9f068cc7 279-284,352-363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cc8d9f607feae91c76a9e71fe23ed3d4bcbe5661",
+  "prompts": {},
+  "sessions": {
+    "s_d059449e2d662f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a88-dc68-74e1-98c8-eb4160405851",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
