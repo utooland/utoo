@@ -781,6 +781,18 @@ pub async fn get_client_chunking_context(
 
     let output = config.output().await?;
 
+    if let Some(prefix) = &output.worker_public_path {
+        // Worker entrypoints resolve against the origin, while importScripts resolves against
+        // the worker URL. Give both the same base, including when the configured prefix is empty.
+        let prefix = prefix.trim_end_matches('/');
+        let root = if prefix.is_empty() || prefix.starts_with('/') || prefix.contains("://") {
+            ""
+        } else {
+            "/"
+        };
+        builder = builder.worker_asset_prefix(Some(format!("{root}{prefix}/").into()));
+    }
+
     if let Some(filename) = &output.filename {
         builder = builder.filename(filename.clone());
     }

@@ -546,6 +546,10 @@ pub struct SchemaOutputConfig {
     )]
     pub public_path: Option<String>,
 
+    /// Static URL prefix for browser worker scripts and their chunks. Defaults to publicPath. An empty string uses the site root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_public_path: Option<String>,
+
     /// Controls the `crossorigin` attribute for dynamically loaded chunks.
     /// Webpack-compatible values: false, "anonymous", "use-credentials".
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1546,6 +1550,7 @@ mod tests {
             "chunkFilename": "[name].[contenthash:8].js",
             "cssFilename": "[name].[contenthash:6].css",
             "publicPath": "/assets/",
+            "workerPublicPath": "/workers/",
             "crossOriginLoading": "anonymous",
             "clean": true
           },
@@ -1582,6 +1587,7 @@ mod tests {
             Some("[name].[contenthash:6].css".to_string())
         );
         assert_eq!(output.public_path, Some("/assets/".to_string()));
+        assert_eq!(output.worker_public_path.as_deref(), Some("/workers/"));
         assert!(matches!(
             output.cross_origin_loading,
             Some(SchemaCrossOriginLoading::Mode(

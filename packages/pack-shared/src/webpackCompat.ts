@@ -47,6 +47,7 @@ export interface WebpackResolve {
 export interface WebpackOutput {
   path?: string;
   publicPath?: string | ((...args: any[]) => string);
+  workerPublicPath?: string;
   crossOriginLoading?: false | "anonymous" | "use-credentials";
   filename?: string | ((...args: any[]) => string);
   chunkFilename?: string | ((...args: any[]) => string);
@@ -660,6 +661,7 @@ function compatOutput(
     "filename",
     "chunkFilename",
     "publicPath",
+    "workerPublicPath",
     "cssFilename",
     "cssChunkFilename",
     "assetModuleFilename",
@@ -688,6 +690,7 @@ function compatOutput(
     ),
     clean: !!webpackOutput?.clean,
     publicPath: webpackOutput?.publicPath as string | undefined,
+    workerPublicPath: webpackOutput?.workerPublicPath,
     crossOriginLoading: webpackOutput?.crossOriginLoading,
     chunkLoadingGlobal: webpackOutput?.chunkLoadingGlobal,
   };

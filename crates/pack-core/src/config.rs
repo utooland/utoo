@@ -727,6 +727,8 @@ pub struct OutputConfig {
     /// Note: This path will not appear in chunk paths or chunk data on disk,
     /// it only affects the URLs used by the browser to fetch resources.
     pub public_path: Option<RcStr>,
+    /// Static URL prefix for browser worker entrypoints and their JavaScript chunks.
+    pub worker_public_path: Option<RcStr>,
     /// Controls the `crossorigin` attribute for dynamically loaded JS chunks.
     /// Webpack-compatible values: false, "anonymous", "use-credentials".
     pub cross_origin_loading: Option<OutputCrossOriginLoading>,
