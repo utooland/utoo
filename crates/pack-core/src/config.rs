@@ -1271,6 +1271,12 @@ pub fn default_max_merge_chunk_size() -> usize {
     200_000
 }
 
+/// Matches the Next.js client JS default for sizes measured before minification.
+/// Utoopack measures chunk items first and minifies the assembled browser chunks.
+pub fn default_max_js_chunk_size() -> usize {
+    1_000_000
+}
+
 #[turbo_tasks::value]
 #[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
 pub struct SplitChunksConfig {
@@ -1284,8 +1290,8 @@ pub struct SplitChunksConfig {
 pub struct JsSplitChunkConfig {
     #[serde(flatten)]
     pub common: SplitChunkConfig,
-    /// Best-effort upper bound on estimated module bytes. Zero disables splitting.
-    #[serde(default)]
+    /// Best-effort upper bound on estimated module bytes. Zero disables this limit.
+    #[serde(default = "default_max_js_chunk_size")]
     pub max_chunk_size: usize,
 }
 
@@ -2229,29 +2235,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn browser_js_chunk_size_limit_is_opt_in() {
-        for settings in [
-            serde_json::json!({}),
-            serde_json::json!({ "maxChunkSize": 0 }),
+    fn browser_js_chunk_size_defaults_to_one_million_estimated_bytes() {
+        for (settings, expected_min) in [
+            (serde_json::json!({}), default_min_chunk_size()),
+            (serde_json::json!({ "minChunkSize": 100 }), 100),
         ] {
             let js: JsSplitChunkConfig = serde_json::from_value(settings).unwrap();
             let chunking = ChunkingConfig::from(&js);
-            assert_eq!(chunking.max_chunk_size, 0);
-            assert_eq!(chunking.min_chunk_size, default_min_chunk_size());
+            assert_eq!(chunking.max_chunk_size, 1_000_000);
+            assert_eq!(chunking.min_chunk_size, expected_min);
             assert_eq!(
                 chunking.max_merge_chunk_size,
                 default_max_merge_chunk_size()
             );
         }
+    }
+
+    #[test]
+    fn browser_js_chunk_size_preserves_explicit_limits_before_normalization() {
+        let disabled: JsSplitChunkConfig =
+            serde_json::from_value(serde_json::json!({ "maxChunkSize": 0 })).unwrap();
+        assert_eq!(ChunkingConfig::from(&disabled).max_chunk_size, 0);
 
         let split: SplitChunksConfig = serde_json::from_value(serde_json::json!({
             "js": { "minChunkSize": 100, "maxChunkSize": 200, "maxMergeChunkSize": 500 },
             "css": { "maxMergeChunkSize": 20 }
         }))
         .unwrap();
-        let js = ChunkingConfig::from(split.js.as_ref().unwrap()).normalized();
-        assert_eq!(js.max_chunk_size, 300);
-        assert_eq!(js.max_merge_chunk_size, 300);
+        let js = ChunkingConfig::from(split.js.as_ref().unwrap());
+        assert_eq!(js.max_chunk_size, 200);
+        assert_eq!(js.max_merge_chunk_size, 500);
+        let normalized = js.normalized();
+        assert_eq!(normalized.max_chunk_size, 300);
+        assert_eq!(normalized.max_merge_chunk_size, 300);
         let css = ChunkingConfig::from(split.css.as_ref().unwrap());
         assert_eq!(css.max_merge_chunk_size, 20);
         assert_eq!(css.max_chunk_size, 0);

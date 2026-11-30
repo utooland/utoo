@@ -53,7 +53,7 @@ use crate::{
     },
     config::{
         Config, OptionCompressOptions, ProviderConfig, default_max_chunk_count_per_group,
-        default_max_merge_chunk_size, default_min_chunk_size,
+        default_max_js_chunk_size, default_max_merge_chunk_size, default_min_chunk_size,
     },
     embed_js::embed_file_path,
     import_map::get_postcss_package_mapping,
@@ -827,6 +827,7 @@ pub async fn get_client_chunking_context(
                     min_chunk_size: default_min_chunk_size(),
                     max_chunk_count_per_group: default_max_chunk_count_per_group(),
                     max_merge_chunk_size: default_max_merge_chunk_size(),
+                    max_chunk_size: default_max_js_chunk_size(),
                     ..Default::default()
                 },
                 Into::into,

@@ -829,10 +829,10 @@ pub struct SchemaSplitChunksConfig {
 pub struct SchemaJsSplitChunkConfig {
     #[serde(flatten)]
     pub common: SchemaSplitChunkConfig,
-    /// Best-effort limit on estimated chunk size in bytes. Zero disables the limit.
+    /// Defaults to 1,000,000 bytes of estimated JavaScript before minification. Zero disables the limit.
     /// Positive values are raised to at least three times minChunkSize.
     /// An indivisible module can exceed the limit.
-    #[serde(default)]
+    #[serde(default = "default_max_js_chunk_size")]
     pub max_chunk_size: usize,
 }
 
@@ -900,7 +900,8 @@ pub struct SchemaCssChunkingGraphOptions {
 
 // Import defaults from pack-core
 pub use pack_core::config::{
-    default_max_chunk_count_per_group, default_max_merge_chunk_size, default_min_chunk_size,
+    default_max_chunk_count_per_group, default_max_js_chunk_size, default_max_merge_chunk_size,
+    default_min_chunk_size,
 };
 
 // ---------------------------------------------------------------------------

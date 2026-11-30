@@ -353,9 +353,9 @@ export interface ConfigComplete {
     splitChunks?: {
       js?: SplitChunkConfig & {
         /**
-         * Best-effort limit on estimated chunk size in bytes. Zero disables the
-         * limit (default). Positive values are raised to at least three times
-         * minChunkSize. An indivisible module can exceed the limit.
+         * Defaults to 1,000,000 bytes of estimated JavaScript before minification.
+         * Zero disables the limit. Positive values are raised to at least three
+         * times minChunkSize. An indivisible module can exceed the limit.
          */
         maxChunkSize?: number;
       };
