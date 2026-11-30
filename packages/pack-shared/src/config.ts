@@ -341,6 +341,8 @@ export interface ConfigComplete {
           keepFnames?: boolean;
         };
     minify?: boolean;
+    /** Minify each JS chunk item before grouping production browser chunks. Defaults to true when minification is enabled. */
+    minifyBeforeChunking?: boolean;
     /** Extract legal comments to `[file].LICENSE.txt` when minifying library output. */
     extractComments?: boolean;
     treeShaking?: boolean;
@@ -353,7 +355,8 @@ export interface ConfigComplete {
     splitChunks?: {
       js?: SplitChunkConfig & {
         /**
-         * Defaults to 1,000,000 bytes of estimated JavaScript before minification.
+         * Defaults to 400,000 estimated bytes when minifying before chunking,
+         * or 1,000,000 when sizing unminified modules.
          * Zero disables the limit. Positive values are raised to at least three
          * times minChunkSize. An indivisible module can exceed the limit.
          */

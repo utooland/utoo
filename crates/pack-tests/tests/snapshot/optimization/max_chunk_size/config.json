@@ -4,10 +4,11 @@
     "entry": [{ "name": "main", "import": "input/index.js" }],
     "sourceMaps": false,
     "optimization": {
-      "minify": false,
+      "minify": true,
+      "minifyBeforeChunking": false,
       "concatenateModules": false,
       "splitChunks": {
-        "js": { "minChunkSize": 1, "maxChunkSize": 3, "maxChunkCountPerGroup": 1 }
+        "js": { "minChunkSize": 1, "maxChunkSize": 96, "maxChunkCountPerGroup": 1 }
       }
     }
   }

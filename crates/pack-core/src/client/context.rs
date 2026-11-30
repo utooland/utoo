@@ -51,10 +51,7 @@ use crate::{
         import_map::{get_client_fallback_import_map, get_client_import_map},
         runtime_entry::RuntimeEntries,
     },
-    config::{
-        Config, OptionCompressOptions, ProviderConfig, default_max_chunk_count_per_group,
-        default_max_js_chunk_size, default_max_merge_chunk_size, default_min_chunk_size,
-    },
+    config::{Config, OptionCompressOptions, ProviderConfig},
     embed_js::embed_file_path,
     import_map::get_postcss_package_mapping,
     mode::Mode,
@@ -717,6 +714,7 @@ pub async fn get_client_chunking_context(
     } = options;
 
     let mode = mode.await?;
+    let minify = mode.is_production() && *minify.await?;
     let public_path = public_path.owned().await?;
 
     let runtime_type = {
@@ -744,14 +742,7 @@ pub async fn get_client_chunking_context(
         environment.to_resolved().await?,
         runtime_type,
     )
-    .emit_options(
-        minify_emit_options(
-            mode.is_production() && *minify.await?,
-            no_mangling,
-            compress,
-        )
-        .await?,
-    )
+    .emit_options(minify_emit_options(minify, no_mangling, compress).await?)
     .emitted_source_map_type(*emitted_source_map_type.await?)
     .source_map_generation_options(*source_map_generation_options.await?)
     .chunk_base_path(Some(public_path.clone()))
@@ -817,22 +808,18 @@ pub async fn get_client_chunking_context(
         // A manifest chunk keeps a lazily compiled import's URL stable across activation.
         builder = builder.manifest_chunks(dev_server.lazy_dynamic_imports.unwrap_or_default());
     } else {
-        let split_chunks = &config.optimization().await?.split_chunks;
+        let optimization = config.optimization().await?;
+        let minify_before_chunking = minify && optimization.minify_before_chunking.unwrap_or(true);
+        let split_chunks = optimization.split_chunks.as_ref();
         let style_groups_algorithm = config.css_chunking_algorithm().owned().await?;
         let shared_runtime = *shared_runtime.await?;
 
         let (ecmascript_chunking_config, css_chunking_config) = (
-            split_chunks.as_ref().and_then(|sc| sc.js.as_ref()).map_or(
-                ChunkingConfig {
-                    min_chunk_size: default_min_chunk_size(),
-                    max_chunk_count_per_group: default_max_chunk_count_per_group(),
-                    max_merge_chunk_size: default_max_merge_chunk_size(),
-                    max_chunk_size: default_max_js_chunk_size(),
-                    ..Default::default()
-                },
-                Into::into,
-            ),
-            match split_chunks.as_ref().and_then(|sc| sc.css.as_ref()) {
+            split_chunks
+                .and_then(|sc| sc.js)
+                .unwrap_or_default()
+                .chunking_config(minify_before_chunking),
+            match split_chunks.and_then(|sc| sc.css.as_ref()) {
                 None => ChunkingConfig {
                     max_merge_chunk_size: 100_000,
                     style_groups_algorithm,
@@ -856,6 +843,7 @@ pub async fn get_client_chunking_context(
                 css_chunking_config,
             )
             .chunk_content_hashing(ContentHashing::Direct { length: 13 })
+            .minify_before_chunking(minify_before_chunking)
             .shared_runtime(shared_runtime)
             .emit_entry_bootstrap(shared_runtime)
             .module_merging(*scope_hoisting.await?);

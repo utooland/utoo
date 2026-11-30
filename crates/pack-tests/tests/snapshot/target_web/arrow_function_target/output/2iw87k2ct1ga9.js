@@ -1,0 +1,3 @@
+(self.TURBOPACK||(self.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,"[project]/target_web/arrow_function_target/input/index.js [client] (ecmascript)",function(a,b,c){globalThis.__arrowFunctionTargetQueue={delete(a){return a}},a.A("[project]/target_web/arrow_function_target/input/lazy.js [client] (ecmascript, async loader)").then(function(a){globalThis.__arrowFunctionTargetValue=a.value})},"[project]/target_web/arrow_function_target/input/lazy.js [client] (ecmascript, async loader)",function(a){a.v(function(b){return Promise.all(["26rkwj_7avqbg.js"].map(function(b){return a.l(b)})).then(function(){return b("[project]/target_web/arrow_function_target/input/lazy.js [client] (ecmascript)")})})}]);
+
+//# sourceMappingURL=2iw87k2ct1ga9.js.map

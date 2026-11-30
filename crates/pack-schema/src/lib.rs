@@ -624,6 +624,10 @@ pub struct SchemaOptimizationConfig {
     #[schemars(description = "Whether to minify the output")]
     pub minify: Option<bool>,
 
+    /// Minify each JavaScript chunk item before grouping production browser chunks. Defaults to true when minification is enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minify_before_chunking: Option<bool>,
+
     /// Whether to extract legal comments to a separate LICENSE file
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(
@@ -827,13 +831,20 @@ pub struct SchemaSplitChunksConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaJsSplitChunkConfig {
-    #[serde(flatten)]
-    pub common: SchemaSplitChunkConfig,
-    /// Defaults to 1,000,000 bytes of estimated JavaScript before minification. Zero disables the limit.
+    /// Minimum chunk size in estimated bytes. Defaults to 20,000 with pre-chunk minification or 50,000 without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_chunk_size: Option<usize>,
+    /// Maximum chunk count per group. Defaults to 40.
+    #[serde(default = "default_max_chunk_count_per_group")]
+    pub max_chunk_count_per_group: usize,
+    /// Maximum size of a chunk eligible for merging. Defaults to 80,000 bytes with pre-chunk minification or 200,000 without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_merge_chunk_size: Option<usize>,
+    /// Best-effort JavaScript chunk size in estimated bytes. Defaults to 400,000 with pre-chunk minification or 1,000,000 without it. Zero disables the limit.
     /// Positive values are raised to at least three times minChunkSize.
     /// An indivisible module can exceed the limit.
-    #[serde(default = "default_max_js_chunk_size")]
-    pub max_chunk_size: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_chunk_size: Option<usize>,
 }
 
 /// Split chunk configuration
@@ -900,8 +911,7 @@ pub struct SchemaCssChunkingGraphOptions {
 
 // Import defaults from pack-core
 pub use pack_core::config::{
-    default_max_chunk_count_per_group, default_max_js_chunk_size, default_max_merge_chunk_size,
-    default_min_chunk_size,
+    default_max_chunk_count_per_group, default_max_merge_chunk_size, default_min_chunk_size,
 };
 
 // ---------------------------------------------------------------------------

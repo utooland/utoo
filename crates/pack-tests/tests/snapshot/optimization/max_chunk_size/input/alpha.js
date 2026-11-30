@@ -1,1 +1,2 @@
-console.log("max-chunk-size-alpha");
+const chunkSizeMessage = "max-chunk-size-alpha";
+console.log(chunkSizeMessage);

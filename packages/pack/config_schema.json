@@ -1120,30 +1120,36 @@
       "type": "object",
       "properties": {
         "maxChunkCountPerGroup": {
-          "description": "Maximum chunk count per group",
+          "description": "Maximum chunk count per group. Defaults to 40.",
           "default": 40,
           "type": "integer",
           "format": "uint",
           "minimum": 0.0
         },
         "maxChunkSize": {
-          "description": "Defaults to 1,000,000 bytes of estimated JavaScript before minification. Zero disables the limit. Positive values are raised to at least three times minChunkSize. An indivisible module can exceed the limit.",
-          "default": 1000000,
-          "type": "integer",
+          "description": "Best-effort JavaScript chunk size in estimated bytes. Defaults to 400,000 with pre-chunk minification or 1,000,000 without it. Zero disables the limit. Positive values are raised to at least three times minChunkSize. An indivisible module can exceed the limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint",
           "minimum": 0.0
         },
         "maxMergeChunkSize": {
-          "description": "Maximum merge chunk size",
-          "default": 200000,
-          "type": "integer",
+          "description": "Maximum size of a chunk eligible for merging. Defaults to 80,000 bytes with pre-chunk minification or 200,000 without it.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint",
           "minimum": 0.0
         },
         "minChunkSize": {
-          "description": "Minimum chunk size",
-          "default": 50000,
-          "type": "integer",
+          "description": "Minimum chunk size in estimated bytes. Defaults to 20,000 with pre-chunk minification or 50,000 without it.",
+          "type": [
+            "integer",
+            "null"
+          ],
           "format": "uint",
           "minimum": 0.0
         }
@@ -1509,6 +1515,13 @@
         },
         "minify": {
           "description": "Whether to minify the output",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "minifyBeforeChunking": {
+          "description": "Minify each JavaScript chunk item before grouping production browser chunks. Defaults to true when minification is enabled.",
           "type": [
             "boolean",
             "null"

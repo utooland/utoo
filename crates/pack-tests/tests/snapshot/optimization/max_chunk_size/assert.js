@@ -14,8 +14,9 @@ const markerChunk = (marker) => {
   return matches[0];
 };
 
+// At 96 bytes the two modules fit together only if they are minified before chunking.
 assert.notEqual(
   markerChunk("max-chunk-size-alpha"),
   markerChunk("max-chunk-size-beta"),
-  "the size limit must split the two modules even with a one-chunk count target",
+  "the unminified modules must split at 96 bytes even with a one-chunk count target",
 );
