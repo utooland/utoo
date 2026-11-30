@@ -1,0 +1,25 @@
+crates/pack-napi/src/pack_api/utils.rs
+  s_d059449e2d662f::t_ec86eff599ebc2 77-79
+.github/workflows/pack-integration.yml
+  s_d059449e2d662f::t_2eb2f847eaadc5 92-93
+packages/pack-cli/test/cache-recovery.test.cjs
+  s_d059449e2d662f::t_55d2954062cf36 2,12-15,26,37,45-47
+  s_d059449e2d662f::t_2eb2f847eaadc5 1,3-11,16-25,27-36,39-44,48-55
+  s_d059449e2d662f::t_2df30dcbe56fd2 38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17b058067239d2dec511c0f2b9451ba09819736e",
+  "prompts": {},
+  "sessions": {
+    "s_d059449e2d662f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a88-dc68-74e1-98c8-eb4160405851",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
