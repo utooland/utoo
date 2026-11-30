@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value as JsonValue;
 use turbo_esregex::EsRegex;
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{FxIndexMap, NonLocalValue, OperationValue, ResolvedVc, Vc};
+use turbo_tasks::{FxIndexMap, NonLocalValue, OperationValue, OrderedAutoMap, ResolvedVc, Vc};
 use turbo_tasks_env::EnvMap;
 use turbo_tasks_fs::{FileJsonContent, FileSystemPath};
 use turbopack::module_options::{
@@ -17,10 +17,7 @@ use turbopack::module_options::{
     WebpackRules, module_options_context::MdxTransformOptions,
 };
 use turbopack_core::{
-    chunk::{
-        ChunkingConfig, CompressOptions as MinifyCompressOptions, CompressType,
-        CrossOrigin as RuntimeCrossOriginLoading,
-    },
+    chunk::{ChunkingConfig, CrossOrigin as RuntimeCrossOriginLoading},
     issue::{Issue, IssueExt, IssueStage, StyledString},
     loader::{WebpackLoaderItem, WebpackLoaderItems},
     module_graph::style_groups::StyleGroupsAlgorithm,
@@ -42,70 +39,8 @@ use crate::{
     },
 };
 
-mod option_indexmap {
-    use std::hash::Hash;
-
-    use bincode::{
-        BorrowDecode, Decode, Encode,
-        de::{BorrowDecoder, Decoder},
-        enc::Encoder,
-        error::{DecodeError, EncodeError},
-    };
-    use turbo_tasks::FxIndexMap;
-
-    pub fn encode<E, K, V>(
-        map: &Option<FxIndexMap<K, V>>,
-        encoder: &mut E,
-    ) -> Result<(), EncodeError>
-    where
-        E: Encoder,
-        K: Encode,
-        V: Encode,
-    {
-        match map {
-            Some(map) => {
-                true.encode(encoder)?;
-                turbo_bincode::indexmap::encode(map, encoder)
-            }
-            None => false.encode(encoder),
-        }
-    }
-
-    pub fn decode<Context, D, K, V>(
-        decoder: &mut D,
-    ) -> Result<Option<FxIndexMap<K, V>>, DecodeError>
-    where
-        D: Decoder<Context = Context>,
-        K: Decode<Context> + Eq + Hash,
-        V: Decode<Context>,
-    {
-        if bool::decode(decoder)? {
-            turbo_bincode::indexmap::decode(decoder).map(Some)
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub fn borrow_decode<'de, Context, D, K, V>(
-        decoder: &mut D,
-    ) -> Result<Option<FxIndexMap<K, V>>, DecodeError>
-    where
-        D: BorrowDecoder<'de, Context = Context>,
-        K: BorrowDecode<'de, Context> + Eq + Hash,
-        V: BorrowDecode<'de, Context>,
-    {
-        if bool::borrow_decode(decoder)? {
-            turbo_bincode::indexmap::borrow_decode(decoder).map(Some)
-        } else {
-            Ok(None)
-        }
-    }
-}
-
 #[turbo_tasks::value(transparent)]
-pub struct ModularizeImports(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<String, ModularizeImportPackageConfig>,
-);
+pub struct ModularizeImports(OrderedAutoMap<String, ModularizeImportPackageConfig>);
 
 #[turbo_tasks::value(transparent)]
 pub struct OptionalJsonValue(
@@ -201,9 +136,7 @@ pub enum ProviderConfigValue {
 }
 
 #[turbo_tasks::value(transparent)]
-pub struct ProviderConfig(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<RcStr, ProviderConfigValue>,
-);
+pub struct ProviderConfig(OrderedAutoMap<RcStr, ProviderConfigValue>);
 
 #[turbo_tasks::value(eq = "manual")]
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, OperationValue)]
@@ -218,8 +151,7 @@ pub struct ServerConfig {
     /// configuration is used for backwards compatibility. When present, including an
     /// empty object, this completely replaces the top-level configuration for server
     /// entries and Server Functions.
-    #[bincode(with = "option_indexmap")]
-    pub externals: Option<FxIndexMap<RcStr, ExternalConfig>>,
+    pub externals: Option<OrderedAutoMap<RcStr, ExternalConfig>>,
     /// Configuration for Server Functions (RPC)
     pub function: Option<ServerFunctionConfig>,
     /*
@@ -329,8 +261,7 @@ pub struct Config {
     entry: Vec<EntryOptions>,
     module: Option<ModuleConfig>,
     resolve: Option<ResolveConfig>,
-    #[bincode(with = "option_indexmap")]
-    externals: Option<FxIndexMap<RcStr, ExternalConfig>>,
+    externals: Option<OrderedAutoMap<RcStr, ExternalConfig>>,
     output: Option<OutputConfig>,
     target: Option<RcStr>,
     source_maps: Option<bool>,
@@ -338,8 +269,7 @@ pub struct Config {
     bundle_analysis: bool,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     define: Option<FxIndexMap<String, JsonValue>>,
-    #[bincode(with = "option_indexmap")]
-    provider: Option<FxIndexMap<RcStr, ProviderConfigValue>>,
+    provider: Option<OrderedAutoMap<RcStr, ProviderConfigValue>>,
     images: Option<ImageConfig>,
     pub styles: Option<StyleConfig>,
     react: Option<ReactConfig>,
@@ -354,8 +284,7 @@ pub struct Config {
     persistent_caching: Option<bool>,
     cache_directory: Option<RcStr>,
     #[serde(default)]
-    #[bincode(with = "turbo_bincode::indexmap")]
-    additional_roots: FxIndexMap<String, AdditionalRootConfig>,
+    additional_roots: OrderedAutoMap<String, AdditionalRootConfig>,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     turbopack_memory_eviction: Option<serde_json::Value>,
     node_polyfill: Option<bool>,
@@ -369,7 +298,7 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn additional_roots(&self) -> &FxIndexMap<String, AdditionalRootConfig> {
+    pub fn additional_roots(&self) -> &OrderedAutoMap<String, AdditionalRootConfig> {
         &self.additional_roots
     }
 
@@ -385,7 +314,7 @@ impl Config {
         }
     }
 
-    fn resolved_server_externals(&self) -> Option<&FxIndexMap<RcStr, ExternalConfig>> {
+    fn resolved_server_externals(&self) -> Option<&OrderedAutoMap<RcStr, ExternalConfig>> {
         self.server
             .as_ref()
             .and_then(|server| server.externals.as_ref())
@@ -609,7 +538,7 @@ fn normalize_css_modules_pattern(pattern: &str) -> String {
 pub struct ResolveConfig {
     #[serde(rename = "alias")]
     #[bincode(with = "turbo_bincode::serde_self_describing")]
-    resolve_alias: Option<FxIndexMap<RcStr, JsonValue>>,
+    resolve_alias: Option<OrderedAutoMap<RcStr, JsonValue>>,
     #[serde(rename = "extensions")]
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     resolve_extensions: Option<Vec<RcStr>>,
@@ -644,8 +573,7 @@ pub struct OptimizationConfig {
     /// Defaults to true, matching Next.js.
     pub infer_module_side_effects: Option<bool>,
     pub package_imports: Option<Vec<RcStr>>,
-    #[bincode(with = "option_indexmap")]
-    pub modularize_imports: Option<FxIndexMap<String, ModularizeImportPackageConfig>>,
+    pub modularize_imports: Option<OrderedAutoMap<String, ModularizeImportPackageConfig>>,
     pub transpile_packages: Option<Vec<RcStr>>,
     pub remove_console: Option<RemoveConsoleConfig>,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
@@ -1065,8 +993,17 @@ pub enum ModuleIds {
 #[turbo_tasks::value(transparent)]
 pub struct OptionModuleIds(pub Option<ModuleIds>);
 
+#[turbo_tasks::task_input]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Encode, Decode)]
+pub struct CompressOptions {
+    pub(crate) passes: Option<u8>,
+    pub(crate) sequences: Option<u8>,
+    pub(crate) keep_classnames: Option<bool>,
+    pub(crate) keep_fnames: Option<bool>,
+}
+
 #[turbo_tasks::value(transparent)]
-pub struct OptionCompressType(pub Option<CompressType>);
+pub struct OptionCompressOptions(pub Option<CompressOptions>);
 
 // PluginRuntimeStrategy only makes sense when at least one pool backend is enabled.
 // On WASM targets (no pool features), skip this type entirely to avoid empty-enum
@@ -1154,8 +1091,7 @@ pub struct ExperimentalConfig {
 #[serde(rename_all = "camelCase")]
 pub struct ModuleConfig {
     #[serde(default)]
-    #[bincode(with = "turbo_bincode::indexmap")]
-    pub rules: FxIndexMap<RcStr, RuleConfigCollection>,
+    pub rules: OrderedAutoMap<RcStr, RuleConfigCollection>,
     #[serde(default)]
     pub references: Vec<ModuleReferenceConfig>,
 }
@@ -1336,9 +1272,7 @@ pub fn default_max_merge_chunk_size() -> usize {
 }
 
 #[turbo_tasks::value(transparent)]
-pub struct SplitChunksConfig(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<RcStr, SplitChunkConfig>,
-);
+pub struct SplitChunksConfig(OrderedAutoMap<RcStr, SplitChunkConfig>);
 
 #[turbo_tasks::value(transparent)]
 pub struct ResolveExtensions(Option<Vec<RcStr>>);
@@ -1359,9 +1293,7 @@ pub enum MdxOptions {
 }
 
 #[turbo_tasks::value(transparent)]
-pub struct ExternalsConfig(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<RcStr, ExternalConfig>,
-);
+pub struct ExternalsConfig(OrderedAutoMap<RcStr, ExternalConfig>);
 
 #[turbo_tasks::value(shared)]
 pub enum Platform {
@@ -2113,14 +2045,13 @@ impl Config {
     }
 
     #[turbo_tasks::function]
-    pub fn compress(&self) -> Vc<OptionCompressType> {
+    pub fn compress(&self) -> Vc<OptionCompressOptions> {
         let compress = match self
             .optimization
             .as_ref()
             .and_then(|op| op.compress.as_ref())
         {
             Some(JsonValue::Bool(false)) => None,
-            Some(JsonValue::Bool(true)) | None => Some(CompressType::Default),
             Some(JsonValue::Object(options)) => {
                 let parse_u8 = |key: &str| {
                     options
@@ -2128,14 +2059,14 @@ impl Config {
                         .and_then(|v| v.as_u64())
                         .and_then(|v| u8::try_from(v).ok())
                 };
-                Some(CompressType::Options(MinifyCompressOptions {
+                Some(CompressOptions {
                     passes: parse_u8("passes"),
                     sequences: parse_u8("sequences"),
                     keep_classnames: options.get("keepClassnames").and_then(|v| v.as_bool()),
                     keep_fnames: options.get("keepFnames").and_then(|v| v.as_bool()),
-                }))
+                })
             }
-            Some(_) => Some(CompressType::Default),
+            _ => Some(CompressOptions::default()),
         };
         Vc::cell(compress)
     }

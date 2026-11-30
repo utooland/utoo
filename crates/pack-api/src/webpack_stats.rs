@@ -71,7 +71,7 @@ async fn get_chunk_modules(
         .collect::<FxHashMap<_, _>>();
     let content = content.await?;
     let chunk_items = content
-        .chunk_item_code_module_ids_and_paths(ChunkMinification::None, false)
+        .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
         .await?;
     let strict_mode = match factory_format {
         ModuleFactoryFormat::Grouped => {

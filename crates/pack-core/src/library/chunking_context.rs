@@ -19,8 +19,8 @@ use turbopack_core::{
     chunk::{
         ChunkGroupResult, ChunkItem, ChunkItemOrBatchWithAsyncModuleInfo,
         ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingConfig, ChunkingConfigs,
-        ChunkingContext, EntryChunkGroupResult, EvaluatableAsset, MinifyType, SourceMapSourceType,
-        UnusedReferences,
+        ChunkingContext, EmitOption, EmitOptions, EntryChunkGroupResult, EvaluatableAsset,
+        SourceMapSourceType, UnusedReferences,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
         chunk_id_strategy::ModuleIdStrategy,
@@ -41,6 +41,7 @@ use turbopack_css::chunk::{CssChunk, CssChunkType};
 use turbopack_ecmascript::{
     async_chunk::module::AsyncLoaderModule,
     chunk::{ChunkMinification, EcmascriptChunk, EcmascriptChunkType},
+    emit_options::EcmascriptEmitOptions,
     manifest::{chunk_asset::ManifestAsyncModule, loader_module::ManifestLoaderModule},
 };
 use turbopack_ecmascript_runtime::RuntimeType;
@@ -105,8 +106,11 @@ impl LibraryChunkingContextBuilder {
         self
     }
 
-    pub fn minify_type(mut self, minify_type: MinifyType) -> Self {
-        self.chunking_context.minify_type = minify_type;
+    pub fn emit_options(
+        mut self,
+        options: impl IntoIterator<Item = ResolvedVc<Box<dyn EmitOption>>>,
+    ) -> Self {
+        self.chunking_context.emit_options.extend(options);
         self
     }
 
@@ -229,8 +233,8 @@ pub struct LibraryChunkingContext {
     enable_module_merging: bool,
     /// The kind of runtime to include in the output.
     runtime_type: RuntimeType,
-    /// Whether to minify resulting chunks
-    minify_type: MinifyType,
+    /// JavaScript and CSS emission settings.
+    emit_options: Vec<ResolvedVc<Box<dyn EmitOption>>>,
     /// Whether to extract legal comments from minified library chunks.
     extract_comments: bool,
     /// The source map variant emitted to disk.
@@ -287,7 +291,7 @@ impl LibraryChunkingContext {
                 asset_base_path: None,
                 environment,
                 runtime_type,
-                minify_type: MinifyType::NoMinify,
+                emit_options: vec![],
                 extract_comments: false,
                 emitted_source_map_type: Some(SourceMapType::Full),
                 source_map_generation_options: None,
@@ -318,11 +322,6 @@ impl LibraryChunkingContext {
     /// when `RuntimeType` has a single variant.
     pub fn runtime_type(&self) -> RuntimeType {
         self.runtime_type
-    }
-
-    /// Returns the minify type.
-    pub fn minify_type(&self) -> MinifyType {
-        self.minify_type
     }
 
     /// Returns whether legal comments should be extracted from minified chunks.
@@ -458,18 +457,16 @@ impl LibraryChunkingContext {
         self: Vc<Self>,
         ecmascript_chunk: Vc<EcmascriptChunk>,
     ) -> Result<Vc<RcStr>> {
-        let (minify_type, extract_comments) = {
-            let this = self.await?;
-            (this.minify_type(), this.extract_comments())
-        };
+        let emit_options = EcmascriptEmitOptions::get_or_default(Vc::upcast(self)).await?;
+        let extract_comments = self.await?.extract_comments();
         let chunk_items = ecmascript_chunk
             .chunk_content()
             .await?
-            .chunk_item_code_module_ids_and_paths(ChunkMinification::None, false)
+            .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
             .await?;
 
         let mut hasher = Xxh3Hash64Hasher::new();
-        hasher.write_ref(&minify_type);
+        hasher.write_value(emit_options.deterministic_hash());
         hasher.write_value(extract_comments);
         hasher.write_value(chunk_items.len());
 
@@ -635,8 +632,8 @@ impl ChunkingContext for LibraryChunkingContext {
     }
 
     #[turbo_tasks::function]
-    pub fn minify_type(&self) -> Vc<MinifyType> {
-        self.minify_type.cell()
+    fn emit_options(&self) -> Vc<EmitOptions> {
+        Vc::cell(self.emit_options.clone())
     }
 
     #[turbo_tasks::function]
@@ -787,6 +784,7 @@ impl ChunkingContext for LibraryChunkingContext {
             chunks,
             references,
             availability_info,
+            async_loader_availability,
         } = make_chunk_group(
             groups,
             module_graph,
@@ -825,6 +823,7 @@ impl ChunkingContext for LibraryChunkingContext {
             referenced_assets: OutputAssets::empty_resolved(),
             availability_info,
             chunk_group_bootstrap_params: None,
+            async_loader_availability: vec![async_loader_availability],
         }
         .cell())
     }
@@ -843,16 +842,16 @@ impl ChunkingContext for LibraryChunkingContext {
         let chunk = chunk_type
             .chunk(
                 Vc::upcast(*self),
-                vec![ChunkItemOrBatchWithAsyncModuleInfo::ChunkItem(
+                Box::new([ChunkItemOrBatchWithAsyncModuleInfo::ChunkItem(
                     ChunkItemWithAsyncModuleInfo {
                         chunk_item,
                         chunk_type,
                         module: None,
                         async_info: None,
                     },
-                )],
-                Vec::new(),
-                Vec::new(),
+                )]),
+                Box::default(),
+                Box::default(),
             )
             .to_resolved()
             .await?;
@@ -921,6 +920,7 @@ impl ChunkingContext for LibraryChunkingContext {
                 chunks,
                 references,
                 availability_info,
+                async_loader_availability,
             } = make_chunk_group(
                 smallvec![chunk_group.clone()],
                 module_graph,
@@ -997,6 +997,7 @@ impl ChunkingContext for LibraryChunkingContext {
                 referenced_assets: OutputAssets::empty_resolved(),
                 availability_info,
                 chunk_group_bootstrap_params: None,
+                async_loader_availability: vec![async_loader_availability],
             }
             .cell())
         }

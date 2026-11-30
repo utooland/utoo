@@ -65,12 +65,22 @@ fn init() {
     };
 
     use tokio::runtime::Builder;
-    use turbo_tasks::{panic_hooks::handle_panic, parallel::available_parallelism};
+    use turbo_tasks::{
+        PersistentCacheUnreadablePanic, panic_hooks::handle_panic, parallel::available_parallelism,
+    };
     use turbo_tasks_malloc::TurboMalloc;
 
     let prev_hook = take_hook();
     set_hook(Box::new(move |info| {
         handle_panic(info);
+        // Turbo-tasks may abort as soon as the panic unwinds.
+        if let Some(panic) = info
+            .payload()
+            .downcast_ref::<PersistentCacheUnreadablePanic>()
+        {
+            eprintln!("{}", panic.message);
+            return;
+        }
         prev_hook(info);
     }));
 

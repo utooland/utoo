@@ -994,12 +994,23 @@ if (typeof exports === 'object' && typeof module === 'object') {
 "[project]/runtime/node_library_build_runtime/input/index.js [library-server] (ecmascript)", ((__turbopack_context__) => {
 "use strict";
 
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$node_library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__$3c$locals$3e$__ = __turbopack_context__.i("[project]/runtime/node_library_build_runtime/input/index.js [library-server] (ecmascript) <locals>");
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$node_library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/node_library_build_runtime/input/meta space % 中文.mjs [library-server] (ecmascript)");
 __turbopack_context__.S([
-    "[project]/runtime/node_library_build_runtime/input/index.js [library-server] (ecmascript) <locals>",
-    "answer,r,entryEnv,j,entryUrl,K,readEntryUrl,P",
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$node_library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "answer,r",
     0,
-    "[project]/runtime/node_library_build_runtime/input/meta space % 中文.mjs [library-server] (ecmascript)",
-    "dependencyEnv,N,dependencyUrl,n,readDependencyUrl,W"
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$node_library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$server$5d$__$28$ecmascript$29$__,
+    "dependencyEnv,N,dependencyUrl,n",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$node_library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "entryEnv,j,entryUrl,K",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$node_library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$server$5d$__$28$ecmascript$29$__,
+    "readDependencyUrl,W",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$node_library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "readEntryUrl,P"
 ]);
 }),
 "[project]/runtime/node_library_build_runtime/input/index.js [library-server] (ecmascript) <locals>", ((__turbopack_context__) => {
@@ -1027,18 +1038,18 @@ function readEntryUrl() {
     return __TURBOPACK__import$2e$meta__.url;
 }
 __turbopack_context__.s([
-    "r",
-    0,
-    answer,
-    "j",
-    0,
-    entryEnv,
     "K",
     0,
     entryUrl,
     "P",
     0,
-    readEntryUrl
+    readEntryUrl,
+    "j",
+    0,
+    entryEnv,
+    "r",
+    0,
+    answer
 ]);
 }),
 "[project]/runtime/node_library_build_runtime/input/meta space % 中文.mjs [library-server] (ecmascript)", ((__turbopack_context__) => {
@@ -1065,12 +1076,12 @@ __turbopack_context__.s([
     "N",
     0,
     dependencyEnv,
-    "n",
-    0,
-    dependencyUrl,
     "W",
     0,
-    readDependencyUrl
+    readDependencyUrl,
+    "n",
+    0,
+    dependencyUrl
 ]);
 }),
 ],

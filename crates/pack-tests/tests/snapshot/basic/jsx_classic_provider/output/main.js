@@ -106,39 +106,56 @@ __turbopack_context__.s([
 "[project]/basic/jsx_classic_provider/input/index.tsx [library-client] (ecmascript)", ((__turbopack_context__) => {
 "use strict";
 
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$index$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/index.tsx [library-client] (ecmascript) <locals>");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$bare$2e$jsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/bare.jsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$imported$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/imported.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$type$2d$import$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/type-import.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$type$2d$namespace$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/type-namespace.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$value$2d$namespace$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/value-namespace.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$ambient$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/ambient.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$custom$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/custom.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$factory$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/factory.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$automatic$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/automatic.tsx [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$commonjs$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/commonjs.js [library-client] (ecmascript)");
 __turbopack_context__.S([
-    "[project]/basic/jsx_classic_provider/input/index.tsx [library-client] (ecmascript) <locals>",
-    "bareTsx,n,fragmentTsx,h",
-    0,
-    "[project]/basic/jsx_classic_provider/input/bare.jsx [library-client] (ecmascript)",
-    "bareJsx,P,fragmentJsx,U",
-    0,
-    "[project]/basic/jsx_classic_provider/input/imported.tsx [library-client] (ecmascript)",
-    "imported,f",
-    0,
-    "[project]/basic/jsx_classic_provider/input/type-import.tsx [library-client] (ecmascript)",
-    "typeImport,f",
-    0,
-    "[project]/basic/jsx_classic_provider/input/type-namespace.tsx [library-client] (ecmascript)",
-    "typeNamespace,f",
-    0,
-    "[project]/basic/jsx_classic_provider/input/value-namespace.tsx [library-client] (ecmascript)",
-    "valueNamespace,f",
-    0,
-    "[project]/basic/jsx_classic_provider/input/ambient.tsx [library-client] (ecmascript)",
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$ambient$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
     "ambient,f",
     0,
-    "[project]/basic/jsx_classic_provider/input/custom.tsx [library-client] (ecmascript)",
-    "custom,f",
-    0,
-    "[project]/basic/jsx_classic_provider/input/factory.tsx [library-client] (ecmascript)",
-    "providedFactory,f",
-    0,
-    "[project]/basic/jsx_classic_provider/input/automatic.tsx [library-client] (ecmascript)",
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$automatic$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
     "automatic,f",
     0,
-    "[project]/basic/jsx_classic_provider/input/commonjs.js [library-client] (ecmascript)",
-    "commonJS,default"
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$bare$2e$jsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "bareJsx,P",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$index$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "bareTsx,n",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$commonjs$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "commonJS,default",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$custom$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "custom,f",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$bare$2e$jsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "fragmentJsx,U",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$index$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "fragmentTsx,h",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$imported$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "imported,f",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$factory$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "providedFactory,f",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$type$2d$import$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "typeImport,f",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$type$2d$namespace$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "typeNamespace,f",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$value$2d$namespace$2e$tsx__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "valueNamespace,f"
 ]);
 }),
 "[project]/basic/jsx_classic_provider/input/index.tsx [library-client] (ecmascript) <locals>", ((__turbopack_context__) => {
@@ -161,12 +178,12 @@ const fragmentTsx = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2
 ;
 ;
 __turbopack_context__.s([
-    "n",
-    0,
-    bareTsx,
     "h",
     0,
-    fragmentTsx
+    fragmentTsx,
+    "n",
+    0,
+    bareTsx
 ]);
 }),
 "[project]/basic/jsx_classic_provider/input/react.js [library-client] (ecmascript)", ((__turbopack_context__) => {
@@ -194,12 +211,12 @@ function providedFactory(type, props, ...children) {
     };
 }
 __turbopack_context__.s([
-    "Z",
-    0,
-    importedReact,
     "X",
     0,
     providedFactory,
+    "Z",
+    0,
+    importedReact,
     "m",
     0,
     providedReact
