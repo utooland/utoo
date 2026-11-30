@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,39,(o,c,e)=>{console.log("max-chunk-size-alpha")}]);

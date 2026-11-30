@@ -1115,6 +1115,46 @@
         }
       }
     },
+    "SchemaJsSplitChunkConfig": {
+      "description": "JavaScript split chunk configuration",
+      "type": "object",
+      "properties": {
+        "maxChunkCountPerGroup": {
+          "description": "Maximum chunk count per group. Defaults to 40.",
+          "default": 40,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "maxChunkSize": {
+          "description": "Best-effort JavaScript chunk size in estimated bytes. Defaults to 400,000 with pre-chunk minification or 1,000,000 without it. Zero disables the limit. Positive values are raised to at least three times minChunkSize. An indivisible module can exceed the limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "maxMergeChunkSize": {
+          "description": "Maximum size of a chunk eligible for merging. Defaults to 80,000 bytes with pre-chunk minification or 200,000 without it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "minChunkSize": {
+          "description": "Minimum chunk size in estimated bytes. Defaults to 20,000 with pre-chunk minification or 50,000 without it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
     "SchemaLibraryOptions": {
       "description": "Library output configuration",
       "type": "object",
@@ -1480,6 +1520,13 @@
             "null"
           ]
         },
+        "minifyBeforeChunking": {
+          "description": "Minify each JavaScript chunk item before grouping production browser chunks. Defaults to true when minification is enabled.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "modularizeImports": {
           "description": "Modularize imports configuration",
           "type": [
@@ -1559,13 +1606,14 @@
         },
         "splitChunks": {
           "description": "Split chunks configuration",
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": {
-            "$ref": "#/definitions/SchemaSplitChunkConfig"
-          }
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaSplitChunksConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "transpilePackages": {
           "description": "Packages to transpile",
@@ -2074,6 +2122,32 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0.0
+        }
+      }
+    },
+    "SchemaSplitChunksConfig": {
+      "description": "Chunking options for production browser applications",
+      "type": "object",
+      "properties": {
+        "css": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaSplitChunkConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "js": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaJsSplitChunkConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

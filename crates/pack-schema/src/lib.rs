@@ -624,6 +624,10 @@ pub struct SchemaOptimizationConfig {
     #[schemars(description = "Whether to minify the output")]
     pub minify: Option<bool>,
 
+    /// Minify each JavaScript chunk item before grouping production browser chunks. Defaults to true when minification is enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minify_before_chunking: Option<bool>,
+
     /// Whether to extract legal comments to a separate LICENSE file
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(
@@ -666,7 +670,7 @@ pub struct SchemaOptimizationConfig {
     /// Split chunks configuration
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Split chunks configuration")]
-    pub split_chunks: Option<HashMap<String, SchemaSplitChunkConfig>>,
+    pub split_chunks: Option<SchemaSplitChunksConfig>,
 
     /// CSS chunking algorithm
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -812,6 +816,35 @@ pub enum SchemaRemoveConsoleConfig {
         #[schemars(description = "Methods to exclude from removal")]
         exclude: Option<Vec<String>>,
     },
+}
+
+/// Chunking options for production browser applications
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SchemaSplitChunksConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js: Option<SchemaJsSplitChunkConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub css: Option<SchemaSplitChunkConfig>,
+}
+
+/// JavaScript split chunk configuration
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaJsSplitChunkConfig {
+    /// Minimum chunk size in estimated bytes. Defaults to 20,000 with pre-chunk minification or 50,000 without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_chunk_size: Option<usize>,
+    /// Maximum chunk count per group. Defaults to 40.
+    #[serde(default = "default_max_chunk_count_per_group")]
+    pub max_chunk_count_per_group: usize,
+    /// Maximum size of a chunk eligible for merging. Defaults to 80,000 bytes with pre-chunk minification or 200,000 without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_merge_chunk_size: Option<usize>,
+    /// Best-effort JavaScript chunk size in estimated bytes. Defaults to 400,000 with pre-chunk minification or 1,000,000 without it. Zero disables the limit.
+    /// Positive values are raised to at least three times minChunkSize.
+    /// An indivisible module can exceed the limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_chunk_size: Option<usize>,
 }
 
 /// Split chunk configuration

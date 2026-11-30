@@ -17,7 +17,10 @@ use turbopack::module_options::{
     WebpackRules, module_options_context::MdxTransformOptions,
 };
 use turbopack_core::{
-    chunk::{ChunkingConfig, CrossOrigin as RuntimeCrossOriginLoading},
+    chunk::{
+        ChunkingConfig, CrossOrigin as RuntimeCrossOriginLoading,
+        chunking::DEFAULT_ESTIMATED_REQUEST_COST_BYTES,
+    },
     issue::{Issue, IssueExt, IssueStage, StyledString},
     loader::{WebpackLoaderItem, WebpackLoaderItems},
     module_graph::style_groups::StyleGroupsAlgorithm,
@@ -566,6 +569,8 @@ pub struct OptimizationConfig {
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     pub compress: Option<JsonValue>,
     pub minify: Option<bool>,
+    /// Minify individual JavaScript chunk items before production browser chunking.
+    pub minify_before_chunking: Option<bool>,
     /// Extract legal comments to a separate LICENSE file when minifying library output.
     pub extract_comments: Option<bool>,
     pub tree_shaking: Option<bool>,
@@ -577,7 +582,7 @@ pub struct OptimizationConfig {
     pub transpile_packages: Option<Vec<RcStr>>,
     pub remove_console: Option<RemoveConsoleConfig>,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
-    pub split_chunks: Option<FxIndexMap<RcStr, SplitChunkConfig>>,
+    pub split_chunks: Option<SplitChunksConfig>,
     pub css_chunking: Option<CssChunkingConfig>,
     /// Concatenate modules when possible to reduce the number of chunks.
     /// This can improve performance by reducing the number of requests and
@@ -1271,8 +1276,46 @@ pub fn default_max_merge_chunk_size() -> usize {
     200_000
 }
 
-#[turbo_tasks::value(transparent)]
-pub struct SplitChunksConfig(OrderedAutoMap<RcStr, SplitChunkConfig>);
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+pub struct SplitChunksConfig {
+    pub js: Option<JsSplitChunkConfig>,
+    pub css: Option<SplitChunkConfig>,
+}
+
+#[turbo_tasks::value]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, OperationValue)]
+#[serde(rename_all = "camelCase")]
+pub struct JsSplitChunkConfig {
+    pub min_chunk_size: Option<usize>,
+    pub max_chunk_count_per_group: Option<usize>,
+    pub max_merge_chunk_size: Option<usize>,
+    pub max_chunk_size: Option<usize>,
+}
+
+impl JsSplitChunkConfig {
+    pub(crate) fn chunking_config(self, minified_items: bool) -> ChunkingConfig {
+        // Next.js scales its byte-based defaults to 40% when measuring minified factories.
+        // Explicit limits are already in the units of the selected sizing mode.
+        let percent = if minified_items { 40 } else { 100 };
+        let size = |unminified: usize| unminified * percent / 100;
+        ChunkingConfig {
+            min_chunk_size: self
+                .min_chunk_size
+                .unwrap_or_else(|| size(default_min_chunk_size())),
+            max_chunk_count_per_group: self
+                .max_chunk_count_per_group
+                .unwrap_or_else(default_max_chunk_count_per_group),
+            max_merge_chunk_size: self
+                .max_merge_chunk_size
+                .unwrap_or_else(|| size(default_max_merge_chunk_size())),
+            max_chunk_size: self.max_chunk_size.unwrap_or_else(|| size(1_000_000)),
+            request_cost: minified_items
+                .then_some(DEFAULT_ESTIMATED_REQUEST_COST_BYTES * percent as u64 / 100),
+            ..Default::default()
+        }
+    }
+}
 
 #[turbo_tasks::value(transparent)]
 pub struct ResolveExtensions(Option<Vec<RcStr>>);
@@ -2203,6 +2246,51 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_js_chunking_defaults_follow_the_measured_item_size() {
+        let settings: JsSplitChunkConfig = serde_json::from_str("{}").unwrap();
+        for (minified, min, merge, max, cost) in [
+            (true, 20_000, 80_000, 400_000, Some(80_000)),
+            (false, 50_000, 200_000, 1_000_000, None),
+        ] {
+            let config = settings.chunking_config(minified);
+            assert_eq!(config.min_chunk_size, min);
+            assert_eq!(config.max_merge_chunk_size, merge);
+            assert_eq!(config.max_chunk_size, max);
+            assert_eq!(config.request_cost, cost);
+            assert_eq!(config.max_chunk_count_per_group, 40);
+        }
+    }
+
+    #[test]
+    fn browser_js_chunking_scales_only_defaults() {
+        let split: SplitChunksConfig = serde_json::from_value(serde_json::json!({
+            "js": { "minChunkSize": 100, "maxChunkSize": 200, "maxMergeChunkSize": 500, "maxChunkCountPerGroup": 7 },
+            "css": { "maxMergeChunkSize": 20 }
+        }))
+        .unwrap();
+        let only_max: JsSplitChunkConfig = serde_json::from_str(r#"{"maxChunkSize":0}"#).unwrap();
+        for minified in [false, true] {
+            let js = split.js.unwrap().chunking_config(minified);
+            assert_eq!(js.min_chunk_size, 100);
+            assert_eq!(js.max_merge_chunk_size, 500);
+            assert_eq!(js.max_chunk_size, 200);
+            assert_eq!(js.max_chunk_count_per_group, 7);
+            let normalized = js.normalized();
+            assert_eq!(normalized.max_chunk_size, 300);
+            assert_eq!(normalized.max_merge_chunk_size, 300);
+            let unlimited = only_max.chunking_config(minified);
+            assert_eq!(unlimited.max_chunk_size, 0);
+            assert_eq!(
+                unlimited.min_chunk_size,
+                if minified { 20_000 } else { 50_000 }
+            );
+        }
+        let css = ChunkingConfig::from(split.css.as_ref().unwrap());
+        assert_eq!(css.max_merge_chunk_size, 20);
+        assert_eq!(css.max_chunk_size, 0);
+    }
 
     #[test]
     fn browser_to_terminal_preserves_supported_levels() {
