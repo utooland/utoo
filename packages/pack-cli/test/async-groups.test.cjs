@@ -7,8 +7,6 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 function buildFixture(t, chunkFilename) {
-  const project = fs.mkdtempSync(path.join(os.tmpdir(), "up-async-groups-"));
-  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const config = {
     mode: "production",
     entry: [{ name: "main", import: "./app.js", html: {} }],
@@ -28,7 +26,6 @@ function buildFixture(t, chunkFilename) {
     },
   };
   const sources = {
-    "utoopack.json": JSON.stringify(config),
     "app.js": `import { left } from "./left/importer.js";
 globalThis.api = {
   left,
@@ -75,6 +72,13 @@ export const load = () => import(/* webpackChunkName: "overlap-a" */ "./shared.j
     sources[`${file}.js`] =
       `effects.push("${name}"); export default "${name}";`;
   }
+  return buildProject(t, config, sources);
+}
+
+function buildProject(t, config, sources) {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), "up-async-groups-"));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(project, "utoopack.json"), JSON.stringify(config));
   for (const [file, source] of Object.entries(sources)) {
     const filename = path.join(project, file);
     fs.mkdirSync(path.dirname(filename), { recursive: true });
@@ -283,4 +287,72 @@ test("up build applies the named group stem to content-hashed filename templates
       }
     });
   }
+});
+
+test("development reuses a named child group across different async parents", async (t) => {
+  const sources = {
+    "app.js": `globalThis.parents = [
+      () => import(/* webpackChunkName: "parent-a" */ "./parent-a.js"),
+      () => import(/* webpackChunkName: "parent-b" */ "./parent-b.js"),
+    ];`,
+    "child.js": `import a from "./marker-a.js";
+      import b from "./marker-b.js";
+      export const value = "shared child: " + a + b;
+      export const sibling = () => import(/* webpackChunkName: "children" */ "./sibling.js");`,
+    "sibling.js": `export const parent = () => import(/* webpackChunkName: "parent-a" */ "./parent-a.js");`,
+  };
+  for (const name of ["a", "b"]) {
+    sources[`marker-${name}.js`] = `export default "${name}";`;
+    sources[`parent-${name}.js`] =
+      `export { default as marker } from "./marker-${name}.js";
+      export const child = () => import(/* webpackChunkName: "children" */ "./child.js");`;
+  }
+  const output = buildProject(
+    t,
+    {
+      dev: true,
+      mode: "development",
+      entry: [{ name: "main", import: "./app.js", html: {} }],
+      output: { path: "./dist", publicPath: "/" },
+      sourceMaps: false,
+      persistentCaching: false,
+    },
+    sources,
+  );
+  const scripts = fs
+    .readdirSync(output)
+    .filter((name) => name.endsWith(".js"))
+    .map((name) => fs.readFileSync(path.join(output, name), "utf8"));
+  assert.equal(
+    scripts.filter((code) => code.includes("shared child: ")).length,
+    1,
+    "parent-specific dependencies must not produce extra copies of the child group",
+  );
+
+  // Each cold parent must request the same child assets, independent of load order.
+  const childRequests = [];
+  for (const first of [0, 1]) {
+    const runtime = await startRuntime(output);
+    const parents = runtime.context.parents;
+    const parent = await parents[first]();
+    const before = runtime.filenames.length;
+    const child = await parent.child();
+    childRequests.push(runtime.filenames.slice(before).sort());
+    assert.equal(child.value, "shared child: ab");
+    const after = runtime.filenames.length;
+    const sibling = await child.sibling();
+    assert.equal(
+      runtime.filenames.length,
+      after,
+      "the sibling is already in the child group",
+    );
+    const a = await parents[0]();
+    assert.equal(await sibling.parent(), a);
+    const other = await parents[1 - first]();
+    const shared = runtime.filenames.length;
+    assert.equal(await other.child(), child);
+    assert.equal(runtime.filenames.length, shared);
+  }
+  assert.ok(childRequests[0].length > 0);
+  assert.deepEqual(childRequests[0], childRequests[1]);
 });
