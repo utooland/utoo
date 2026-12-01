@@ -11,6 +11,7 @@ const serverMocks = vi.hoisted(() => ({
   hotReloader: {
     start: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
+    activateLazyChunk: vi.fn(async (_chunkPath: string) => true),
     getClientPaths: vi.fn(() => []),
     registerClient: vi.fn(),
     handleClientMessage: vi.fn(),
@@ -296,6 +297,54 @@ describe("dev server SPA history fallback", () => {
 
     const asset = await request("/app/app.js");
     expect(await asset.text()).toBe(JS_ASSET);
+  });
+
+  it.each([
+    ["/js/", "/js/workers/", "/js/app.js", "/js/workers/app.js"],
+    ["/assets/js/", "assets", "/assets/js/app.js", "/assets/app.js"],
+    ["https://cdn.example/assets/", "", "/app.js", "/app.js"],
+    ["auto", "https://example.test/workers/", "/app.js", "/workers/app.js"],
+    ["runtime", "//example.test/workers", "/app.js", "/workers/app.js"],
+    ["/client", "auto", "/client/app.js", "/auto/app.js"],
+    ["/", "/worker files/", "/app.js", "/worker%20files/app.js"],
+  ])(
+    "serves output files under publicPath %s and workerPublicPath %s",
+    async (publicPath, workerPublicPath, appUrl, workerUrl) => {
+      const request = await startServer({
+        output: { publicPath, workerPublicPath },
+      });
+      const appAsset = await request(appUrl);
+      expect(await appAsset.text()).toBe(JS_ASSET);
+      const workerAsset = await request(`${workerUrl}?params=[]`);
+      expect(await workerAsset.text()).toBe(JS_ASSET);
+    },
+  );
+
+  it("activates lazy chunks on the worker mount and serves their latest content hash", async () => {
+    fs.writeFileSync(
+      path.join(distPath, "lazy-compilation-job.abcdef.js"),
+      JS_ASSET,
+    );
+    const request = await startServer({
+      output: { publicPath: "/app/", workerPublicPath: "/app/worker files/" },
+      devServer: { lazyDynamicImports: true },
+    });
+    const chunk = "lazy-compilation-job.123456.js";
+    const response = await request(`/app/worker%20files/${chunk}`);
+    expect(serverMocks.hotReloader.activateLazyChunk).toHaveBeenCalledWith(
+      chunk,
+    );
+    expect(await response.text()).toBe(JS_ASSET);
+  });
+
+  it("matches the worker mount at a path boundary and preserves missing asset responses", async () => {
+    fs.writeFileSync(path.join(distPath, "workers-extra.js"), JS_ASSET);
+    const request = await startServer({
+      output: { publicPath: "/client/", workerPublicPath: "/workers/" },
+    });
+    expect(await (await request("/workers-extra.js")).text()).toBe(JS_ASSET);
+    expect((await request("/workers/missing.js")).status).toBe(404);
+    expect(await (await request("/dashboard")).text()).toBe(SPA_HTML);
   });
 
   it("keeps configured HTTP proxies ahead of fallback", async () => {

@@ -7,11 +7,19 @@ import type { ConfigComplete } from "../config/types";
 const [, , project, scenario] = process.argv;
 assert(
   project &&
-    ["self", "mutual", "ordinary", "self-sourcemap"].includes(scenario),
+    ["self", "mutual", "worker-public-path", "self-sourcemap"].includes(
+      scenario,
+    ),
 );
 const input = path.join(project, "src");
 const output = path.join(project, "dist");
 const sourceMaps = scenario === "self-sourcemap";
+const pageOrigin = "https://example.test";
+const workerPublicPath =
+  scenario === "worker-public-path" ? "/worker-assets/" : undefined;
+const publicPath = workerPublicPath
+  ? "https://cdn.example.test/assets/"
+  : "/assets/";
 const marker = "worker-content-v1";
 const dependency = "worker-dependency-v1";
 type Output = {
@@ -35,11 +43,26 @@ async function readOutput(): Promise<Output> {
     /^main\.[0-9a-f]{8}\.js$/.test(name),
   );
   assert(entry, "Missing content-hashed entry");
+  const pageBase = new URL(publicPath, pageOrigin);
+  const workerBase = new URL(workerPublicPath ?? publicPath, pageOrigin);
+  function scriptAt(url: URL, base: URL) {
+    assert.equal(url.origin, base.origin, `Unexpected script origin: ${url}`);
+    assert(
+      url.pathname.startsWith(base.pathname),
+      `Expected ${url} at ${base}`,
+    );
+    const name = url.pathname.slice(base.pathname.length);
+    assert(Object.hasOwn(files, name), `Missing emitted script: ${url}`);
+    return files[name];
+  }
   const errors: unknown[] = [];
   let currentScript: { src: string; getAttribute(): string } | undefined;
+  class Worker {
+    constructor(readonly url: URL) {}
+  }
   const context: Record<string, unknown> = {
     URL,
-    location: { origin: "https://example.test" },
+    location: { origin: pageOrigin },
     document: {
       get currentScript() {
         return currentScript;
@@ -65,23 +88,16 @@ async function readOutput(): Promise<Output> {
         },
       },
     },
-    Worker: class Worker {},
-    SharedWorker: class SharedWorker {
-      url: string;
-      constructor(url: URL) {
-        this.url = url.href;
-      }
-    },
+    Worker,
+    SharedWorker: class SharedWorker extends Worker {},
   };
   context.self = context;
   function execute(src: string) {
-    const name = new URL(src, "https://example.test").pathname.slice(
-      "/assets/".length,
-    );
+    const code = scriptAt(new URL(src, pageOrigin), pageBase);
     const previous = currentScript;
     currentScript = { src, getAttribute: () => src };
     try {
-      vm.runInNewContext(files[name], context, { timeout: 1000 });
+      vm.runInNewContext(code, context, { timeout: 1000 });
     } finally {
       currentScript = previous;
     }
@@ -94,20 +110,33 @@ async function readOutput(): Promise<Output> {
   // Default entry bootstraps load initial JS chunks asynchronously.
   await new Promise(setImmediate);
   assert.deepEqual(errors, []);
-  const sharedUrl = (context.shared as { url: string }).url;
-  const emitted = (url: string) => {
-    const name = new URL(url, "https://example.test/assets/").pathname.slice(
-      "/assets/".length,
-    );
-    assert(Object.hasOwn(files, name), "Missing worker output: " + name);
-  };
-  emitted(sharedUrl);
-  const params = JSON.parse(new URL(sharedUrl).searchParams.get("params")!);
-  for (const url of params[0]) emitted(url);
-  for (const [, chunks] of params[3] ?? [])
-    for (const chunk of chunks)
-      emitted(typeof chunk === "string" ? chunk : chunk.path);
-  return { files, entry, sharedUrl };
+  class WorkerGlobalScope {
+    WorkerGlobalScope = WorkerGlobalScope;
+    TURBOPACK_CHUNK_BASE_PATH = "";
+    TURBOPACK_WORKER_CHUNKS: [unknown, (string | { path: string })[]][] = [];
+  }
+  for (const worker of [context.worker, context.shared]) {
+    assert(worker instanceof Worker);
+    const scope = new WorkerGlobalScope();
+    const imports: string[] = [];
+    vm.runInNewContext(scriptAt(worker.url, workerBase), {
+      self: scope,
+      location: worker.url,
+      URL,
+      importScripts: (...urls: string[]) => imports.push(...urls),
+    });
+    assert(imports.length > 0, "Worker must load startup chunks");
+    for (const src of imports) scriptAt(new URL(src, worker.url), workerBase);
+    const runtimeBase = new URL(scope.TURBOPACK_CHUNK_BASE_PATH, pageOrigin);
+    assert.equal(runtimeBase.href, workerBase.href);
+    for (const [, chunks] of scope.TURBOPACK_WORKER_CHUNKS)
+      for (const chunk of chunks)
+        scriptAt(
+          new URL(typeof chunk === "string" ? chunk : chunk.path, runtimeBase),
+          workerBase,
+        );
+  }
+  return { files, entry, sharedUrl: (context.shared as Worker).url.href };
 }
 
 function containing(result: Output, value: string): string[] {
@@ -164,7 +193,7 @@ async function main() {
     "worker.js": [
       'import { value } from "./dependency.js";',
       'self.onmessage = () => postMessage("' + marker + ':" + value);',
-      ...(scenario === "ordinary"
+      ...(workerPublicPath
         ? []
         : [
             'globalThis.spawnWorker = () => new Worker(new URL("./' +
@@ -190,7 +219,8 @@ async function main() {
       path: output,
       filename: "[name].[contenthash:8].js",
       chunkFilename: "chunks/[name].[contenthash:8].js",
-      publicPath: "/assets/",
+      publicPath,
+      workerPublicPath,
       clean: true,
     },
     sourceMaps,

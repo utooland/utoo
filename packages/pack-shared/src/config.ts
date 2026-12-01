@@ -320,6 +320,8 @@ export interface ConfigComplete {
     >;
     /** URL prefix for chunks/assets. Use "runtime" for globalThis.publicPath or "auto" for current-script inference. */
     publicPath?: string;
+    /** Static URL prefix for browser worker scripts and their chunks. Defaults to publicPath. An empty string uses the site root. */
+    workerPublicPath?: string;
     crossOriginLoading?: false | "anonymous" | "use-credentials";
     chunkLoadingGlobal?: string;
     entryRootExport?: string;

@@ -1746,6 +1746,13 @@
               "type": "null"
             }
           ]
+        },
+        "workerPublicPath": {
+          "description": "Static URL prefix for browser worker scripts and their chunks. Defaults to publicPath. An empty string uses the site root.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

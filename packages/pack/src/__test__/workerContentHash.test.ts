@@ -10,7 +10,7 @@ const repoRoot = path.resolve(testDir, "../../../..");
 const execute = promisify(execFile);
 
 describe("worker content hashes", () => {
-  it.each(["self", "mutual", "ordinary", "self-sourcemap"])(
+  it.each(["self", "mutual", "worker-public-path", "self-sourcemap"])(
     "preserves cached hashes and SharedWorker identity for %s",
     async (scenario) => {
       const target = path.join(repoRoot, "target");
