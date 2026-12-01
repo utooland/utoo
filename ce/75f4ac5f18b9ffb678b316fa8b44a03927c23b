@@ -1,0 +1,22 @@
+packages/pack-cli/test/async-groups.test.cjs
+  s_c43c7ad08e4eba::t_fe05ba0acc30b1 306-307
+  s_c43c7ad08e4eba::t_ff104cf31c594d 75-81,291-305,308-358
+next.js
+  s_c43c7ad08e4eba::t_b66e00689fe15d 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce75f4ac5f18b9ffb678b316fa8b44a03927c23b",
+  "prompts": {},
+  "sessions": {
+    "s_c43c7ad08e4eba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f82-f3a2-7b52-a811-df1366caea5c",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
