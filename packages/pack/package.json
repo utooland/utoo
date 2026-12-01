@@ -10,6 +10,11 @@
       "import": "./esm/index.js",
       "require": "./cjs/index.js"
     },
+    "./build": {
+      "types": "./esm/commands/build.d.ts",
+      "import": "./esm/commands/build.js",
+      "require": "./cjs/commands/build.js"
+    },
     "./analyze": {
       "types": "./esm/commands/exportAnalyzeReport.d.ts",
       "import": "./esm/commands/exportAnalyzeReport.js",
@@ -25,6 +30,9 @@
     "*": {
       "analyze": [
         "esm/commands/exportAnalyzeReport.d.ts"
+      ],
+      "build": [
+        "esm/commands/build.d.ts"
       ]
     }
   },
