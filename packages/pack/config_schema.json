@@ -1470,6 +1470,17 @@
       "description": "Optimization configuration",
       "type": "object",
       "properties": {
+        "asyncGroups": {
+          "description": "Named async groups for literal package imports in browser applications.",
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
         "compress": {
           "description": "Whether to enable compression when minifying",
           "anyOf": [

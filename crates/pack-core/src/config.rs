@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -27,9 +27,12 @@ use turbopack_core::{
     resolve::ResolveAliasMap,
     source_map::{OptionSourceMapType, SourceMapGenerationOptions, SourceMapType},
 };
-use turbopack_ecmascript::transform::{
-    OptionReactCompilerTransformOptions, ReactCompilerCompilationMode, ReactCompilerTarget,
-    ReactCompilerTransformOptions,
+use turbopack_ecmascript::{
+    AsyncImportGroups,
+    transform::{
+        OptionReactCompilerTransformOptions, ReactCompilerCompilationMode, ReactCompilerTarget,
+        ReactCompilerTransformOptions,
+    },
 };
 use turbopack_ecmascript_plugins::transform::{
     emotion::EmotionTransformConfig, styled_components::StyledComponentsTransformConfig,
@@ -583,6 +586,8 @@ pub struct OptimizationConfig {
     pub remove_console: Option<RemoveConsoleConfig>,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     pub split_chunks: Option<SplitChunksConfig>,
+    #[serde(default)]
+    pub async_groups: BTreeMap<RcStr, Vec<RcStr>>,
     pub css_chunking: Option<CssChunkingConfig>,
     /// Concatenate modules when possible to reduce the number of chunks.
     /// This can improve performance by reducing the number of requests and
@@ -641,6 +646,28 @@ pub struct CssChunkingGraphOptions {
 }
 
 impl OptimizationConfig {
+    pub fn async_import_groups(&self) -> Result<ResolvedVc<AsyncImportGroups>> {
+        let mut requests = BTreeMap::new();
+        for (name, members) in &self.async_groups {
+            anyhow::ensure!(
+                !name.trim().is_empty(),
+                "optimization.asyncGroups requires a non-empty group name"
+            );
+            for request in members {
+                anyhow::ensure!(
+                    !request.trim().is_empty(),
+                    "Empty import request in optimization.asyncGroups group {name:?}"
+                );
+                if let Some(previous) = requests.insert(request.clone(), name.clone()) {
+                    anyhow::bail!(
+                        "Duplicate import request {request:?} in optimization.asyncGroups ({previous:?}, {name:?})"
+                    );
+                }
+            }
+        }
+        Ok(ResolvedVc::cell(requests))
+    }
+
     pub fn css_chunking_algorithm(&self) -> Result<StyleGroupsAlgorithm> {
         let Some(config) = &self.css_chunking else {
             return Ok(StyleGroupsAlgorithm::Default);
@@ -2248,6 +2275,31 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn async_import_groups_reject_ambiguous_members_and_empty_names() {
+        for (value, message) in [
+            (
+                serde_json::json!({ "charts": ["a"], "controls": ["a"] }),
+                "Duplicate import request",
+            ),
+            (serde_json::json!({ " ": ["a"] }), "non-empty group name"),
+            (
+                serde_json::json!({ "controls": [""] }),
+                "Empty import request",
+            ),
+        ] {
+            let config: OptimizationConfig =
+                serde_json::from_value(serde_json::json!({ "asyncGroups": value })).unwrap();
+            assert!(
+                config
+                    .async_import_groups()
+                    .unwrap_err()
+                    .to_string()
+                    .contains(message)
+            );
+        }
+    }
 
     #[test]
     fn browser_js_chunking_defaults_follow_the_measured_item_size() {

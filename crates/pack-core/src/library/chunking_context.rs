@@ -20,7 +20,7 @@ use turbopack_core::{
         ChunkGroupResult, ChunkItem, ChunkItemOrBatchWithAsyncModuleInfo,
         ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingConfig, ChunkingConfigs,
         ChunkingContext, EmitOption, EmitOptions, EntryChunkGroupResult, EvaluatableAsset,
-        SourceMapSourceType, UnusedReferences,
+        NamedAsyncGroup, SourceMapSourceType, UnusedReferences,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
         chunk_id_strategy::ModuleIdStrategy,
@@ -1024,6 +1024,7 @@ impl ChunkingContext for LibraryChunkingContext {
         module: Vc<Box<dyn ChunkableModule>>,
         module_graph: Vc<ModuleGraph>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<Box<dyn ChunkItem>>> {
         let chunking_context: ResolvedVc<Box<dyn ChunkingContext>> =
             Vc::upcast::<Box<dyn ChunkingContext>>(self)
@@ -1035,13 +1036,15 @@ impl ChunkingContext for LibraryChunkingContext {
                 module_graph,
                 *chunking_context,
                 availability_info,
+                group,
             )
             .to_resolved()
             .await?;
-            let loader_module = ManifestLoaderModule::new(*manifest_asset);
+            let loader_module = ManifestLoaderModule::new(*manifest_asset, module);
             loader_module.as_chunk_item(module_graph, *chunking_context)
         } else {
-            let module = AsyncLoaderModule::new(module, *chunking_context, availability_info);
+            let module =
+                AsyncLoaderModule::new(module, *chunking_context, availability_info, group);
             module.as_chunk_item(module_graph, *chunking_context)
         })
     }
@@ -1057,8 +1060,13 @@ impl ChunkingContext for LibraryChunkingContext {
     async fn async_loader_chunk_item_ident(
         self: Vc<Self>,
         module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<AssetIdent>> {
-        Ok(AsyncLoaderModule::asset_ident_for(module))
+        Ok(if self.await?.manifest_chunks {
+            ManifestLoaderModule::asset_ident_for(module, group)
+        } else {
+            AsyncLoaderModule::asset_ident_for(module, group)
+        })
     }
 
     #[turbo_tasks::function]

@@ -671,6 +671,10 @@ pub struct SchemaOptimizationConfig {
     #[schemars(description = "Console removal configuration")]
     pub remove_console: Option<SchemaRemoveConsoleConfig>,
 
+    /// Named async groups for literal package imports in browser applications.
+    #[serde(default)]
+    pub async_groups: HashMap<String, Vec<String>>,
+
     /// Split chunks configuration
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Split chunks configuration")]
