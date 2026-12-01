@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["input_lazy_11mlgucw-bu1y.js","input_index_0v35ad79qwm9a.js"],"runtimeModuleIds":["[project]/hmr/lazy_dynamic_imports/input/index.js [client] (ecmascript)"]}
+    {"otherChunks":["input_0zjqzsunadhjj.js","input_index_0v35ad79qwm9a.js"],"runtimeModuleIds":["[project]/hmr/lazy_dynamic_imports/input/index.js [client] (ecmascript)"]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];

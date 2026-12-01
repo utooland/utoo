@@ -290,6 +290,48 @@ Node.js, or library builds.
 }
 ```
 
+### Group dynamic imports
+
+In browser applications, literal dynamic imports with the same group name
+load together, including imports written in different files. Each call to
+`import()` evaluates its own target module and returns that module's namespace.
+
+When upgrading from a version that ignored chunk names, existing annotations in
+your application or its bundled dependencies take effect automatically. Imports
+that share a name can download more code on first use and issue fewer requests
+later. The emitted chunk filenames can also change.
+
+```js
+const loadSwitch = () => import(/* webpackChunkName: "rc-controls" */ "rc-switch");
+const loadSlider = () => import(/* turbopackChunkName: "rc-controls" */ "rc-slider");
+```
+
+To group packages centrally, list their exact import specifiers under
+`optimization.asyncGroups` in `utoopack.json`.
+
+```json
+{
+  "optimization": {
+    "asyncGroups": {
+      "rc-controls": ["rc-switch", "rc-checkbox", "rc-slider"]
+    }
+  }
+}
+```
+
+An explicit group comment takes precedence over the package mapping for that
+import. Use a distinct, nonempty name for each group and assign each package
+specifier to one group. A worker can reuse the same name for its own group.
+
+When a production group has one JavaScript chunk used exclusively by that group,
+the default filename includes the group name, for example
+`rc-controls-<contenthash>.js`. Set `output.chunkFilename` to
+`"[name].[contenthash:8].js"` for names like `rc-controls.1234abcd.js`.
+Use letters, digits, hyphens and underscores for a portable filename stem.
+Shared dependencies, CSS and chunk-size limits can produce multiple files.
+Shared chunks and templates without a content hash of at least eight characters
+use the usual generated names.
+
 ### Worktree and Symlink Debugging
 
 Use `additionalRoots` to let Pack follow symlinks into named directories outside

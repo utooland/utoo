@@ -18,9 +18,8 @@ use turbopack_core::{
 };
 use turbopack_css::chunk::CssChunk;
 use turbopack_ecmascript::{
-    async_chunk::module::AsyncLoaderModule,
+    async_chunk::{async_load_targets, module::AsyncLoaderModule},
     chunk::{EcmascriptChunk, EcmascriptChunkItemOrBatchWithAsyncInfo},
-    manifest::{chunk_asset::ManifestAsyncModule, loader_module::ManifestLoaderModule},
     merged_ecmascript_module_members,
     single_file_ecmascript_output::SingleFileEcmascriptOutput,
     worker_chunk::module::WorkerLoaderModule,
@@ -111,33 +110,32 @@ async fn chunk_item_load_candidates(
     index: &AnalyzeModuleIndex,
 ) -> Result<Vec<ChunkLoadTarget>> {
     let module = item.module().to_resolved().await?;
-    let target = if ResolvedVc::try_downcast_type::<WorkerLoaderModule>(module).is_some() {
-        None
-    } else if let Some(loader) = ResolvedVc::try_downcast_type::<AsyncLoaderModule>(module) {
-        Some(loader.await?.inner)
-    } else if let Some(manifest) = ResolvedVc::try_downcast_type::<ManifestAsyncModule>(module) {
-        Some(manifest.await?.inner)
-    } else if let Some(loader) = ResolvedVc::try_downcast_type::<ManifestLoaderModule>(module) {
-        Some(loader.await?.manifest.await?.inner)
+    let triggers = if ResolvedVc::try_downcast_type::<WorkerLoaderModule>(module).is_some() {
+        vec![ChunkLoadTrigger::Worker(module)]
+    } else if let Some(group) = async_load_targets(module).await? {
+        let mut triggers = Vec::new();
+        for target in group.entries() {
+            let ident = target.ident().to_string().owned().await?;
+            triggers.push(ChunkLoadTrigger::Async(
+                *index.by_ident.get(&ident).ok_or_else(|| {
+                    anyhow!("Async group trigger {ident} is missing from the analyzer module index")
+                })?,
+            ));
+        }
+        triggers
     } else {
         return Ok(vec![]);
-    };
-    // Use the same typed target as the module graph's async dependency, including
-    // next/dynamic entry wrappers. Synthetic loader identities do not join it.
-    let trigger = if let Some(target) = target {
-        let ident = target.ident().to_string().owned().await?;
-        ChunkLoadTrigger::Async(*index.by_ident.get(&ident).ok_or_else(|| {
-            anyhow!("Async group trigger {ident} is missing from the analyzer module index")
-        })?)
-    } else {
-        ChunkLoadTrigger::Worker(module)
     };
     let references = item.references().await?;
     let assets = references.assets.await?;
     Ok(assets
         .iter()
         .copied()
-        .map(|target| ChunkLoadTarget { target, trigger })
+        .flat_map(|target| {
+            triggers
+                .iter()
+                .map(move |&trigger| ChunkLoadTarget { target, trigger })
+        })
         .collect())
 }
 

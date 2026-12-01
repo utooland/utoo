@@ -41,7 +41,7 @@ pub(super) fn traverse_edges(
                     }
                     return Ok(GraphTraversalAction::Exclude);
                 }
-                ChunkingType::Async => EdgeKind::Async,
+                ChunkingType::Async | ChunkingType::NamedAsync(_) => EdgeKind::Async,
                 _ => EdgeKind::Sync,
             };
             visit(parent, target, kind)?;

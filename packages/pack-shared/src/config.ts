@@ -353,6 +353,8 @@ export interface ConfigComplete {
      * declare side effects. Defaults to `true`, matching Next.js.
      */
     inferModuleSideEffects?: boolean;
+    /** Group literal dynamic imports by exact package specifier in browser applications. */
+    asyncGroups?: Record<string, string[]>;
     /** Chunking options for production browser applications. */
     splitChunks?: {
       js?: SplitChunkConfig & {
