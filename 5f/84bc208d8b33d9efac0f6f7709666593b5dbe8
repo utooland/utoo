@@ -1,0 +1,23 @@
+packages/pack/README.md
+  s_c43c7ad08e4eba::t_93c1fb979ce617 299-303
+packages/pack-cli/test/async-groups.test.cjs
+  s_c43c7ad08e4eba::t_316e719085c166 40,51,70,194-196
+next.js
+  s_c43c7ad08e4eba::t_330271b4fa8b13 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5f84bc208d8b33d9efac0f6f7709666593b5dbe8",
+  "prompts": {},
+  "sessions": {
+    "s_c43c7ad08e4eba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f82-f3a2-7b52-a811-df1366caea5c",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
