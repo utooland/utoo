@@ -37,6 +37,7 @@ globalThis.api = {
   override: () => import(/* webpackChunkName: "rc-controls" */ "fixture-override"),
   throwing: () => import(/* webpackChunkName: "rc-controls" */ "./throwing.js"),
   plain: () => import("./plain.js"),
+  legacyMixed: () => import(/* webpackMode: "lazy", webpackIgnore: true */ "./legacy-mixed.js"),
   unsafeName: () => import(/* webpackChunkName: "../outside" */ "./unsafe-name.js"),
   worker: () => new Worker(new URL("./worker.js", import.meta.url)),
   sharedA: () => import(/* webpackChunkName: "overlap-a" */ "./shared.js"),
@@ -47,7 +48,7 @@ globalThis.api = {
   available: () => import("./available.js"),
 };`,
     "left/importer.js":
-      'export const left = () => import(/* webpackChunkName: "rc-controls" */ "./view.js");',
+      'export const left = () => import(/* webpackMode: "lazy", webpackChunkName: "rc-controls" */ "./view.js");',
     "right/importer.js":
       'export const right = () => import(/* turbopackChunkName: "rc-controls" */ "./view.js");',
     "throwing.js":
@@ -66,6 +67,7 @@ export const load = () => import(/* webpackChunkName: "overlap-a" */ "./shared.j
     ["configured", "configured"],
     ["override", "override"],
     ["plain", "plain"],
+    ["legacy-mixed", "legacy-mixed"],
     ["unsafe-name", "safe"],
     ["partner-a", "partnerA"],
     ["partner-b", "partnerB"],
@@ -189,6 +191,9 @@ test("up build loads named groups and evaluates their targets on demand", async 
       ]);
       assert.equal((await api.unsafeName()).default, "safe");
       assert.doesNotMatch(filenames.at(-1), /outside/);
+      const beforeLegacy = scripts.length;
+      assert.equal((await api.legacyMixed()).default, "legacy-mixed");
+      assert.equal(scripts.length, beforeLegacy + 1);
     },
   );
 

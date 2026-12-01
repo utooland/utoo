@@ -296,6 +296,11 @@ In browser applications, literal dynamic imports with the same group name
 load together, including imports written in different files. Each call to
 `import()` evaluates its own target module and returns that module's namespace.
 
+When upgrading from a version that ignored chunk names, existing annotations in
+your application or its bundled dependencies take effect automatically. Imports
+that share a name can download more code on first use and issue fewer requests
+later. The emitted chunk filenames can also change.
+
 ```js
 const loadSwitch = () => import(/* webpackChunkName: "rc-controls" */ "rc-switch");
 const loadSlider = () => import(/* turbopackChunkName: "rc-controls" */ "rc-slider");
