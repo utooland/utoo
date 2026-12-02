@@ -11,6 +11,7 @@ import fs from "fs";
 import getPort from "get-port";
 import { Hono } from "hono";
 import { parseAccept } from "hono/utils/accept";
+import { tryDecodeURI } from "hono/utils/url";
 import https from "https";
 import path from "path";
 import { BundleOptions } from "../config/types";
@@ -91,6 +92,14 @@ function normalizedPublicPath(publicPath: string | undefined): string {
 
 function isRuntimeResolvedPublicPath(publicPath: string | undefined): boolean {
   return publicPath === "runtime" || publicPath === "auto";
+}
+
+function workerMountPath(workerPublicPath: string | undefined): string {
+  if (!workerPublicPath) return "";
+  const origin = "http://localhost";
+  if (!URL.canParse(workerPublicPath, origin)) return "";
+  const { pathname } = new URL(workerPublicPath, origin);
+  return tryDecodeURI(pathname).replace(/\/+$/, "");
 }
 
 // --- Public types (match dev.ts for index switch) ---
@@ -435,6 +444,12 @@ async function runDev(
       publicPath && !isRuntimeResolvedPublicPath(publicPath)
         ? normalizedPublicPath(publicPath)
         : "";
+    const mountPaths = [
+      normalizedPrefix,
+      workerMountPath(options.config?.output?.workerPublicPath),
+    ]
+      .filter((prefix) => prefix.startsWith("/"))
+      .sort((a, b) => b.length - a.length);
 
     const app = new Hono();
     webSocket = createNodeWebSocket({ app });
@@ -444,18 +459,8 @@ async function runDev(
     // new content hash on activation; serve the browser's stable URL from there.
     const lazyChunkAliases = new Map<string, string>();
     const stripPublicPathPrefix = (reqPath: string): string => {
-      if (!normalizedPrefix) return reqPath;
-      // Absolute-URL publicPath: do not rewrite (match dev.ts).
-      if (
-        normalizedPrefix.startsWith("http://") ||
-        normalizedPrefix.startsWith("https://")
-      ) {
-        return reqPath;
-      }
-      if (pathHasPrefix(reqPath, normalizedPrefix)) {
-        return removePathPrefix(reqPath, normalizedPrefix);
-      }
-      return reqPath;
+      const prefix = mountPaths.find((mount) => pathHasPrefix(reqPath, mount));
+      return prefix ? removePathPrefix(reqPath, prefix) : reqPath;
     };
     const rewriteRequestPath = (reqPath: string): string => {
       // Aliases are keyed by the output-relative chunk path, i.e. after the

@@ -217,9 +217,8 @@ async fn run(resource: PathBuf) -> Result<PathBuf> {
     let tt = TurboTasks::new(TurboTasksBackend::new(
         BackendOptions {
             storage_mode: None,
-            // Enable dependency tracking when we are running under UPDATE=1 to ensure file writes
-            // don't crash the test.
-            dependency_tracking: *UPDATE,
+            // Snapshot writes and filesystem watchers can both invalidate tasks.
+            dependency_tracking: *UPDATE || project_options.watch.enable,
             eviction_mode: EvictionMode::Off,
             ..Default::default()
         },

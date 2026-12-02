@@ -48,6 +48,7 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `moduleIds` | ✅ | [Webpack `optimization.moduleIds`](https://webpack.js.org/configuration/optimization/#optimizationmoduleids) | `named` or `deterministic` in production; development always uses `named` |
 |  | `minify` | ✅ | [Webpack `optimization.minimize`](https://webpack.js.org/configuration/optimization/#optimizationminimize) |  |
 |  | `treeShaking` | ✅ | [Webpack `tree-shaking` guide](https://webpack.js.org/guides/tree-shaking/#root) | ESM and CommonJS tree shaking |
+|  | `asyncGroups` | ✅ | [Group dynamic imports](../README.md#group-dynamic-imports) | Group literal dynamic imports by exact package specifier in browser builds |
 |  | `splitChunks` | 🟠 | [Pack configuration](../config_schema.json) | Turbopack heuristics for production browser builds: JS size/count thresholds and CSS `maxMergeChunkSize` |
 |  | `modularizeImports` | ✅ | [UmiJS `babel-plugin-import`](https://github.com/umijs/babel-plugin-import) |  |
 |  | `packageImports` | ✅ | [Next.js `optimizePackageImports`](https://nextjs.org/docs/app/api-reference/config/next-config-js/optimizePackageImports) | Configured packages are merged with the built-in optimization list |
@@ -77,7 +78,7 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 | MDX | `mdx` | ✅ | [MDX snapshot](../../../crates/pack-tests/tests/snapshot/mdx/basic) | Opt-in Rust MDX transform; boolean or options for JSX runtime, provider and CommonMark/GFM parsing |
 | Stats | `stats` | ✅ | [Webpack `stats` configuration](https://webpack.js.org/configuration/stats/#root) | Opt-in Webpack-compatible `stats.json` for client, server and library outputs |
 | Analysis | `ANALYZE` | ✅ | [Webpack Bundle Analyzer](https://github.com/webpack-contrib/webpack-bundle-analyzer) | Set `ANALYZE=1` to generate stats and launch the bundle analyzer |
-| Magic Comments | `webpackChunkName` | 🟠 | [Webpack `module` methods](https://webpack.js.org/api/module-methods/#magic-comments) | Chunk naming via this comment is not implemented |
+| Magic Comments | `webpackChunkName`, `turbopackChunkName` | 🟠 | [Group dynamic imports](../README.md#group-dynamic-imports) | Group literal dynamic imports sharing a name in browser builds |
 |  | `webpackIgnore` | ✅ | [Ignore-comment snapshot](../../../crates/pack-tests/tests/snapshot/ignore_comments) | Supported for `import()`, `require()` and URL references |
 | SWC Transform Plugin | `swcPlugins` | ✅ | [SWC ECMAScript Plugins](https://swc.rs/docs/plugin/ecmascript/getting-started) | Custom SWC ECMAScript transform plugins |
 | Module Federation |  | ❓ |  | No built-in Module Federation integration |

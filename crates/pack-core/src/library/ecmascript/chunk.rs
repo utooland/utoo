@@ -8,8 +8,8 @@ use turbo_tasks_fs::{File, FileContent, FileSystemPath, rope::RopeBuilder};
 use turbopack_core::{
     asset::{Asset, AssetContent},
     chunk::{
-        ChunkData, ChunkingContext, ChunksData, EvaluatableAssets, MinifyType,
-        ModuleChunkItemIdExt, ModuleId, ModuleIds,
+        ChunkData, ChunkingContext, ChunksData, EvaluatableAssets, ModuleChunkItemIdExt, ModuleId,
+        ModuleIds,
     },
     code_builder::{Code, CodeBuilder},
     ident::AssetIdent,
@@ -21,7 +21,8 @@ use turbopack_core::{
 };
 use turbopack_ecmascript::{
     chunk::{ChunkMinification, EcmascriptChunk, EcmascriptChunkData, EcmascriptChunkPlaceable},
-    minify::{get_compress_options_for_target, minify, minify_with_legal_comments},
+    emit_options::EcmascriptEmitOptions,
+    minify::{minify, minify_with_legal_comments},
     utils::StringifyJs,
 };
 use turbopack_ecmascript_runtime::RuntimeType;
@@ -82,7 +83,7 @@ impl EcmascriptLibraryChunk {
         let content = this.chunk.chunk_content().await?;
         // Items are already globally sorted by module path upstream.
         let chunk_items = content
-            .chunk_item_code_module_ids_and_paths(ChunkMinification::None, false)
+            .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
             .await?;
 
         let mut code = CodeBuilder::new(false, source_map_options);
@@ -103,17 +104,16 @@ impl EcmascriptLibraryChunk {
         )
         .await?;
         let mut license_comments = None;
-        if let MinifyType::Minify { mangle, compress } = this.chunking_context.await?.minify_type()
-        {
+        let emit_options =
+            EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context)).await?;
+        if let Some(minify_options) = &emit_options.swc_minify_options {
             let supports_arrow_functions = *environment
                 .runtime_versions()
                 .supports_arrow_functions()
                 .await?;
-            let compress_options =
-                get_compress_options_for_target(compress, mangle, supports_arrow_functions);
             if this.chunking_context.await?.extract_comments() {
                 let (minified_code, comments) =
-                    minify_with_legal_comments(code, source_maps, mangle, compress_options)?;
+                    minify_with_legal_comments(code, source_maps, minify_options)?;
                 code = minified_code;
 
                 if !comments.is_empty() {
@@ -129,7 +129,7 @@ impl EcmascriptLibraryChunk {
                     license_comments = Some(format!("{}\n", comments.join("\n\n")).into());
                 }
             } else {
-                code = minify(code, source_maps, mangle, compress_options)?;
+                code = minify(code, source_maps, minify_options)?;
             }
             // The shared minifier emits modern formatting (e.g. optional do/while semicolons).
             // Re-emit legacy output as ES5 without transforming or injecting helpers again.
@@ -232,9 +232,11 @@ impl OutputAssetsReference for EcmascriptLibraryChunk {
             .chunking_context
             .reference_chunk_source_maps(Vc::upcast(self))
             .await?;
-        let chunking_context = this.chunking_context.await?;
-        let include_license = matches!(chunking_context.minify_type(), MinifyType::Minify { .. })
-            && chunking_context.extract_comments()
+        let include_license = this.chunking_context.await?.extract_comments()
+            && EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context))
+                .await?
+                .swc_minify_options
+                .is_some()
             && self.processed_code().await?.license_comments.is_some();
         let ref_assets = chunk_references.assets.await?;
         let mut assets = Vec::with_capacity(
@@ -456,7 +458,7 @@ impl EcmascriptLibraryEvaluateChunk {
         // Items are already globally sorted by module path upstream so that
         // similar modules stay together and the chunks gzip better.
         let chunk_items = content
-            .chunk_item_code_module_ids_and_paths(ChunkMinification::None, false)
+            .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
             .await?;
         for item in &chunk_items {
             write!(code, "\n{}, ", StringifyJs(&item.id))?;
@@ -488,17 +490,16 @@ impl EcmascriptLibraryEvaluateChunk {
         .await?;
 
         let mut license_comments = None;
-        if let MinifyType::Minify { mangle, compress } = this.chunking_context.await?.minify_type()
-        {
+        let emit_options =
+            EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context)).await?;
+        if let Some(minify_options) = &emit_options.swc_minify_options {
             let supports_arrow_functions = *environment
                 .runtime_versions()
                 .supports_arrow_functions()
                 .await?;
-            let compress_options =
-                get_compress_options_for_target(compress, mangle, supports_arrow_functions);
             if this.chunking_context.await?.extract_comments() {
                 let (minified_code, comments) =
-                    minify_with_legal_comments(code, source_maps, mangle, compress_options)?;
+                    minify_with_legal_comments(code, source_maps, minify_options)?;
                 code = minified_code;
 
                 if !comments.is_empty() {
@@ -514,7 +515,7 @@ impl EcmascriptLibraryEvaluateChunk {
                     license_comments = Some(format!("{}\n", comments.join("\n\n")).into());
                 }
             } else {
-                code = minify(code, source_maps, mangle, compress_options)?;
+                code = minify(code, source_maps, minify_options)?;
             }
             // The shared minifier emits modern formatting (e.g. optional do/while semicolons).
             // Re-emit legacy output as ES5 without transforming or injecting helpers again.
@@ -640,9 +641,11 @@ impl OutputAssetsReference for EcmascriptLibraryEvaluateChunk {
             .chunking_context
             .reference_chunk_source_maps(Vc::upcast(self))
             .await?;
-        let chunking_context = this.chunking_context.await?;
-        let include_license = matches!(chunking_context.minify_type(), MinifyType::Minify { .. })
-            && chunking_context.extract_comments()
+        let include_license = this.chunking_context.await?.extract_comments()
+            && EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context))
+                .await?
+                .swc_minify_options
+                .is_some()
             && self.processed_code().await?.license_comments.is_some();
         let ref_assets = chunk_references.assets.await?;
         let other_chunks = this.other_chunks.await?;

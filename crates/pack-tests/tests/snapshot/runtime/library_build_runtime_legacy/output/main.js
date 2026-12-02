@@ -1412,15 +1412,18 @@ function _type_of(obj) {
         "[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript)",
         function(__turbopack_context__) {
             "use strict";
+            var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript) <locals>");
+            var __TURBOPACK__imported__module__$5b$externals$5d2f$ExternalValue__$5b$external$5d$__$28$ExternalValue$2c$__global$29$__ = __turbopack_context__.i("[externals]/ExternalValue [external] (ExternalValue, global)");
+            var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$asset$2e$svg__$28$static__in__ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime_legacy/input/asset.svg (static in ecmascript)");
             __turbopack_context__.S([
-                "[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript) <locals>",
-                "flag,V,globals,U,last,z,load,_,localGlobal,e,read,x",
+                __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$asset$2e$svg__$28$static__in__ecmascript$29$__,
+                "asset,default",
                 0,
-                "[externals]/ExternalValue [external] (ExternalValue, global)",
+                __TURBOPACK__imported__module__$5b$externals$5d2f$ExternalValue__$5b$external$5d$__$28$ExternalValue$2c$__global$29$__,
                 "external,default",
                 0,
-                "[project]/runtime/library_build_runtime_legacy/input/asset.svg (static in ecmascript)",
-                "asset,default"
+                __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+                "flag,V,globals,U,last,z,load,_,localGlobal,e,read,x"
             ]);
         },
         "[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript) <locals>",
@@ -1468,15 +1471,12 @@ function _type_of(obj) {
                 };
             }
             __turbopack_context__.s([
-                "V",
-                0,
-                flag,
                 "U",
                 0,
                 globals,
-                "z",
+                "V",
                 0,
-                last,
+                flag,
                 "_",
                 0,
                 load,
@@ -1485,7 +1485,10 @@ function _type_of(obj) {
                 localGlobal,
                 "x",
                 0,
-                read
+                read,
+                "z",
+                0,
+                last
             ]);
         },
         "[project]/runtime/library_build_runtime_legacy/input/lazy.js [library-client] (ecmascript)",

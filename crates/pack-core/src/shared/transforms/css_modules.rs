@@ -20,9 +20,9 @@ pub fn get_auto_css_modules_rule() -> ModuleRule {
     ModuleRule::new(
         module_rule_match_js_no_url(false),
         vec![ModuleRuleEffect::ExtendEcmascriptTransforms {
-            preprocess: ResolvedVc::cell(vec![auto_css_modules_transform]),
-            main: ResolvedVc::cell(vec![]),
-            postprocess: ResolvedVc::cell(vec![]),
+            preprocess: ResolvedVc::cell(vec![auto_css_modules_transform].into_boxed_slice()),
+            main: ResolvedVc::cell(Box::default()),
+            postprocess: ResolvedVc::cell(Box::default()),
         }],
     )
 }

@@ -65,7 +65,7 @@ toml                              = "0.8"
 tracing                           = "0.1.41"
 tracing-subscriber                = { version = "0.3.19", features = ["env-filter", "fmt"] }
 # SWC crates
-swc_core                          = { version = "84.0.1", default-features = false, features = [
+swc_core                          = { version = "84.1.1", default-features = false, features = [
   "ecma_loader_lru",
   "ecma_loader_parking_lot",
   "parallel_rayon",
@@ -138,10 +138,8 @@ too_many_arguments = "allow"
 [patch.crates-io]
 bincode          = { git = "https://github.com/vercel-labs/bincode-fork.git", branch = "main" }
 include_dir      = { git = "https://github.com/vercel-labs/include_dir", branch = "turbopack" }
-libmimalloc-sys  = { git = "https://github.com/utooland/mimalloc_rust.git" }
 lightningcss     = { git = "https://github.com/utooland/lightningcss", branch = "support-css-module-global" }
 mdxjs            = { git = "https://github.com/vercel-labs/mdxjs-rs-turbopack.git", branch = "turbopack" }
-mimalloc         = { git = "https://github.com/utooland/mimalloc_rust.git" }
 parcel_selectors = { git = "https://github.com/utooland/lightningcss", branch = "support-css-module-global" }
 tokio            = { package = "tokio", git = "https://github.com/utooland/tokio.git" }
 tokio-util       = { package = "tokio-util", git = "https://github.com/utooland/tokio.git" }

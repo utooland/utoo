@@ -154,6 +154,7 @@ async fn analyze_module_index(
                     if !matches!(
                         reference.chunking_type,
                         ChunkingType::Async
+                            | ChunkingType::NamedAsync(_)
                             | ChunkingType::Traced { .. }
                             | ChunkingType::Isolated { .. }
                     ) {

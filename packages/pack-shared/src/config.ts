@@ -276,6 +276,12 @@ export type CssChunkingConfig =
       weightDistribution?: number;
     };
 
+interface SplitChunkConfig {
+  minChunkSize?: number;
+  maxChunkCountPerGroup?: number;
+  maxMergeChunkSize?: number;
+}
+
 export interface ConfigComplete {
   entry: EntryOptions[];
   mode?: "production" | "development";
@@ -314,6 +320,8 @@ export interface ConfigComplete {
     >;
     /** URL prefix for chunks/assets. Use "runtime" for globalThis.publicPath or "auto" for current-script inference. */
     publicPath?: string;
+    /** Static URL prefix for browser worker scripts and their chunks. Defaults to publicPath. An empty string uses the site root. */
+    workerPublicPath?: string;
     crossOriginLoading?: false | "anonymous" | "use-credentials";
     chunkLoadingGlobal?: string;
     entryRootExport?: string;
@@ -335,6 +343,8 @@ export interface ConfigComplete {
           keepFnames?: boolean;
         };
     minify?: boolean;
+    /** Minify each JS chunk item before grouping production browser chunks. Defaults to true when minification is enabled. */
+    minifyBeforeChunking?: boolean;
     /** Extract legal comments to `[file].LICENSE.txt` when minifying library output. */
     extractComments?: boolean;
     treeShaking?: boolean;
@@ -343,14 +353,21 @@ export interface ConfigComplete {
      * declare side effects. Defaults to `true`, matching Next.js.
      */
     inferModuleSideEffects?: boolean;
-    splitChunks?: Record<
-      "js" | "css",
-      {
-        minChunkSize?: number;
-        maxChunkCountPerGroup?: number;
-        maxMergeChunkSize?: number;
-      }
-    >;
+    /** Group literal dynamic imports by exact package specifier in browser applications. */
+    asyncGroups?: Record<string, string[]>;
+    /** Chunking options for production browser applications. */
+    splitChunks?: {
+      js?: SplitChunkConfig & {
+        /**
+         * Defaults to 400,000 estimated bytes when minifying before chunking,
+         * or 1,000,000 when sizing unminified modules.
+         * Zero disables the limit. Positive values are raised to at least three
+         * times minChunkSize. An indivisible module can exceed the limit.
+         */
+        maxChunkSize?: number;
+      };
+      css?: SplitChunkConfig;
+    };
     cssChunking?: CssChunkingConfig;
     modularizeImports?: Record<
       string,

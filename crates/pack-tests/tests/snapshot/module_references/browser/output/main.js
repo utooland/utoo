@@ -988,10 +988,10 @@ const __reference0 = (0, __TURBOPACK__imported__module__$5b$project$5d2f$module_
 ;
 ;
 __turbopack_context__.s([
-    "i",
+    "U",
     0,
     __reference0,
-    "U",
+    "i",
     0,
     __reference0
 ]);
@@ -999,12 +999,17 @@ __turbopack_context__.s([
 "[project]/module_references/browser/input/index.js [library-client] (ecmascript)", ((__turbopack_context__) => {
 "use strict";
 
+var __TURBOPACK__imported__module__$5b$project$5d2f$module_references$2f$browser$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__ = __turbopack_context__.i("[project]/module_references/browser/input/index.js [library-client] (ecmascript) <locals>");
+var __TURBOPACK__imported__module__$5b$project$5d2f$module_references$2f$browser$2f$input$2f$runtime$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/module_references/browser/input/runtime.js [library-client] (ecmascript)");
 __turbopack_context__.S([
-    "[project]/module_references/browser/input/index.js [library-client] (ecmascript) <locals>",
-    "aliasesMatch,$,instance,A",
+    __TURBOPACK__imported__module__$5b$project$5d2f$module_references$2f$browser$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "aliasesMatch,$",
     0,
-    "[project]/module_references/browser/input/runtime.js [library-client] (ecmascript)",
-    "calls,E,creations,Z"
+    __TURBOPACK__imported__module__$5b$project$5d2f$module_references$2f$browser$2f$input$2f$runtime$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "calls,E,creations,Z",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$module_references$2f$browser$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "instance,A"
 ]);
 }),
 "[project]/module_references/browser/input/index.js [library-client] (ecmascript) <locals>", ((__turbopack_context__) => {
@@ -1047,11 +1052,11 @@ __turbopack_context__.s([
     "E",
     0,
     calls,
+    "Z",
+    ()=>creations,
     "c",
     0,
-    createReference,
-    "Z",
-    ()=>creations
+    createReference
 ]);
 }),
 ],

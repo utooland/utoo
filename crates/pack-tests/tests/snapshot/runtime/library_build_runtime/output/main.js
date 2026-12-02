@@ -982,15 +982,24 @@ if (typeof exports === 'object' && typeof module === 'object') {
 "[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript)", ((__turbopack_context__) => {
 "use strict";
 
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript) <locals>");
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$icon$2e$svg__$28$static__in__ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime/input/icon.svg (static in ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime/input/meta space % 中文.mjs [library-client] (ecmascript)");
 __turbopack_context__.S([
-    "[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript) <locals>",
-    "entryEnv,j,entryUrl,K,readEntryUrl,P",
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "answer,r,dependencyEnv,N,dependencyUrl,n",
     0,
-    "[project]/runtime/library_build_runtime/input/icon.svg (static in ecmascript)",
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "entryEnv,j,entryUrl,K",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$icon$2e$svg__$28$static__in__ecmascript$29$__,
     "icon,default",
     0,
-    "[project]/runtime/library_build_runtime/input/meta space % 中文.mjs [library-client] (ecmascript)",
-    "answer,r,dependencyEnv,N,dependencyUrl,n,readDependencyUrl,W"
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "readDependencyUrl,W",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "readEntryUrl,P"
 ]);
 }),
 "[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript) <locals>", ((__turbopack_context__) => {
@@ -1020,15 +1029,15 @@ function readEntryUrl() {
     return meta.url;
 }
 __turbopack_context__.s([
-    "j",
-    0,
-    entryEnv,
     "K",
     0,
     entryUrl,
     "P",
     0,
-    readEntryUrl
+    readEntryUrl,
+    "j",
+    0,
+    entryEnv
 ]);
 }),
 "[project]/runtime/library_build_runtime/input/meta space % 中文.mjs [library-client] (ecmascript)", ((__turbopack_context__) => {
@@ -1054,18 +1063,18 @@ function readDependencyUrl() {
     return meta.url;
 }
 __turbopack_context__.s([
-    "r",
-    0,
-    answer,
     "N",
     0,
     dependencyEnv,
+    "W",
+    0,
+    readDependencyUrl,
     "n",
     0,
     dependencyUrl,
-    "W",
+    "r",
     0,
-    readDependencyUrl
+    answer
 ]);
 }),
 "[project]/runtime/library_build_runtime/input/icon.svg (static in ecmascript)", ((__turbopack_context__) => {

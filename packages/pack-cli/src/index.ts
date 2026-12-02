@@ -1,5 +1,4 @@
 import { defineCommand, runMain } from "citty";
-import exportAnalyze from "./commands/analyzeExport";
 
 const main = defineCommand({
   meta: {
@@ -15,10 +14,11 @@ const main = defineCommand({
   },
 });
 
-export const run = (rawArgs = process.argv.slice(2)) => {
+export const run = async (rawArgs = process.argv.slice(2)) => {
   // Citty runs parent handlers after subcommands and treats option values as
   // subcommand names. Dispatch replay separately so it never starts a capture.
   if (rawArgs[0] === "analyze" && rawArgs[1] === "export") {
+    const { default: exportAnalyze } = await import("./commands/analyzeExport");
     return runMain(exportAnalyze, { rawArgs: rawArgs.slice(2) });
   }
   return runMain(main, { rawArgs });

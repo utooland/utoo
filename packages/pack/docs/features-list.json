@@ -283,6 +283,12 @@
           "remarks": "ESM and CommonJS tree shaking"
         },
         {
+          "featureLevel2": "`asyncGroups`",
+          "featureStatus": "✅",
+          "featureDetails": "[Group dynamic imports](../README.md#group-dynamic-imports)",
+          "remarks": "Group literal dynamic imports by exact package specifier in browser builds"
+        },
+        {
           "featureLevel2": "`splitChunks`",
           "featureStatus": "🟠",
           "featureDetails": "[Pack configuration](../config_schema.json)",
@@ -492,10 +498,10 @@
       "featureLevel1": "Magic Comments",
       "children": [
         {
-          "featureLevel2": "`webpackChunkName`",
+          "featureLevel2": "`webpackChunkName`, `turbopackChunkName`",
           "featureStatus": "🟠",
-          "featureDetails": "[Webpack `module` methods](https://webpack.js.org/api/module-methods/#magic-comments)",
-          "remarks": "Chunk naming via this comment is not implemented"
+          "featureDetails": "[Group dynamic imports](../README.md#group-dynamic-imports)",
+          "remarks": "Group literal dynamic imports sharing a name in browser builds"
         },
         {
           "featureLevel2": "`webpackIgnore`",

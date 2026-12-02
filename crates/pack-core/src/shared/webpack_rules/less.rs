@@ -42,7 +42,8 @@ pub async fn get_less_loader_rules(
             })
             .as_object_mut()
             .unwrap(),
-        ),
+        )
+        .into(),
     };
 
     let loaders = ResolvedVc::cell(vec![less_loader]);

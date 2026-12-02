@@ -1,4 +1,4 @@
-import * as utooPack from "@utoo/pack";
+import { build } from "@utoo/pack/build";
 import { defineCommand } from "citty";
 import { resolveBuildOptions } from "../utils/common";
 
@@ -30,6 +30,6 @@ export default defineCommand({
   async run({ args }) {
     const { projectOptions, projectPath, rootPath } =
       await resolveBuildOptions(args);
-    await utooPack.build(projectOptions, projectPath, rootPath);
+    await build(projectOptions, projectPath, rootPath);
   },
 });

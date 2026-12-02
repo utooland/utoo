@@ -38,9 +38,9 @@ pub fn get_default_export_namer_rule() -> ModuleRule {
     ModuleRule::new(
         condition,
         vec![ModuleRuleEffect::ExtendEcmascriptTransforms {
-            preprocess: ResolvedVc::cell(vec![default_export_namer_transform]),
-            main: ResolvedVc::cell(vec![]),
-            postprocess: ResolvedVc::cell(vec![]),
+            preprocess: ResolvedVc::cell(vec![default_export_namer_transform].into_boxed_slice()),
+            main: ResolvedVc::cell(Box::default()),
+            postprocess: ResolvedVc::cell(Box::default()),
         }],
     )
 }

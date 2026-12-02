@@ -10,19 +10,19 @@
 
 # The host image does not affect the Windows ABI. Pin the image used by this
 # experiment so a release cannot silently switch the build environment.
-FROM ubuntu:22.04@sha256:3b06811b2afd352be909dd088a004166d665dc76d38b13eada33522a9d915c6f AS builder
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     ca-certificates \
-    clang \
+    clang-19 \
     curl \
     git \
-    libclang-dev \
-    lld \
-    llvm \
+    libclang-19-dev \
+    lld-19 \
+    llvm-19 \
     pkg-config \
     xz-utils \
     && rm -rf /var/lib/apt/lists/*
@@ -48,7 +48,9 @@ RUN TOOLCHAIN=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
       sh -s -- -y --default-toolchain "$TOOLCHAIN" --profile minimal && \
     rm /tmp/rust-toolchain.toml
 
-ENV PATH="/root/.cargo/bin:${PATH}"
+# The pinned MSVC STL requires Clang 19 for C++ sources such as mimalloc.
+ENV PATH="/root/.cargo/bin:/usr/local/bin:/usr/lib/llvm-19/bin:${PATH}" \
+    LIBCLANG_PATH=/usr/lib/llvm-19/lib
 
 RUN rustup target add x86_64-pc-windows-msvc
 
@@ -63,7 +65,6 @@ RUN curl --retry 5 --retry-all-errors -fsSLo /tmp/cargo-xwin.tar.gz \
     rm /tmp/cargo-xwin.tar.gz && \
     cargo-xwin --version
 
-# Ubuntu's LLD is too old for the MSVC loadcfg object used by cargo-xwin.
 # Rust's bundled rust-lld supports /guard:ehcont and selects the COFF flavor
 # from the lld-link executable name. cargo-xwin expects these LLVM tool names.
 RUN RUST_SYSROOT=$(rustc --print sysroot) && \

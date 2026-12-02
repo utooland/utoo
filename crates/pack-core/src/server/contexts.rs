@@ -12,8 +12,7 @@ use turbopack::module_options::{
 };
 use turbopack_core::{
     chunk::{
-        ChunkingConfig, MangleType, MinifyType, SourceMapSourceType, UnusedReferences,
-        chunk_id_strategy::ModuleIdStrategy,
+        ChunkingConfig, SourceMapSourceType, UnusedReferences, chunk_id_strategy::ModuleIdStrategy,
     },
     compile_time_defines,
     compile_time_info::CompileTimeInfo,
@@ -33,7 +32,7 @@ use turbopack_nodejs::NodeJsChunkingContext;
 use turbopack_resolve::resolve_options_context::ResolveOptionsContext;
 
 use crate::{
-    config::{Config, ExternalsConfig, OptionCompressType, ProviderConfig},
+    config::{Config, ExternalsConfig, OptionCompressOptions, ProviderConfig},
     import_map::get_postcss_package_mapping,
     mode::Mode,
     server::{
@@ -59,7 +58,8 @@ use crate::{
         get_typescript_transform_options,
     },
     util::{
-        foreign_code_context_condition, internal_assets_conditions, module_styles_rule_condition,
+        foreign_code_context_condition, internal_assets_conditions, minify_emit_options,
+        module_styles_rule_condition,
     },
 };
 
@@ -295,6 +295,7 @@ pub async fn get_server_module_options_context(
             cjs_tree_shaking: module_fragments_enabled_for_user_code,
             mangle_export_names: mode_ref.is_production() && !*config.no_mangling().await?,
             infer_module_side_effects: *config.infer_module_side_effects().await?,
+            async_import_groups: Some(config.optimization().await?.async_import_groups()?),
             ignore_dynamic_requests: true,
             ..Default::default()
         },
@@ -469,7 +470,7 @@ pub struct ServerChunkingContextOptions {
     pub export_usage: Vc<OptionBindingUsageInfo>,
     pub unused_references: Vc<UnusedReferences>,
     pub minify: Vc<bool>,
-    pub compress: Vc<OptionCompressType>,
+    pub compress: Vc<OptionCompressOptions>,
     pub emitted_source_map_type: Vc<OptionSourceMapType>,
     pub source_map_generation_options: Vc<SourceMapGenerationOptions>,
     pub no_mangling: Vc<bool>,
@@ -532,14 +533,7 @@ pub async fn get_server_chunking_context(
         environment.to_resolved().await?,
         runtime_type,
     )
-    .minify_type(if *minify.await? {
-        MinifyType::Minify {
-            mangle: (!*no_mangling.await?).then_some(MangleType::OptimalSize),
-            compress: *compress.await?,
-        }
-    } else {
-        MinifyType::NoMinify
-    })
+    .emit_options(minify_emit_options(*minify.await?, no_mangling, compress).await?)
     .emitted_source_map_type(*emitted_source_map_type.await?)
     .source_map_generation_options(*source_map_generation_options.await?)
     .module_id_strategy(module_id_strategy.to_resolved().await?)

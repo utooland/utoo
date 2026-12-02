@@ -74,7 +74,9 @@ pub fn create_turbo_tasks(
             backing_storage,
         ));
         if let StartupCacheState::Invalidated { reason_code } = cache_state {
-            tt.send_compilation_event(Arc::new(StartupCacheInvalidationEvent { reason_code }));
+            let event = StartupCacheInvalidationEvent { reason_code };
+            eprintln!("Warning: {}", event.message());
+            tt.send_compilation_event(Arc::new(event));
         }
 
         tt
@@ -112,6 +114,10 @@ impl CompilationEvent for StartupCacheInvalidationEvent {
                 " because we previously detected an internal error in Turbopack"
             }
             Some(invalidation_reasons::USER_REQUEST) => " as the result of a user request",
+            Some(invalidation_reasons::UNREADABLE) => {
+                " because it could not be read. Its files may have been modified or deleted by \
+                 another process"
+            }
             _ => "", // ignore unknown reasons
         };
         format!(
