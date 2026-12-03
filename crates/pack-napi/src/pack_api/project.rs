@@ -33,7 +33,7 @@ use pack_api::{
     },
     hmr::{
         HmrIdentifiersWithIssues, HmrUpdateWithIssues, get_hmr_identifiers_with_issues_operation,
-        hmr_update_with_issues_operation,
+        hmr_subscription_state_operation, hmr_update_with_issues_operation,
     },
     operation::EntrypointsOperation,
     project::{
@@ -62,7 +62,7 @@ use turbo_unix_path::get_relative_path_to;
 use turbopack_core::{
     PROJECT_FILESYSTEM_NAME, SOURCE_URL_PROTOCOL,
     source_map::{SourceMap, Token},
-    version::{PartialUpdate, TotalUpdate, Update, Version},
+    version::{PartialUpdate, TotalUpdate, Update},
 };
 use turbopack_ecmascript_hmr_protocol::{ClientUpdateInstruction, ResourceIdentifier};
 use turbopack_trace_utils::{
@@ -889,25 +889,19 @@ pub fn project_hmr_events(
                 let expected_version = expected_version.clone();
                 let check_expected_version = check_expected_version.clone();
                 async move {
-                    let project = project.project().to_resolved().await?;
-                    let state = project
-                        .hmr_version_state(identifier.clone(), session)
-                        .to_resolved()
-                        .await?;
                     let should_check_expected_version =
                         check_expected_version.load(Ordering::Acquire);
-                    let version_mismatch = if should_check_expected_version {
-                        if let Some(expected_version) = expected_version {
-                            state.get().id().owned().await? != expected_version
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    };
-
+                    let subscription = hmr_subscription_state_operation(
+                        project,
+                        identifier.clone(),
+                        session,
+                        expected_version.filter(|_| should_check_expected_version),
+                    )
+                    .read_strongly_consistent()
+                    .await?;
+                    let state = subscription.state;
                     let update_op =
-                        hmr_update_with_issues_operation(project, identifier.clone(), state);
+                        hmr_update_with_issues_operation(subscription.project, identifier, state);
                     let update =
                         read_strongly_consistent_and_apply_effects(update_op, |v| &v.effects)
                             .await?;
@@ -928,7 +922,7 @@ pub fn project_hmr_events(
                     Ok((
                         Some(update.clone()),
                         issues.clone(),
-                        version_mismatch,
+                        subscription.version_mismatch,
                         should_check_expected_version,
                     ))
                 }

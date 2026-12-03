@@ -2,16 +2,47 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use turbo_rcstr::RcStr;
-use turbo_tasks::{Effects, ReadRef, ResolvedVc, Vc, take_effects};
+use turbo_tasks::{Effects, ReadRef, ResolvedVc, TransientInstance, Vc, take_effects};
 use turbopack_core::{
     issue::PlainIssue,
-    version::{Update, VersionState},
+    version::{Update, Version, VersionState},
 };
 
 use crate::{
     project::{Project, ProjectContainer},
     utils::get_issues,
 };
+
+#[turbo_tasks::value(shared, serialization = "skip")]
+pub struct HmrSubscriptionState {
+    pub project: ResolvedVc<Project>,
+    pub state: ResolvedVc<VersionState>,
+    pub version_mismatch: bool,
+}
+
+#[turbo_tasks::function(operation, root)]
+pub async fn hmr_subscription_state_operation(
+    container: ResolvedVc<ProjectContainer>,
+    identifier: RcStr,
+    session: TransientInstance<()>,
+    expected_version: Option<RcStr>,
+) -> Result<Vc<HmrSubscriptionState>> {
+    let project = container.project().to_resolved().await?;
+    let state = project
+        .hmr_version_state(identifier, session)
+        .to_resolved()
+        .await?;
+    let version_mismatch = match expected_version {
+        Some(expected) => state.get().id().owned().await? != expected,
+        None => false,
+    };
+    Ok(HmrSubscriptionState {
+        project,
+        state,
+        version_mismatch,
+    }
+    .cell())
+}
 
 #[turbo_tasks::value(shared, serialization = "skip")]
 pub struct HmrUpdateWithIssues {
