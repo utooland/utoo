@@ -1,0 +1,22 @@
+packages/pack/src/__test__/hmrClientIsolation.test.ts
+  s_b28cb6bbe1b3ac::t_b50c6589c1f997 72,76-83,85-92,95-103,106
+  s_b28cb6bbe1b3ac::t_394d7e823fd392 73-75,93-94
+packages/pack/src/core/hmr.ts
+  s_b28cb6bbe1b3ac::t_b50c6589c1f997 245
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e00cb06550be367440d1a29159aa21e2b408e809",
+  "prompts": {},
+  "sessions": {
+    "s_b28cb6bbe1b3ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a37-0011-7703-b289-13a9c60cfa88",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
