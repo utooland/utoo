@@ -20,7 +20,7 @@ use turbopack_core::{
     virtual_output::VirtualOutputAsset,
 };
 use turbopack_ecmascript::{
-    chunk::{ChunkMinification, EcmascriptChunk, EcmascriptChunkData, EcmascriptChunkPlaceable},
+    chunk::{EcmascriptChunk, EcmascriptChunkData, EcmascriptChunkPlaceable},
     emit_options::EcmascriptEmitOptions,
     minify::{minify, minify_with_legal_comments},
     utils::StringifyJs,
@@ -83,7 +83,7 @@ impl EcmascriptLibraryChunk {
         let content = this.chunk.chunk_content().await?;
         // Items are already globally sorted by module path upstream.
         let chunk_items = content
-            .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
+            .chunk_item_code_module_ids_and_paths(None, false)
             .await?;
 
         let mut code = CodeBuilder::new(false, source_map_options);
@@ -458,7 +458,7 @@ impl EcmascriptLibraryEvaluateChunk {
         // Items are already globally sorted by module path upstream so that
         // similar modules stay together and the chunks gzip better.
         let chunk_items = content
-            .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
+            .chunk_item_code_module_ids_and_paths(None, false)
             .await?;
         for item in &chunk_items {
             write!(code, "\n{}, ", StringifyJs(&item.id))?;

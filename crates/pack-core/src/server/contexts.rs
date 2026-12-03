@@ -533,7 +533,7 @@ pub async fn get_server_chunking_context(
         environment.to_resolved().await?,
         runtime_type,
     )
-    .emit_options(minify_emit_options(*minify.await?, no_mangling, compress).await?)
+    .emit_options(minify_emit_options(*minify.await?, true, no_mangling, compress).await?)
     .emitted_source_map_type(*emitted_source_map_type.await?)
     .source_map_generation_options(*source_map_generation_options.await?)
     .module_id_strategy(module_id_strategy.to_resolved().await?)

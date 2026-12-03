@@ -18,9 +18,7 @@ use turbopack_core::{
     reference::all_assets_from_entries,
 };
 use turbopack_css::chunk::CssChunk;
-use turbopack_ecmascript::chunk::{
-    ChunkMinification, EcmascriptChunk, StrictFactoryMode, strict_factory_mode,
-};
+use turbopack_ecmascript::chunk::{EcmascriptChunk, StrictFactoryMode, strict_factory_mode};
 use turbopack_nodejs::{EcmascriptBuildNodeChunk, EcmascriptBuildNodeEntryChunk};
 
 #[turbo_tasks::value]
@@ -71,7 +69,7 @@ async fn get_chunk_modules(
         .collect::<FxHashMap<_, _>>();
     let content = content.await?;
     let chunk_items = content
-        .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
+        .chunk_item_code_module_ids_and_paths(None, false)
         .await?;
     let strict_mode = match factory_format {
         ModuleFactoryFormat::Grouped => {

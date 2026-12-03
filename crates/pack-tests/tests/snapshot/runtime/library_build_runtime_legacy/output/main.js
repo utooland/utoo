@@ -709,7 +709,7 @@ function _type_of(obj) {
     contextPrototype.A = asyncLoader;
     // Add a simple runtime require so that environments without one can still pass
     // `typeof require` CommonJS checks so that exports are correctly registered.
-    var runtimeRequire = typeof require === 'function' ? require : function require1() {
+    var runtimeRequire = typeof require === 'function' ? require : function require() {
         throw new Error('Unexpected use of runtime require');
     };
     contextPrototype.t = runtimeRequire;
@@ -755,22 +755,22 @@ function _type_of(obj) {
                 };
                 if (mode === 0) {
                     // inlined require implementation, which gives an ignored module empty exports
-                    _$module = function module1() {
+                    _$module = function module() {
                         return entry === undefined ? {} : getOrInstantiateModuleFromParent(entry, parentModule).exports;
                     };
                 } else if (entry === undefined) {
-                    _$module = function module1() {
+                    _$module = function module() {
                         return Promise.resolve({});
                     };
                 } else if (mode === 1) {
                     // Like `import()`, the module is evaluated asynchronously.
-                    _$module = function module1() {
+                    _$module = function module() {
                         return Promise.resolve().then(function() {
                             return esmImport.call(context, entry);
                         });
                     };
                 } else {
-                    _$module = function module1() {
+                    _$module = function module() {
                         return asyncLoader.call(context, entry);
                     };
                 }

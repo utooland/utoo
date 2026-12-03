@@ -107,6 +107,8 @@ pub async fn get_library_chunking_context(
     .emit_options(
         minify_emit_options(
             mode.is_production() && *minify.await?,
+            // Library chunks are sized before their assembled output is minified.
+            true,
             no_mangling,
             compress,
         )

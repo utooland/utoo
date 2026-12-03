@@ -40,7 +40,7 @@ use turbopack_core::{
 use turbopack_css::chunk::{CssChunk, CssChunkType};
 use turbopack_ecmascript::{
     async_chunk::module::AsyncLoaderModule,
-    chunk::{ChunkMinification, EcmascriptChunk, EcmascriptChunkType},
+    chunk::{EcmascriptChunk, EcmascriptChunkType},
     emit_options::EcmascriptEmitOptions,
     manifest::{chunk_asset::ManifestAsyncModule, loader_module::ManifestLoaderModule},
 };
@@ -462,7 +462,7 @@ impl LibraryChunkingContext {
         let chunk_items = ecmascript_chunk
             .chunk_content()
             .await?
-            .chunk_item_code_module_ids_and_paths(&ChunkMinification::None, false)
+            .chunk_item_code_module_ids_and_paths(None, false)
             .await?;
 
         let mut hasher = Xxh3Hash64Hasher::new();

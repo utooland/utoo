@@ -743,7 +743,6 @@ pub async fn get_client_chunking_context(
         environment.to_resolved().await?,
         runtime_type,
     )
-    .emit_options(minify_emit_options(minify, no_mangling, compress).await?)
     .emitted_source_map_type(*emitted_source_map_type.await?)
     .source_map_generation_options(*source_map_generation_options.await?)
     .chunk_base_path(Some(public_path.clone()))
@@ -847,6 +846,9 @@ pub async fn get_client_chunking_context(
         );
 
         builder = builder
+            .emit_options(
+                minify_emit_options(minify, !minify_before_chunking, no_mangling, compress).await?,
+            )
             .chunking_config(
                 Vc::<EcmascriptChunkType>::default().to_resolved().await?,
                 ecmascript_chunking_config,
@@ -856,7 +858,6 @@ pub async fn get_client_chunking_context(
                 css_chunking_config,
             )
             .chunk_content_hashing(ContentHashing::Direct { length: 13 })
-            .minify_before_chunking(minify_before_chunking)
             .shared_runtime(shared_runtime)
             .emit_entry_bootstrap(shared_runtime)
             .module_merging(*scope_hoisting.await?);

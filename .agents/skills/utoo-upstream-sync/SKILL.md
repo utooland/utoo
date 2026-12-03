@@ -1,6 +1,6 @@
 ---
 name: utoo-upstream-sync
-description: Use when syncing upstream vercel/next.js changes into this repository's next.js submodule, especially changes under the upstream turbopack/ subtree, resolving rebase conflicts, adapting local Rust crates to upstream API changes, fixing utoo-web wasm builds, updating snapshots, or committing submodule and local follow-up fixes.
+description: Sync upstream vercel/next.js canary into the Utoo fork and adapt Pack and WASM. Use for staged Turbopack rebases, snapshot validation, or requested publication of a squashed fork commit and a Utoopack sync PR.
 ---
 
 # Utoo Upstream Sync
@@ -17,7 +17,8 @@ In this workflow, `next.js` is the submodule directory and may also be used loca
 - Submodule integration branch: `utoo`
 - Upstream repository: `vercel/next.js`
 - Upstream branch: `canary`
-- Sync operation: rebase `utooland/next.js` branch `utoo` onto upstream `vercel/next.js` branch `canary`
+- Open the parent PR against the `next` branch in `utooland/utoo`.
+- Preserve the fork changes on the latest upstream `canary` and publish the validated fork tree as one commit directly on that upstream commit.
 - Submodule commits must be made inside `next.js`.
 - Keep submodule changes minimal and directly related to syncing or adapting upstream `vercel/next.js`.
 - Current repository commits should record the submodule pointer separately from local adapter fixes when practical.
@@ -34,22 +35,27 @@ In this workflow, `next.js` is the submodule directory and may also be used loca
    git -C next.js status --short --branch
    ```
 
-2. In the `next.js` submodule, identify the merge base between the `utoo` branch and upstream `vercel/next.js` `canary`.
+2. Verify the repository identities. Use `git remote -v` in both worktrees and check the push URLs for the remotes you will publish to. Remote names can differ by maintainer. In `next.js`, use the `vercel/next.js` remote for the upstream branch and the `utooland/next.js` remote for the fork branch. In the parent, verify the publishing remote for the Utoopack topic branch.
 
-   The exact remote names can differ by maintainer. Determine them from `git remote -v` instead of assuming `origin` or `upstream`.
+   Fetch the latest upstream `refs/heads/canary` and the current fork `refs/heads/utoo`. Record their full commit hashes as `upstream_sha` and `fork_sha`, and record their merge base as `merge_base`. Freeze these inputs for the sync. Carry the hash from the observed fork branch through to publication so the eventual push can detect changes made by someone else.
 
    ```bash
-   git -C next.js remote -v
-   git -C next.js merge-base <utooland-next-remote>/utoo <vercel-next-remote>/canary
+   git -C next.js fetch "$upstream_remote" refs/heads/canary &&
+   upstream_sha=$(git -C next.js rev-parse 'FETCH_HEAD^{commit}') &&
+   git -C next.js fetch "$fork_remote" refs/heads/utoo &&
+   fork_sha=$(git -C next.js rev-parse 'FETCH_HEAD^{commit}') &&
+   merge_base=$(git -C next.js merge-base "$fork_sha" "$upstream_sha")
    ```
 
-3. List upstream commits after the merge base and filter for Turbopack/TurboTasks related changes.
+3. Inventory all fork-only commits and the net fork diff, including changes introduced by merge resolutions. Review upstream commits after the merge base for Turbopack/TurboTasks changes.
 
    Start with keywords such as `turbo`, `turbopack`, and `task`, but do not rely on keywords alone. Read commit titles and, for suspicious commits, inspect the diff or commit message to decide whether it affects `turbopack/`, `turbo-tasks`, shared Rust APIs, runtime output, wasm, or local utoo patches.
 
    ```bash
-   git -C next.js log --oneline <merge-base>..<vercel-next-remote>/canary
-   git -C next.js log --oneline <merge-base>..<vercel-next-remote>/canary | rg -i "(turbo|task)"
+   git -C next.js log --oneline "$merge_base..$fork_sha"
+   git -C next.js diff --stat "$merge_base" "$fork_sha"
+   git -C next.js log --oneline "$merge_base..$upstream_sha"
+   git -C next.js log --oneline "$merge_base..$upstream_sha" | rg -i '(turbo|task)'
    ```
 
 4. Mark risky upstream commits before rebasing. The goal is to choose rebase breakpoints where each stop is likely caused by one upstream commit or one coherent module/API change.
@@ -76,14 +82,12 @@ In this workflow, `next.js` is the submodule directory and may also be used loca
                 ...
    ```
 
-6. Rebase in stages using the selected breakpoints, not as one large jump.
+6. Replay the fork changes in an isolated worktree. Use the selected breakpoints to validate coherent groups of upstream changes, with the final stage on `upstream_sha`.
 
    At each breakpoint:
-   - resolve conflicts caused by that upstream commit/module change
-   - run the smallest verification that covers the touched area
-   - for conflicts, build failures, or snapshot failures, identify the causing upstream update, explain why it broke, propose a fix, and wait for user confirmation before editing
-   - if an existing utoo patch is now implemented upstream, drop that patch commit only after explaining which patch is covered, which upstream commit covers it, and why the local patch is no longer needed
-   - prefer fixes that are easy for a human to review as one feature/module adaptation
+   - Resolve conflicts by checking the upstream change and the old fork behavior. Review the staged resolution before continuing and run the smallest check that exercises the affected code.
+   - Preserve every fork-only patch across the replay, including behavior that depended on merge resolutions. If upstream supplies the same behavior, verify the equivalence and record the covering upstream commit.
+   - Diagnose compile or snapshot failures against the relevant upstream change and make the smallest compatibility fix. Report any remaining behavior difference that requires a user decision.
 
 7. Keep utoo-specific behavior when it is intentional:
    - wasm guards
@@ -92,28 +96,12 @@ In this workflow, `next.js` is the submodule directory and may also be used loca
    - utoo-web wasm build requirements
 8. Prefer upstream semantics for shared Turbopack/TurboTasks APIs.
 9. Make the smallest compatible local adapter change.
-10. Verify the exact path that failed.
-11. Commit only related files.
+10. Compare the final fork diff against the original patch inventory. Verify the synchronized fork and its parent adapters with the verification matrix, then squash the validated fork tree using the commit policy below.
+11. Commit the related parent changes and follow the publication steps when requested.
 
-## User Confirmation Gate
+## Scope and Authorization
 
-Do not silently fix these cases:
-
-- rebase conflicts
-- compile failures after a rebase breakpoint
-- snapshot test failures
-- CI failures that imply code or snapshot changes
-- dependency or lockfile conflicts
-
-For these, first report:
-
-- which upstream commit or upstream change likely caused it
-- what changed upstream
-- why local utoo code, patches, snapshots, or CI assumptions broke
-- the proposed fix and why it is the right direction
-- any alternatives or risk if the fix is not obvious
-
-Only edit files after the user confirms the proposed direction.
+Continue with conflict resolutions, compatibility fixes, and explained snapshot updates within the requested sync. If preserving behavior requires a material change outside the requested scope or the intended behavior is ambiguous, explain the upstream change and ask the user to decide. Replacing the remote fork branch requires explicit authorization. Prior authorization for that replacement applies when the verified remote and expected old branch hash still match.
 
 ## High-Risk Upstream Areas
 
@@ -301,7 +289,7 @@ If any match is found in code reachable from the `utoo-wasm` build:
    - `#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]` gate with a wasm-compatible alternative
    - Replacement with a forked-tokio or wasm-compatible equivalent
    - Upstream conditional compilation if the code already has platform gates
-3. Wait for user confirmation before editing.
+3. Apply and verify the smallest compatible guard or adaptation that preserves the native and WASM behavior.
 
 ### Third-party crate wasm compatibility
 
@@ -404,8 +392,8 @@ When snapshots fail:
 1. Inspect the actual diff.
 2. Identify the upstream commit/change that caused the output change.
 3. Explain why JS/CSS/runtime output changed and whether it follows upstream semantics.
-4. Propose either code adaptation or snapshot update, then wait for user confirmation.
-5. Update only affected snapshots when the change is expected and confirmed.
+4. Adapt the code if the diff exposes a regression.
+5. Update only affected snapshots when the change is expected and supported by the diff.
 6. Do not bulk-update snapshots without explaining why the output changed.
 
 ## Cargo.lock Conflicts
@@ -429,16 +417,19 @@ git add Cargo.lock
 
 ### Submodule
 
-Inside `next.js`, commit or amend actual submodule code changes.
+After validating the final replay, commit any tested fork changes in the isolated submodule worktree. Capture that exact tree and create a single commit with `upstream_sha` as its only parent. The replay commits can remain available locally for diagnosis. The squashed commit is the one the parent gitlink must reference.
 
-Commit message should mention the upstream change that required the adaptation when known.
+```bash
+test -z "$(git -C next.js status --porcelain)" &&
+validated_sha=$(git -C next.js rev-parse HEAD) &&
+validated_tree=$(git -C next.js rev-parse "$validated_sha^{tree}") &&
+squashed_sha=$(git -C next.js commit-tree "$validated_tree" -p "$upstream_sha" \
+  -m 'chore(turbopack): sync Utoo patches onto upstream canary') &&
+test "$(git -C next.js rev-list --parents -n 1 "$squashed_sha")" = "$squashed_sha $upstream_sha" &&
+test "$(git -C next.js rev-parse "$squashed_sha^{tree}")" = "$validated_tree"
+```
 
-If a utoo patch commit becomes redundant because upstream now implements equivalent behavior, it can be dropped during the rebase. Before doing so, explicitly report:
-
-- the local patch commit being dropped
-- the upstream commit/change that supersedes it
-- why the upstream implementation is equivalent or preferable
-- any remaining difference, if one exists
+Every check must pass. If validation used persistent caching or an engine version tied to commit metadata, verify the affected path again on the final squashed commit. Point the isolated submodule checkout at `squashed_sha` before staging the parent gitlink.
 
 ### Current repository
 
@@ -452,6 +443,8 @@ Commit separately when possible:
 
 Do not include unrelated local files or generated artifacts.
 
+Use a dedicated topic branch based on `utooland/utoo:next`. Include the gitlink, necessary Pack and WASM adapters, and relevant tests or snapshot changes. Include a change to this skill when requested.
+
 Before committing, inspect:
 
 ```bash
@@ -459,6 +452,21 @@ git status --short
 git diff --cached --stat
 git diff --submodule=log -- next.js
 ```
+
+## Publication
+
+1. Before pushing, verify the submodule push URL targets `utooland/next.js` and its `refs/heads/utoo` still points at the recorded `fork_sha`. With explicit authorization to replace that branch, publish the squashed commit using an exact lease for that ref.
+
+   ```bash
+   git -C next.js push --force-with-lease="refs/heads/utoo:$fork_sha" \
+     "$fork_remote" "$squashed_sha:refs/heads/utoo"
+   ```
+
+   If the remote advanced or the lease fails, inspect the new commits and revisit the sync before attempting another replacement. After the push, query the same remote branch and verify it resolves to `squashed_sha`.
+
+2. Verify the parent commit's `next.js` gitlink resolves to the published fork commit. Push the dedicated Utoopack topic branch to its verified remote after the fork commit is available.
+
+3. Open one dedicated pull request against `utooland/utoo:next` from the published topic branch. Verify the PR repository, base branch, head branch, and head commit. Report the upstream SHA, published fork SHA, verification results, and PR link.
 
 ## Useful Commands
 
