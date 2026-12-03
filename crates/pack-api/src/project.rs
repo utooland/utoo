@@ -67,6 +67,8 @@ use turbopack_core::{
         NotFoundVersion, OptionVersionedContent, Update, Version, VersionState, VersionedContent,
     },
 };
+#[cfg(any(feature = "process_pool", feature = "worker_pool"))]
+use turbopack_node::NodePoolOptions;
 #[cfg(feature = "process_pool")]
 use turbopack_node::child_process_backend;
 use turbopack_node::execution_context::ExecutionContext;
@@ -1193,11 +1195,16 @@ impl Project {
         #[cfg(any(feature = "process_pool", feature = "worker_pool"))]
         {
             let strategy = *self.config().plugin_runtime_strategy().await?;
+            let pool_options = NodePoolOptions {
+                idle_timeout: Duration::from_secs(10),
+                // Keep a warm loader worker between rebuilds when watching.
+                min_idle: usize::from(*self.is_watch_enabled().await?),
+            };
             let node_backend = match strategy {
                 #[cfg(feature = "worker_pool")]
-                PluginRuntimeStrategy::WorkerThreads => worker_threads_backend(),
+                PluginRuntimeStrategy::WorkerThreads => worker_threads_backend(pool_options),
                 #[cfg(feature = "process_pool")]
-                PluginRuntimeStrategy::ChildProcesses => child_process_backend(),
+                PluginRuntimeStrategy::ChildProcesses => child_process_backend(pool_options),
             };
 
             let build_environment = node_build_environment().to_resolved().await?;
@@ -1314,7 +1321,7 @@ impl Project {
     ) -> Result<Vc<BaseAndFullModuleGraph>> {
         async move {
             let module_graphs_op = whole_app_module_graph_operation(self);
-            let module_graphs_vc = if self.mode().await?.is_production() {
+            Ok(if self.mode().await?.is_production() {
                 module_graphs_op.connect()
             } else {
                 // In development mode, we need to to take and drop the issues, otherwise every
@@ -1322,19 +1329,7 @@ impl Project {
                 let vc = module_graphs_op.resolve().strongly_consistent().await?;
                 module_graphs_op.drop_issues();
                 *vc
-            };
-
-            // At this point all modules have been computed and we can get rid of the node.js
-            // process pools
-            let execution_context = self.execution_context().await?;
-            let node_backend = execution_context.node_backend.into_trait_ref().await?;
-            if *self.is_watch_enabled().await? {
-                node_backend.scale_down()?;
-            } else {
-                node_backend.scale_zero()?;
-            }
-
-            Ok(module_graphs_vc)
+            })
         }
         .instrument(tracing::trace_span!("module graph for app"))
         .await

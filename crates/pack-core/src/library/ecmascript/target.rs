@@ -183,7 +183,14 @@ pub(super) async fn generate_library_code(
     }
     let generate_map = |ty| {
         let original_map = code.generate_source_map_ref(None, ty)?;
-        generate_js_source_map(&*cm, &mappings, Some(&original_map), true, false, &names)
+        generate_js_source_map(
+            &*cm,
+            &mappings,
+            Some((None, &original_map)),
+            true,
+            false,
+            &names,
+        )
     };
     builder.push_source(
         &source,

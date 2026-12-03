@@ -18,6 +18,7 @@ use crate::config::{Config, OptionCompressOptions};
 
 pub(crate) async fn minify_emit_options(
     minify: bool,
+    minify_whole_chunk: bool,
     no_mangling: Vc<bool>,
     compress: Vc<OptionCompressOptions>,
 ) -> Result<SmallVec<[ResolvedVc<Box<dyn EmitOption>>; 2]>> {
@@ -32,6 +33,7 @@ pub(crate) async fn minify_emit_options(
         builder.preset_minify_optimal_size()
     }
     .build();
+    ecmascript.minify_whole_chunk = minify_whole_chunk;
 
     if let Some(options) = &mut ecmascript.swc_minify_options {
         if let (Some(overrides), Some(compress)) = (*compress.await?, &mut options.compress) {

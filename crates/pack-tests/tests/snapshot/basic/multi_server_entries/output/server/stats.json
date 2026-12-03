@@ -85,7 +85,7 @@
       "entry": false,
       "recorded": false,
       "id": "entries/detail-server.26729380.js",
-      "size": 40723,
+      "size": 40722,
       "hash": "",
       "files": [
         "entries/detail-server.26729380.js"
@@ -97,7 +97,7 @@
       "entry": false,
       "recorded": false,
       "id": "entries/index-server.31e143f3.js",
-      "size": 40735,
+      "size": 40734,
       "hash": "",
       "files": [
         "entries/index-server.31e143f3.js"
@@ -109,7 +109,7 @@
       "entry": false,
       "recorded": false,
       "id": "entries/server.d94fbf77.js",
-      "size": 40702,
+      "size": 40701,
       "hash": "",
       "files": [
         "entries/server.d94fbf77.js"
@@ -145,7 +145,7 @@
       "type": "asset",
       "name": "entries/detail-server.26729380.js",
       "info": {},
-      "size": 40723,
+      "size": 40722,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -157,7 +157,7 @@
       "type": "asset",
       "name": "entries/index-server.31e143f3.js",
       "info": {},
-      "size": 40735,
+      "size": 40734,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -169,7 +169,7 @@
       "type": "asset",
       "name": "entries/server.d94fbf77.js",
       "info": {},
-      "size": 40702,
+      "size": 40701,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
