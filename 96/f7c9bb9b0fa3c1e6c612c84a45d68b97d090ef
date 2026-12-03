@@ -1,0 +1,57 @@
+crates/pack-api/src/hmr.rs
+  s_b28cb6bbe1b3ac::t_1871b707baa892 5,8,16-46
+crates/pack-napi/src/lib.rs
+  s_b28cb6bbe1b3ac::t_31415ba9b8401c 43-48
+crates/pack-napi/src/pack_api/project.rs
+  s_b28cb6bbe1b3ac::t_d3ef69948720a7 6,36,65,373,564,600-603,900-908,910,931,1112-1116
+packages/pack/README.md
+  s_b28cb6bbe1b3ac::t_cdbc8c38f5dfb9 105-110,120-136
+packages/pack/package.json
+  s_b28cb6bbe1b3ac::t_b73a52148d4633 4,19-23,40-42
+packages/pack/src/__test__/devBuildPublication.test.ts
+  s_b28cb6bbe1b3ac::t_160c1fac890e97 1-31
+packages/pack/src/__test__/devBuildPublicationChild.ts
+  s_b28cb6bbe1b3ac::t_a56735649391f9 1-133
+packages/pack/src/__test__/devServerPublishing.test.ts
+  s_b28cb6bbe1b3ac::t_8e32c7a70ca415 155,159,184,196,242-334
+packages/pack/src/__test__/embeddedDevFailure.test.ts
+  s_b28cb6bbe1b3ac::t_32d06de69575cb 1-86
+packages/pack/src/__test__/hmrClientIsolation.test.ts
+  s_b28cb6bbe1b3ac::t_50d39746ba7404 72-83,85-103,106
+packages/pack/src/__test__/serveClientPaths.test.ts
+  s_b28cb6bbe1b3ac::t_f18d7fe6dd47c8 42,51
+packages/pack/src/__test__/serveClientPathsChild.ts
+  s_b28cb6bbe1b3ac::t_e845a2b0b47078 3,20-69,80,93-94,107,127
+packages/pack/src/__test__/serveHistoryFallback.test.ts
+  s_b28cb6bbe1b3ac::t_753a0e29d92ba0 4,125-156
+packages/pack/src/binding.d.ts
+  s_b28cb6bbe1b3ac::t_6e15d58fe6735a 16-18
+packages/pack/src/binding.js
+  s_b28cb6bbe1b3ac::t_70f99118b75291 706
+packages/pack/src/commands/dev.ts
+  s_b28cb6bbe1b3ac::t_487ca9f19e287a 12,97-118,181-189,208-210,219-220,364,370,379-386,392-393,585,593,655-661
+packages/pack/src/core/hmr.ts
+  s_b28cb6bbe1b3ac::t_034b12734e7feb 17-20,54-59,254-255,257,266,272-273,352-354,357-361,378-385,389-398,411,414-425,561-596,605-618,621,654,670,674,686,691,756,766,770,797,1056,1070,1078,1080,1089-1093,1097,1118-1122,1126-1140,1145-1146,1183
+packages/pack/src/dev-capabilities.ts
+  s_b28cb6bbe1b3ac::t_9075c225eb3a3a 1-2
+packages/pack/src/index.ts
+  s_b28cb6bbe1b3ac::t_f6f04a1880815c 27,33
+packages/pack/src/utils/mkcert.ts
+  s_b28cb6bbe1b3ac::t_520ebcdcd3c85d 217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "96f7c9bb9b0fa3c1e6c612c84a45d68b97d090ef",
+  "prompts": {},
+  "sessions": {
+    "s_b28cb6bbe1b3ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a37-0011-7703-b289-13a9c60cfa88",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
