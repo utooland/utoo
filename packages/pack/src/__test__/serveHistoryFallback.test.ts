@@ -1,6 +1,7 @@
 import type { ConfigComplete } from "@utoo/pack-shared";
 import fs from "fs";
 import type { Context, Next } from "hono";
+import { syncBuiltinESMExports } from "module";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,6 +122,38 @@ async function startServer(
 }
 
 describe("shared serve() history fallback option", () => {
+  it.each(["/index.html", "/home"])(
+    "serves one complete HTML publication when %s is replaced between stat and open",
+    async (pathname) => {
+      const request = await startServer();
+      const filename = path.join(distPath, "index.html");
+      const replacement = `${SPA_HTML}<script>console.log("更新")</script>`;
+      const candidate = path.join(distPath, "next.html");
+      fs.writeFileSync(candidate, replacement);
+      const original = fs.createReadStream;
+      const open = vi
+        .spyOn(fs, "createReadStream")
+        .mockImplementation((file, options) => {
+          if (file === filename && fs.existsSync(candidate))
+            fs.renameSync(candidate, filename);
+          return original(file, options);
+        });
+      syncBuiltinESMExports();
+      try {
+        const response = await request(pathname, {
+          headers: { accept: "text/html" },
+        });
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe(replacement);
+        expect(response.headers.get("content-length")).toBe(
+          String(Buffer.byteLength(replacement)),
+        );
+      } finally {
+        open.mockRestore();
+        syncBuiltinESMExports();
+      }
+    },
+  );
   it.each([undefined, false])(
     "preserves unmatched navigation and API responses when fallback is %s",
     async (historyApiFallback) => {

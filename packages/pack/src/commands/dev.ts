@@ -9,7 +9,7 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import type { DevServerConfig } from "@utoo/pack-shared";
 import fs from "fs";
 import getPort from "get-port";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { parseAccept } from "hono/utils/accept";
 import { tryDecodeURI } from "hono/utils/url";
 import https from "https";
@@ -92,6 +92,28 @@ function normalizedPublicPath(publicPath: string | undefined): string {
 
 function isRuntimeResolvedPublicPath(publicPath: string | undefined): boolean {
   return publicPath === "runtime" || publicPath === "auto";
+}
+
+function serveDevFile(
+  options: Parameters<typeof serveStatic>[0],
+): MiddlewareHandler {
+  const serve = serveStatic(options);
+  return async (context, next) => {
+    const response = await serve(context, next);
+    if (
+      context.req.method !== "GET" ||
+      response?.status !== 200 ||
+      !response.headers.get("content-type")?.startsWith("text/html")
+    )
+      return response;
+
+    // A rebuild may replace the document between serveStatic's stat and open.
+    // Frame the response using the bytes the selected stream actually read.
+    const body = await response.arrayBuffer();
+    const headers = new Headers(response.headers);
+    headers.set("Content-Length", String(body.byteLength));
+    return new Response(body, { headers });
+  };
 }
 
 function workerMountPath(workerPublicPath: string | undefined): string {
@@ -536,7 +558,7 @@ async function runDev(
     // GET handles HEAD automatically in Hono; serveStatic serves both
     app.get(
       "/*",
-      serveStatic({
+      serveDevFile({
         root: distRoot,
         rewriteRequestPath,
       }),
@@ -544,7 +566,7 @@ async function runDev(
 
     // Framework integrations keep their own routing unless they explicitly opt in.
     if (serverOptions?.historyApiFallback === true) {
-      const serveIndex = serveStatic({ root: distRoot, path: "index.html" });
+      const serveIndex = serveDevFile({ root: distRoot, path: "index.html" });
       app.get("/*", (c, next) => {
         let pathname: string;
         try {
