@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import WebSocket from "ws";
 import { type DevServerReadyContext, serve } from "../index";
 
 const [, , projectPath, portArg] = process.argv;
@@ -16,6 +17,56 @@ function normalizeFileName(name: string): string {
   return name.replace(/_(?:[0-9a-f]{8}|[0-9a-z_-]{13})(?=\.)/g, "_<hash>");
 }
 
+async function checkStaleSubscription(origin: string, files: string[]) {
+  const chunkList = files.find(
+    (name) =>
+      name.endsWith(".js") &&
+      fs
+        .readFileSync(path.join(projectPath, "dist", name), "utf8")
+        .startsWith('(globalThis["TURBOPACK_CHUNK_LISTS"]'),
+  );
+  if (!chunkList) throw new Error("Missing emitted browser chunk list");
+  const ws = new WebSocket(
+    new URL("/turbopack-hmr", origin.replace("http:", "ws:")),
+  );
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error("No HMR restart for stale chunk list")),
+        8000,
+      );
+      ws.once("close", () => {
+        clearTimeout(timeout);
+        reject(new Error("HMR closed before restart"));
+      });
+      ws.once("error", reject);
+      ws.once("open", () =>
+        ws.send(
+          JSON.stringify({
+            type: "turbopack-subscribe",
+            path: chunkList,
+            version: "stale",
+          }),
+        ),
+      );
+      ws.on("message", (bytes) => {
+        const message = JSON.parse(bytes.toString());
+        if (
+          message.action === "turbopack-message" &&
+          message.data.some(
+            (update: { type: string }) => update.type === "restart",
+          )
+        ) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+    });
+  } finally {
+    ws.terminate();
+  }
+}
+
 async function main() {
   fs.rmSync(projectPath, { recursive: true, force: true });
   fs.mkdirSync(srcDir, { recursive: true });
@@ -26,7 +77,7 @@ async function main() {
 
   let readyContext: DevServerReadyContext | undefined;
 
-  await serve(
+  const handle = await serve(
     {
       config: {
         entry: [{ import: "./src/index.js", name: "main" }],
@@ -39,6 +90,8 @@ async function main() {
     {
       hostname: "127.0.0.1",
       logServerInfo: false,
+      returnHandle: true,
+      handleSignals: false,
       port,
       onReady(context) {
         readyContext = context;
@@ -51,6 +104,7 @@ async function main() {
   }
 
   const origin = `http://127.0.0.1:${port}`;
+  await checkStaleSubscription(origin, readyContext.clientPaths);
   const [existingGet, missingGet, missingHead, unsupportedMethod] =
     await Promise.all([
       fetch(`${origin}/main.js`),
@@ -70,7 +124,7 @@ async function main() {
       unsupportedMethodStatus: unsupportedMethod.status,
     })}`,
   );
-  process.kill(process.pid, "SIGTERM");
+  await handle.close();
 }
 
 main().catch((error) => {

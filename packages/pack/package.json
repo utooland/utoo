@@ -1,6 +1,7 @@
 {
   "name": "@utoo/pack",
   "version": "1.3.1",
+  "nativeDevSessionCloseVersion": 1,
   "main": "cjs/index.js",
   "module": "esm/index.js",
   "types": "esm/index.d.ts",
@@ -14,6 +15,11 @@
       "types": "./esm/commands/build.d.ts",
       "import": "./esm/commands/build.js",
       "require": "./cjs/commands/build.js"
+    },
+    "./dev-capabilities": {
+      "types": "./esm/dev-capabilities.d.ts",
+      "import": "./esm/dev-capabilities.js",
+      "require": "./cjs/dev-capabilities.js"
     },
     "./analyze": {
       "types": "./esm/commands/exportAnalyzeReport.d.ts",
@@ -30,6 +36,9 @@
     "*": {
       "analyze": [
         "esm/commands/exportAnalyzeReport.d.ts"
+      ],
+      "dev-capabilities": [
+        "esm/dev-capabilities.d.ts"
       ],
       "build": [
         "esm/commands/build.d.ts"

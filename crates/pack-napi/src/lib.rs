@@ -40,6 +40,12 @@ pub mod pack_api;
 pub mod util;
 pub mod worker_pool;
 
+/// Embedding capability for dev sessions that release native subscriptions on close.
+#[napi]
+pub fn get_dev_session_close_version() -> u32 {
+    1
+}
+
 /// Capability of the loaded native binary, used by framework integrations to
 /// reject unsupported module replacement instead of compiling original sources.
 #[napi]

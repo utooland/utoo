@@ -13,6 +13,9 @@ export declare function endpointServerChangedSubscribe(endpoint: { __napiType: "
 
 export declare function endpointWriteToDisk(endpoint: { __napiType: "Endpoint" }): Promise<TurbopackResult<NapiWrittenEndpoint>>
 
+/** Embedding capability for dev sessions that release native subscriptions on close. */
+export declare function getDevSessionCloseVersion(): number
+
 /**
  * Capability of the loaded native binary, used by framework integrations to
  * reject unsupported module replacement instead of compiling original sources.

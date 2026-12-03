@@ -39,6 +39,7 @@ function runServeClientPathsFixture() {
 
     let stdout = "";
     let stderr = "";
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 25_000);
 
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
@@ -47,6 +48,7 @@ function runServeClientPathsFixture() {
       stderr += chunk;
     });
     const cleanup = () => {
+      clearTimeout(deadline);
       fs.rmSync(projectPath, { recursive: true, force: true });
     };
 

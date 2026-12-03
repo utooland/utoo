@@ -3,7 +3,7 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -33,7 +33,7 @@ use pack_api::{
     },
     hmr::{
         HmrIdentifiersWithIssues, HmrUpdateWithIssues, get_hmr_identifiers_with_issues_operation,
-        hmr_update_with_issues_operation,
+        hmr_subscription_state_operation, hmr_update_with_issues_operation,
     },
     operation::EntrypointsOperation,
     project::{
@@ -62,7 +62,7 @@ use turbo_unix_path::get_relative_path_to;
 use turbopack_core::{
     PROJECT_FILESYSTEM_NAME, SOURCE_URL_PROTOCOL,
     source_map::{SourceMap, Token},
-    version::{PartialUpdate, TotalUpdate, Update, Version},
+    version::{PartialUpdate, TotalUpdate, Update},
 };
 use turbopack_ecmascript_hmr_protocol::{ClientUpdateInstruction, ResourceIdentifier};
 use turbopack_trace_utils::{
@@ -370,6 +370,7 @@ pub struct ProjectInstance {
     pub turbopack_ctx: TurbopackContext,
     pub container: ResolvedVc<ProjectContainer>,
     pub exit_receiver: tokio::sync::Mutex<Option<ExitReceiver>>,
+    update_subscriptions: Mutex<Option<tokio::task::JoinSet<()>>>,
 }
 
 #[napi(ts_return_type = "Promise<{ __napiType: \"Project\" }>")]
@@ -560,6 +561,7 @@ pub fn project_new<'env>(
                     turbopack_ctx,
                     container,
                     exit_receiver: tokio::sync::Mutex::new(Some(exit_receiver)),
+                    update_subscriptions: Mutex::new(Some(tokio::task::JoinSet::new())),
                 },
                 100,
             ))
@@ -595,6 +597,10 @@ pub async fn project_on_exit(
 }
 
 async fn project_on_exit_internal(project: &ProjectInstance) {
+    let updates = project.update_subscriptions.lock().unwrap().take();
+    if let Some(mut updates) = updates {
+        updates.shutdown().await;
+    }
     let exit_receiver = project.exit_receiver.lock().await.take();
     exit_receiver
         .expect("`project.onExitSync` must only be called once")
@@ -889,25 +895,19 @@ pub fn project_hmr_events(
                 let expected_version = expected_version.clone();
                 let check_expected_version = check_expected_version.clone();
                 async move {
-                    let project = project.project().to_resolved().await?;
-                    let state = project
-                        .hmr_version_state(identifier.clone(), session)
-                        .to_resolved()
-                        .await?;
                     let should_check_expected_version =
                         check_expected_version.load(Ordering::Acquire);
-                    let version_mismatch = if should_check_expected_version {
-                        if let Some(expected_version) = expected_version {
-                            state.get().id().owned().await? != expected_version
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    };
-
+                    let subscription = hmr_subscription_state_operation(
+                        project,
+                        identifier.clone(),
+                        session,
+                        expected_version.filter(|_| should_check_expected_version),
+                    )
+                    .read_strongly_consistent()
+                    .await?;
+                    let state = subscription.state;
                     let update_op =
-                        hmr_update_with_issues_operation(project, identifier.clone(), state);
+                        hmr_update_with_issues_operation(subscription.project, identifier, state);
                     let update =
                         read_strongly_consistent_and_apply_effects(update_op, |v| &v.effects)
                             .await?;
@@ -928,7 +928,7 @@ pub fn project_hmr_events(
                     Ok((
                         Some(update.clone()),
                         issues.clone(),
-                        version_mismatch,
+                        subscription.version_mismatch,
                         should_check_expected_version,
                     ))
                 }
@@ -1109,7 +1109,11 @@ pub fn project_update_info_subscribe(
         .callee_handled::<true>()
         .build_callback(|ctx| Ok(NapiUpdateMessage::from(ctx.value)))?;
     let turbo_tasks = project.turbopack_ctx.turbo_tasks().clone();
-    tokio::spawn(async move {
+    let mut subscriptions = project.update_subscriptions.lock().unwrap();
+    let subscriptions = subscriptions
+        .as_mut()
+        .ok_or_else(|| napi::Error::from_reason("The project is closing"))?;
+    subscriptions.spawn(async move {
         loop {
             let update_info = turbo_tasks
                 .aggregated_update_info(Duration::ZERO, Duration::ZERO)

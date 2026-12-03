@@ -69,23 +69,41 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+function createTestReloader() {
+  const projectPath = fs.mkdtempSync(
+    path.join(os.tmpdir(), "utoo-hmr-client-"),
+  );
+  tempDirs.push(projectPath);
+  return createHotReloader(
+    { config: { entry: [], output: { clean: true, path: "./dist" } } } as never,
+    projectPath,
+    projectPath,
+  );
+}
+
 describe("HMR client isolation", () => {
+  it("changes the handshake session only when the reloader is replaced", async () => {
+    function register(reloader: HotReloaderInterface) {
+      const client = createClient();
+      reloader.registerClient(client);
+      expect(client.messages[0]).toMatchObject({
+        action: "turbopack-connected",
+        data: { sessionId: expect.any(Number) },
+      });
+      return (client.messages[0] as { data: { sessionId: number } }).data
+        .sessionId;
+    }
+    hotReloader = await createTestReloader();
+    const first = register(hotReloader);
+    expect(register(hotReloader)).toBe(first);
+    await hotReloader.close();
+    hotReloader = await createTestReloader();
+    expect(register(hotReloader)).not.toBe(first);
+  });
+
   it("sends a stale subscription restart only to its client", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
-    const projectPath = fs.mkdtempSync(
-      path.join(os.tmpdir(), "utoo-hmr-client-"),
-    );
-    tempDirs.push(projectPath);
-    hotReloader = await createHotReloader(
-      {
-        config: {
-          entry: [],
-          output: { clean: true, path: "./dist" },
-        },
-      } as never,
-      projectPath,
-      projectPath,
-    );
+    hotReloader = await createTestReloader();
 
     const staleClient = createClient();
     const healthyClient = createClient();
