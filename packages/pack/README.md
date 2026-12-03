@@ -118,7 +118,7 @@ Startup callback failures reject `serve()`; background failures are logged and
 later builds can retry. Failed compilations do not invoke the callback.
 
 For a full-stack integration, pass `onBuild({ revision, isRebuild, changedTargets,
-clientPaths })`. A browser application with a configured server entry publishes
+clientPaths, signal })`. A browser application with a configured server entry publishes
 both targets from the same Project. The initial publication has revision 1 and
 lists the configured targets. Endpoint changes report the invalidated target(s);
 replacing the endpoint set republishes all configured targets, activating a lazy
@@ -128,7 +128,11 @@ invocation has a new revision and can read both output directories, enabled
 stats and HTML before any subsequent write. An unacknowledged target is included
 again on a later successful write. As with `onClientBuild`, await external
 publication in the callback and call `close()` or request another write from
-outside it. A failed initial build rejects `serve()` and releases the Project.
+outside it. Closing aborts the pending callback's signal and releases the
+Project without waiting for acknowledgement. Stop publishing when the signal
+is aborted. An explicit write interrupted during publication rejects with
+`AbortError`, even if its files were emitted. A failed initial build rejects
+`serve()` and releases the Project.
 An invalid rebuild leaves the last acknowledged revision in place until a
 subsequent successful build.
 Adapters supporting multiple pack releases can check the exported

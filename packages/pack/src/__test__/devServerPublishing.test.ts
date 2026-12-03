@@ -14,6 +14,7 @@ vi.mock("../core/project", () => ({
 vi.mock("../binding", () => ({}));
 
 import {
+  type DevServerBuildContext,
   type DevServerHandle,
   type StartServerOptions,
   serve,
@@ -331,6 +332,66 @@ describe("dev server publishing pipeline", () => {
       changedTargets: ["client", "server"],
     });
   });
+
+  it.each(["watch", "explicit"])(
+    "closes with a cancelled %s publication and no later output writes",
+    async (kind) => {
+      const fixture = createProject();
+      const onBuild =
+        vi.fn<(context: DevServerBuildContext) => Promise<void>>();
+      const onFatalError = vi.fn();
+      const handle = await startServer({ onBuild, onFatalError }, true);
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      let rejectBuild!: (error: Error) => void;
+      onBuild.mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectBuild = reject;
+          }),
+      );
+
+      try {
+        const write =
+          kind === "explicit"
+            ? handle
+                .writeAllEntrypointsToDisk()
+                .catch((error: unknown) => error)
+            : undefined;
+        if (!write) fixture.clientChanges.push({ issues: [] });
+        await vi.waitFor(() => expect(onBuild).toHaveBeenCalledTimes(2));
+        const context = onBuild.mock.calls[1][0];
+        fixture.clientChanges.push({ issues: [] });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(fixture.project.writeAllEntrypointsToDisk).toHaveBeenCalledTimes(
+          2,
+        );
+
+        let closingFromAbort: Promise<void> | undefined;
+        context.signal.addEventListener("abort", () => {
+          closingFromAbort = handle.close();
+        });
+        const closing = handle.close();
+        expect(handle.close()).toBe(closing);
+        await vi.waitFor(() =>
+          expect(fixture.project.onExit).toHaveBeenCalledOnce(),
+        );
+        await closing;
+        expect(context.signal.aborted).toBe(true);
+        expect(closingFromAbort).toBe(closing);
+        if (write) expect(await write).toMatchObject({ name: "AbortError" });
+        expect(fixture.project.writeAllEntrypointsToDisk).toHaveBeenCalledTimes(
+          2,
+        );
+        expect(onBuild).toHaveBeenCalledTimes(2);
+      } finally {
+        rejectBuild?.(new Error("The host stopped publishing"));
+      }
+
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(log).not.toHaveBeenCalled();
+      expect(onFatalError).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([false, true])(
     "awaits initial client output and callback before onReady (stats: %s)",

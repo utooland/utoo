@@ -185,12 +185,14 @@ export interface DevServerBuildContext extends DevServerClientBuildContext {
   revision: number;
   /** Output directions invalidated in this batch, including previously unpublished changes. */
   changedTargets: Array<"client" | "server">;
+  /** Aborted if the dev server closes before the callback settles. Stop publishing on abort. */
+  signal: AbortSignal;
 }
 
 export interface DevServerHandle {
   port: number;
   hostname: string;
-  /** Write current entrypoints and their HTML before an integration publishes its build. */
+  /** Write current entrypoints and their HTML. Closing during onBuild publication rejects with AbortError. */
   writeAllEntrypointsToDisk: Project["writeAllEntrypointsToDisk"];
   /** Close the HTTP server, HMR connections and project without exiting the process. */
   close(): Promise<void>;

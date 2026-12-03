@@ -383,6 +383,7 @@ export async function createHotReloader(
   const unpublishedTargets = new Set<BuildTarget>();
   let revision = 0;
   let pendingBatch: EndpointWriteBatch | undefined;
+  let cancelPublication: (() => void) | undefined;
   let closed = false;
   let closePromise: Promise<void> | undefined;
 
@@ -412,14 +413,31 @@ export async function createHotReloader(
     if (closed || hasBlockingIssues(currentEntryIssues)) return;
     const clientPaths = hotReloader.getClientPaths();
     if (onBuild) {
-      await onBuild({
-        revision: ++revision,
-        isRebuild,
-        clientPaths: [...clientPaths],
-        changedTargets: configuredTargets.filter((target) =>
-          unpublishedTargets.has(target),
-        ),
-      });
+      const publication = new AbortController();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          cancelPublication = () => {
+            // Close has stopped new writes. Notify the host after the close
+            // promise is installed, so its abort handler can also call close().
+            queueMicrotask(() => publication.abort());
+            resolve();
+          };
+          Promise.resolve(
+            onBuild({
+              revision: ++revision,
+              isRebuild,
+              clientPaths: [...clientPaths],
+              changedTargets: configuredTargets.filter((target) =>
+                unpublishedTargets.has(target),
+              ),
+              signal: publication.signal,
+            }),
+          ).then(resolve, reject);
+        });
+      } finally {
+        cancelPublication = undefined;
+      }
+      if (closed) return;
       unpublishedTargets.clear();
     }
     if (!closed && clientPaths.length > 0) {
@@ -795,6 +813,12 @@ export async function createHotReloader(
       return queueOutputWrite(async () => {
         const result = await writeAllEntrypointsToDisk();
         await notifyBuild(true);
+        if (closed && onBuild) {
+          throw new DOMException(
+            "The dev server closed before completing build publication",
+            "AbortError",
+          );
+        }
         return result;
       });
     },
@@ -1086,6 +1110,7 @@ export async function createHotReloader(
       hmrEventHappened = false;
       progress?.stop();
       closed = true;
+      cancelPublication?.();
       const disposePromise = Promise.all([
         disposeBackgroundWatchSubscriptions(),
         entrypointsSubscription.return?.(),
