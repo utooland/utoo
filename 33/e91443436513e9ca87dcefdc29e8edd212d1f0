@@ -1,0 +1,23 @@
+.agents/skills/utoo-upstream-sync/SKILL.md
+  s_91ab1c1d31f850::t_af3a3be7514742 38,40,47,50,55-58,85,88-90,99-100,102,104,292,395-396,420,422,426,429-430,432,446-447,456-469
+  s_91ab1c1d31f850::t_ee2a487c95ccfc 43-46,424-425,427-428
+  s_91ab1c1d31f850::t_9909f3570e07bc 20-21
+  s_91ab1c1d31f850::t_c4785714deb3cd 3,423
+  s_91ab1c1d31f850::t_8649c3b379e208 470
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "33e91443436513e9ca87dcefdc29e8edd212d1f0",
+  "prompts": {},
+  "sessions": {
+    "s_91ab1c1d31f850": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a239ce-21d8-7802-9d4b-ae1823b7d8cd",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    }
+  }
+}
