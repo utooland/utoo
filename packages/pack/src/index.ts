@@ -24,11 +24,13 @@ export type { AnalyzeServer } from "./commands/serveAnalyzeReport";
 export { serveAnalyzeReport } from "./commands/serveAnalyzeReport";
 export { serve };
 export type {
+  DevServerBuildContext,
   DevServerClientBuildContext,
   DevServerHandle,
   DevServerReadyContext,
   StartServerOptions,
 } from "./commands/dev";
+export { devServerBuildPublicationVersion } from "./commands/dev";
 /** Version of the native browser module-reference configuration contract. */
 export { moduleReferencesVersion } from "./core/moduleReferences";
 export { defineConfig } from "./defineConfig";

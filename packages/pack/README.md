@@ -102,6 +102,12 @@ resolving. Compilation and HTML generation errors reject the call. Await
 Calling `close()` does not exit the process. To manage the surrounding process
 yourself, pass `{ port: 3000, returnHandle: true, handleSignals: false }` as the fourth argument.
 
+Embedders can read `nativeDevSessionCloseVersion` from `@utoo/pack/package.json`
+before loading the native addon. Version 1 means that closing a development
+session releases its entrypoint and update subscriptions so an otherwise idle
+Node.js host can exit naturally. Integrations using a separately linked binary
+can confirm that its `getDevSessionCloseVersion()` also returns 1.
+
 Pass `onClientBuild({ clientPaths, isRebuild })` in the fourth argument to publish
 framework HTML after successful client builds. It runs after assets, enabled
 stats and built-in HTML are written, even without a connected browser. The first
@@ -110,6 +116,27 @@ call has `isRebuild: false` and precedes `onReady`; subsequent calls have
 Do not call `writeAllEntrypointsToDisk()` or await `close()` inside this callback.
 Startup callback failures reject `serve()`; background failures are logged and
 later builds can retry. Failed compilations do not invoke the callback.
+
+For a full-stack integration, pass `onBuild({ revision, isRebuild, changedTargets,
+clientPaths, signal })`. A browser application with a configured server entry publishes
+both targets from the same Project. The initial publication has revision 1 and
+lists the configured targets. Endpoint changes report the invalidated target(s);
+replacing the endpoint set republishes all configured targets, activating a lazy
+browser chunk reports `client`, and an explicit write can report an empty list.
+Pending changes are coalesced while the previous callback is running. Each
+invocation has a new revision and can read both output directories, enabled
+stats and HTML before any subsequent write. An unacknowledged target is included
+again on a later successful write. As with `onClientBuild`, await external
+publication in the callback and call `close()` or request another write from
+outside it. Closing aborts the pending callback's signal and releases the
+Project without waiting for acknowledgement. Stop publishing when the signal
+is aborted. An explicit write interrupted during publication rejects with
+`AbortError`, even if its files were emitted. A failed initial build rejects
+`serve()` and releases the Project.
+An invalid rebuild leaves the last acknowledged revision in place until a
+subsequent successful build.
+Adapters supporting multiple pack releases can check the exported
+`devServerBuildPublicationVersion` (1 for this contract).
 
 ### Native Bundle Analyzer
 

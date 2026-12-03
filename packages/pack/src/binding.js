@@ -703,6 +703,7 @@ module.exports = nativeBinding
 module.exports.endpointClientChangedSubscribe = nativeBinding.endpointClientChangedSubscribe
 module.exports.endpointServerChangedSubscribe = nativeBinding.endpointServerChangedSubscribe
 module.exports.endpointWriteToDisk = nativeBinding.endpointWriteToDisk
+module.exports.getDevSessionCloseVersion = nativeBinding.getDevSessionCloseVersion
 module.exports.getModuleReferencesVersion = nativeBinding.getModuleReferencesVersion
 module.exports.initCustomTraceSubscriber = nativeBinding.initCustomTraceSubscriber
 module.exports.lockfileTryAcquire = nativeBinding.lockfileTryAcquire
