@@ -48,8 +48,6 @@ import {
 
 const wsServer = new WebSocketServer({ noServer: true });
 
-const sessionId = Math.floor(Number.MAX_SAFE_INTEGER * Math.random());
-
 export const HMR_CLIENT_MESSAGE_MAX_BYTES = 1_000_000;
 
 export type ParsedHmrClientMessage =
@@ -244,6 +242,7 @@ export async function createHotReloader(
   rootPath?: string,
   onClientBuild?: StartServerOptions["onClientBuild"],
 ): Promise<HotReloaderInterface> {
+  const sessionId = Math.floor(Number.MAX_SAFE_INTEGER * Math.random());
   const resolvedProjectPath = projectPath || process.cwd();
   const resolvedRootPath = rootPath || projectPath || process.cwd();
   const browserToTerminal =
