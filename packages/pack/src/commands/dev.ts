@@ -183,6 +183,9 @@ export interface StartServerOptions {
   historyApiFallback?: boolean;
   /** Handle process signals and errors. Defaults to true; embedded servers can opt out. */
   handleSignals?: boolean;
+  /** Deliver asynchronous dev runtime failures to the embedding application.
+   * The host owns close(). Errors during initial compilation reject serve(). */
+  onFatalError?: (error: Error) => void;
   selfSignedCertificate?: SelfSignedCertificate;
   /**
    * Awaited after successful client output, stats and HTML writes, including
@@ -336,13 +339,13 @@ async function runDev(
   serverOptions?: StartServerOptions,
 ): Promise<DevServerHandle> {
   blockStdout();
-  process.title = "utoopack-dev-server";
+  if (!serverOptions?.onFatalError) process.title = "utoopack-dev-server";
 
   if (process.env.XCODE_PROFILE) {
     await xcodeProfilingReady();
   }
 
-  process.env.NODE_ENV = "development";
+  if (!serverOptions?.onFatalError) process.env.NODE_ENV = "development";
 
   const {
     bundleOptions,
@@ -351,12 +354,21 @@ async function runDev(
     serveOptsBase,
   } = await resolveDevConfig(options, projectPath, rootPath, serverOptions);
 
+  let failed = false;
+  const onFatalError =
+    serverOptions?.onFatalError &&
+    ((error: Error) => {
+      if (failed) return;
+      failed = true;
+      serverOptions.onFatalError?.(error);
+    });
   const hotReloader: HotReloaderInterface = await createHotReloader(
     bundleOptions,
     projectPathResolved,
     rootPathResolved,
     serverOptions?.onClientBuild,
     serverOptions?.onBuild,
+    onFatalError,
   );
   let server: ReturnType<typeof honoServe> | undefined;
   let webSocket: ReturnType<typeof createNodeWebSocket> | undefined;
@@ -618,6 +630,13 @@ async function runDev(
       });
     }
 
+    if (onFatalError) {
+      httpServer.on("error", onFatalError);
+      httpServer.once("close", () => {
+        if (!closePromise)
+          onFatalError(new Error("Development listener closed unexpectedly"));
+      });
+    }
     await serverOptions?.onReady?.({
       port: serveOptsBase.port,
       hostname: serveOptsBase.hostname,

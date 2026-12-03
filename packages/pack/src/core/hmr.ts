@@ -254,6 +254,7 @@ export async function createHotReloader(
   rootPath?: string,
   onClientBuild?: StartServerOptions["onClientBuild"],
   onBuild?: StartServerOptions["onBuild"],
+  onFatalError?: StartServerOptions["onFatalError"],
 ): Promise<HotReloaderInterface> {
   const resolvedProjectPath = projectPath || process.cwd();
   const resolvedRootPath = rootPath || projectPath || process.cwd();
@@ -382,6 +383,16 @@ export async function createHotReloader(
   let pendingBatch: EndpointWriteBatch | undefined;
   let closed = false;
   let closePromise: Promise<void> | undefined;
+
+  function reportFatal(error: unknown) {
+    if (closed) return;
+    if (onFatalError) {
+      onFatalError(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    console.error(error);
+    process.exit(1);
+  }
 
   function queueOutputWrite<T>(write: () => Promise<T>): Promise<T> {
     const task = outputWriteTask.then(() => {
@@ -658,8 +669,7 @@ export async function createHotReloader(
             }
           } catch (error) {
             if (!closed && generation === backgroundWatchGeneration) {
-              console.error(error);
-              process.exit(1);
+              reportFatal(error);
             }
           } finally {
             backgroundWatchSubscriptions.delete(subscription);
@@ -1098,12 +1108,11 @@ export async function createHotReloader(
 
   handleEntrypointsSubscription().catch((err) => {
     if (closed) return;
-    if (onBuild && rejectInitialWrite) {
+    if ((onBuild || onFatalError) && rejectInitialWrite) {
       rejectInitialWrite(err);
       return;
     }
-    console.error(err);
-    process.exit(1);
+    reportFatal(err);
   });
 
   // Write empty manifests
@@ -1156,10 +1165,7 @@ export async function createHotReloader(
     }
   }
 
-  handleProjectUpdates().catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  handleProjectUpdates().catch(reportFatal);
 
   return hotReloader;
 }
