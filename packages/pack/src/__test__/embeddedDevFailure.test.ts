@@ -53,6 +53,20 @@ it("rejects startup when the first entrypoint subscription fails", async () => {
   await expect(start(vi.fn())).rejects.toThrow(error);
 });
 
+it("retains both startup and cleanup failures when the Project cannot close", async () => {
+  const compileError = new Error("initial write failed");
+  const closeError = new Error("failed to close Project");
+  project.entrypointsSubscribe.mockImplementationOnce(() =>
+    (async function* () {
+      throw compileError;
+    })(),
+  );
+  project.shutdown.mockRejectedValueOnce(closeError);
+  await expect(start(vi.fn())).rejects.toMatchObject({
+    errors: [compileError, closeError],
+  });
+});
+
 it("reports a background Project failure and lets the host close", async () => {
   const error = new Error("update subscription failed");
   const failure = Promise.withResolvers<void>();

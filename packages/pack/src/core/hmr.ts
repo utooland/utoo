@@ -1088,6 +1088,7 @@ export async function createHotReloader(
       closePromise ??= outputWriteTask
         .then(() => (persistentCaching ? project.shutdown() : project.onExit()))
         .catch((err) => {
+          if (onFatalError) throw err;
           console.error(err);
         })
         .finally(() => {
@@ -1119,7 +1120,14 @@ export async function createHotReloader(
   try {
     await currentEntriesHandling;
   } catch (error) {
-    await hotReloader.close();
+    try {
+      await hotReloader.close();
+    } catch (closeError) {
+      throw new AggregateError(
+        [error, closeError],
+        "Failed to start and close the dev Project",
+      );
+    }
     throw error;
   } finally {
     rejectInitialWrite = undefined;
