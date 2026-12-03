@@ -1,0 +1,40 @@
+packages/pack/src/utils/mkcert.ts
+  s_b28cb6bbe1b3ac::t_27005b3fce3845 217
+packages/pack/src/__test__/embeddedDevFailure.test.ts
+  s_b28cb6bbe1b3ac::t_2ce80159389626 1-7,13-17,21-29,44-47,53-58,64-72
+  s_b28cb6bbe1b3ac::t_462d2a5f0fbeac 8-12,18-20,30-43,48-52,59-63
+packages/pack/src/dev-capabilities.ts
+  s_b28cb6bbe1b3ac::t_27005b3fce3845 1-2
+packages/pack/package.json
+  s_b28cb6bbe1b3ac::t_27005b3fce3845 18-22,39-40
+  s_3885c34d0e08b3::t_a60767656ff6e2 41
+packages/pack/src/commands/dev.ts
+  s_b28cb6bbe1b3ac::t_27005b3fce3845 186-188,342,348,357,371,633-635,638-639
+  s_b28cb6bbe1b3ac::t_462d2a5f0fbeac 358-364,636-637
+packages/pack/src/core/hmr.ts
+  s_b28cb6bbe1b3ac::t_27005b3fce3845 257,387-396,672,1111,1115,1168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "471a2d695d1c8f1ead681c94549ae84ab543b317",
+  "prompts": {},
+  "sessions": {
+    "s_3885c34d0e08b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a57-b477-7ec1-a3a1-dc518761e2b1",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_b28cb6bbe1b3ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a37-0011-7703-b289-13a9c60cfa88",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
