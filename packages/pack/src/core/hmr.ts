@@ -14,7 +14,10 @@ import type { Socket } from "net";
 import { Duplex } from "stream";
 import { WebSocketServer } from "ws";
 import type { MemoryEvictionMode, NapiWrittenEndpoint } from "../binding";
-import type { StartServerOptions } from "../commands/dev";
+import type {
+  DevServerBuildContext,
+  StartServerOptions,
+} from "../commands/dev";
 import { BundleOptions } from "../config/types";
 import { resolveCacheDirectory } from "../utils/cacheDirectory";
 import { cleanOutput, getOutputPath } from "../utils/cleanOutput";
@@ -49,6 +52,13 @@ import {
 const wsServer = new WebSocketServer({ noServer: true });
 
 const sessionId = Math.floor(Number.MAX_SAFE_INTEGER * Math.random());
+
+type BuildTarget = DevServerBuildContext["changedTargets"][number];
+interface EndpointWriteBatch {
+  generation: number;
+  endpoints: Set<Endpoint>;
+  targets: Set<BuildTarget>;
+}
 
 export const HMR_CLIENT_MESSAGE_MAX_BYTES = 1_000_000;
 
@@ -243,6 +253,7 @@ export async function createHotReloader(
   projectPath?: string,
   rootPath?: string,
   onClientBuild?: StartServerOptions["onClientBuild"],
+  onBuild?: StartServerOptions["onBuild"],
 ): Promise<HotReloaderInterface> {
   const resolvedProjectPath = projectPath || process.cwd();
   const resolvedRootPath = rootPath || projectPath || process.cwd();
@@ -252,13 +263,14 @@ export async function createHotReloader(
   validateEntryPaths(bundleOptions.config, resolvedProjectPath);
   await cleanOutput(bundleOptions.config, resolvedProjectPath);
 
-  const createProject = projectFactory({
+  const watchOptions = {
     hasServerOutput: Boolean(
       bundleOptions.config.server?.entry ||
         bundleOptions.config.server?.function,
     ),
     nodeTarget: isNodeTarget(bundleOptions.config.target),
-  });
+  };
+  const createProject = projectFactory(watchOptions);
   const persistentCaching = isPersistentCachingEnabled(
     bundleOptions.config.persistentCaching,
   );
@@ -339,9 +351,11 @@ export async function createHotReloader(
   const entrypointsSubscription = project.entrypointsSubscribe();
 
   let currentEntriesHandlingResolve: ((value?: unknown) => void) | undefined;
-  let currentEntriesHandling = new Promise(
-    (resolve) => (currentEntriesHandlingResolve = resolve),
-  );
+  let rejectInitialWrite: ((error: unknown) => void) | undefined;
+  let currentEntriesHandling = new Promise((resolve, reject) => {
+    currentEntriesHandlingResolve = resolve;
+    rejectInitialWrite = reject;
+  });
 
   let hmrEventHappened = false;
   let hmrHash = 0;
@@ -358,6 +372,14 @@ export async function createHotReloader(
   let backgroundWatchersStarted = false;
   let backgroundWatchGeneration = 0;
   let outputWriteTask = Promise.resolve();
+  const configuredTargets: BuildTarget[] = watchOptions.nodeTarget
+    ? ["server"]
+    : watchOptions.hasServerOutput
+      ? ["client", "server"]
+      : ["client"];
+  const unpublishedTargets = new Set<BuildTarget>();
+  let revision = 0;
+  let pendingBatch: EndpointWriteBatch | undefined;
   let closed = false;
   let closePromise: Promise<void> | undefined;
 
@@ -373,10 +395,21 @@ export async function createHotReloader(
     return task;
   }
 
-  async function notifyClientBuild(isRebuild: boolean) {
+  async function notifyBuild(isRebuild: boolean) {
     if (closed || hasBlockingIssues(currentEntryIssues)) return;
     const clientPaths = hotReloader.getClientPaths();
-    if (clientPaths.length > 0) {
+    if (onBuild) {
+      await onBuild({
+        revision: ++revision,
+        isRebuild,
+        clientPaths: [...clientPaths],
+        changedTargets: configuredTargets.filter((target) =>
+          unpublishedTargets.has(target),
+        ),
+      });
+      unpublishedTargets.clear();
+    }
+    if (!closed && clientPaths.length > 0) {
       await onClientBuild?.({ clientPaths, isRebuild });
     }
   }
@@ -503,14 +536,6 @@ export async function createHotReloader(
     }
   }
 
-  async function writeOutputToDisk(entrypoint: Endpoint) {
-    if (shouldCreateWebpackStats) {
-      await writeAllEntrypointsToDisk();
-    } else {
-      await writeEntrypointToDisk(entrypoint);
-    }
-  }
-
   async function disposeBackgroundWatchSubscriptions() {
     const subscriptions = [...backgroundWatchSubscriptions];
     backgroundWatchSubscriptions.clear();
@@ -520,7 +545,42 @@ export async function createHotReloader(
     );
   }
 
-  function scheduleOutputWrite(entrypoint: Endpoint, generation: number) {
+  async function writeEntrypointsAndHtml(endpoints: Endpoint[]) {
+    // A failed endpoint must not release the publication queue while its siblings still write.
+    const writes = await Promise.allSettled(
+      endpoints.map((endpoint) => writeEntrypointToDisk(endpoint, false)),
+    );
+    const failed = writes.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
+    await htmlGenerationManager.generateAll();
+  }
+
+  async function flushEndpointBatch(batch: EndpointWriteBatch) {
+    await currentEntriesHandling;
+    await queueOutputWrite(async () => {
+      if (
+        pendingBatch !== batch ||
+        batch.generation !== backgroundWatchGeneration
+      )
+        return;
+      pendingBatch = undefined;
+      for (const target of batch.targets) unpublishedTargets.add(target);
+      markHmrEvent();
+      if (shouldCreateWebpackStats) {
+        await writeAllEntrypointsToDisk();
+      } else {
+        for (const endpoint of batch.endpoints)
+          await writeEntrypointToDisk(endpoint);
+      }
+      await notifyBuild(true);
+    });
+  }
+
+  function scheduleOutputWrite(
+    entrypoint: Endpoint,
+    generation: number,
+    target: BuildTarget,
+  ) {
     if (
       !backgroundWatchersStarted ||
       closed ||
@@ -529,18 +589,23 @@ export async function createHotReloader(
       return;
     }
 
-    currentEntriesHandling
-      .then(() =>
-        queueOutputWrite(async () => {
-          if (generation !== backgroundWatchGeneration) return;
-          markHmrEvent();
-          await writeOutputToDisk(entrypoint);
-          await notifyClientBuild(true);
-        }),
-      )
-      .catch((error) => {
+    if (pendingBatch?.generation === generation) {
+      pendingBatch.endpoints.add(entrypoint);
+      pendingBatch.targets.add(target);
+      return;
+    }
+    const batch = {
+      generation,
+      endpoints: new Set([entrypoint]),
+      targets: new Set([target]),
+    };
+    pendingBatch = batch;
+    // Native callbacks for both targets and several endpoints can arrive in one turn.
+    setImmediate(() => {
+      void flushEndpointBatch(batch).catch((error) => {
         if (!closed) console.error(error);
       });
+    });
   }
 
   async function refreshBackgroundWatchers() {
@@ -573,6 +638,7 @@ export async function createHotReloader(
         const watchChanges = async (
           subscription: AsyncIterableIterator<TurbopackResult>,
           issueKey: string,
+          target: BuildTarget,
         ) => {
           try {
             for await (const data of subscription) {
@@ -588,7 +654,7 @@ export async function createHotReloader(
                 continue;
               }
 
-              scheduleOutputWrite(entrypoint, generation);
+              scheduleOutputWrite(entrypoint, generation, target);
             }
           } catch (error) {
             if (!closed && generation === backgroundWatchGeneration) {
@@ -605,10 +671,12 @@ export async function createHotReloader(
         void watchChanges(
           clientChanges,
           `entrypoint:${entrypointIndex}:client`,
+          "client",
         );
         void watchChanges(
           serverChanges,
           `entrypoint:${entrypointIndex}:server`,
+          "server",
         );
       }),
     );
@@ -673,6 +741,7 @@ export async function createHotReloader(
       }
 
       await queueOutputWrite(async () => {
+        for (const target of configuredTargets) unpublishedTargets.add(target);
         currentEntrypoints = entrypoints;
         currentWatchedEntrypoints = [
           ...(entrypoints.apps ?? []),
@@ -682,16 +751,11 @@ export async function createHotReloader(
         if (shouldCreateWebpackStats) {
           await writeAllEntrypointsToDisk();
         } else {
-          await Promise.all(
-            currentWatchedEntrypoints.map((entrypoint) =>
-              writeEntrypointToDisk(entrypoint, false),
-            ),
-          );
-          await htmlGenerationManager.generateAll();
+          await writeEntrypointsAndHtml(currentWatchedEntrypoints);
         }
         if (backgroundWatchersStarted) {
           await refreshBackgroundWatchers();
-          await notifyClientBuild(true).catch((error) => console.error(error));
+          await notifyBuild(true).catch((error) => console.error(error));
         }
       });
 
@@ -718,7 +782,7 @@ export async function createHotReloader(
       await currentEntriesHandling;
       return queueOutputWrite(async () => {
         const result = await writeAllEntrypointsToDisk();
-        await notifyClientBuild(true);
+        await notifyBuild(true);
         return result;
       });
     },
@@ -977,7 +1041,7 @@ export async function createHotReloader(
       await queueOutputWrite(async () => {
         backgroundWatchersStarted = true;
         await refreshBackgroundWatchers();
-        await notifyClientBuild(false);
+        await notifyBuild(false);
       });
     },
 
@@ -991,6 +1055,7 @@ export async function createHotReloader(
         if (!(await project.activateLazyChunk(chunkPath))) {
           return false;
         }
+        unpublishedTargets.add("client");
         const owners = [...writtenEndpointPaths.entries()]
           .filter(([, written]) => written.clientPaths.includes(chunkPath))
           .map(([endpoint]) => endpoint);
@@ -998,12 +1063,9 @@ export async function createHotReloader(
           // Refresh project-wide stats, or recover a chunk without a known owner.
           await writeAllEntrypointsToDisk();
         } else {
-          await Promise.all(
-            owners.map((endpoint) => writeEntrypointToDisk(endpoint, false)),
-          );
-          await htmlGenerationManager.generateAll();
+          await writeEntrypointsAndHtml(owners);
         }
-        await notifyClientBuild(true);
+        await notifyBuild(true);
         return true;
       });
     },
@@ -1036,12 +1098,23 @@ export async function createHotReloader(
 
   handleEntrypointsSubscription().catch((err) => {
     if (closed) return;
+    if (onBuild && rejectInitialWrite) {
+      rejectInitialWrite(err);
+      return;
+    }
     console.error(err);
     process.exit(1);
   });
 
   // Write empty manifests
-  await currentEntriesHandling;
+  try {
+    await currentEntriesHandling;
+  } catch (error) {
+    await hotReloader.close();
+    throw error;
+  } finally {
+    rejectInitialWrite = undefined;
+  }
 
   finishHmrEvent(Date.now() - initialBuildStart);
 

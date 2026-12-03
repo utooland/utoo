@@ -152,9 +152,11 @@ function createProject(entryNames = ["main"]) {
   return {
     clientChanges: clientChangeStreams[0],
     clientChangeStreams,
+    serverChangeStreams,
     nativeResults,
     project,
     state,
+    subscribedEndpoints,
     subscribedEndpoint: subscribedEndpoints[0],
   };
 }
@@ -179,6 +181,7 @@ async function startServer(
   options: Partial<StartServerOptions> = {},
   stats = false,
   entryNames = ["main"],
+  withServer = false,
 ) {
   const handle = await serve(
     {
@@ -190,6 +193,7 @@ async function startServer(
           html: { filename: name === "main" ? "index.html" : `${name}.html` },
         })),
         output: { path: "./dist", clean: true },
+        ...(withServer ? { server: { entry: "./entry.js" } } : {}),
         persistentCaching: false,
         stats,
       },
@@ -235,6 +239,99 @@ afterEach(async () => {
 });
 
 describe("dev server publishing pipeline", () => {
+  it("drains sibling endpoint writes before releasing an initially failing project", async () => {
+    const names = ["main", "other"];
+    const fixture = createProject(names);
+    const error = new Error("Initial endpoint failed");
+    const [first, second] = fixture.subscribedEndpoints;
+    vi.mocked(first.writeToDisk).mockRejectedValueOnce(error);
+    const write = vi.mocked(second.writeToDisk).getMockImplementation()!;
+    let release!: () => void;
+    vi.mocked(second.writeToDisk).mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return write();
+    });
+    const onBuild = vi.fn();
+    const result = startServer({ onBuild }, false, names).catch(
+      (cause) => cause,
+    );
+    try {
+      await vi.waitFor(() => expect(second.writeToDisk).toHaveBeenCalledOnce());
+      expect(fixture.project.onExit).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    expect(await result).toBe(error);
+    expect(fixture.project.onExit).toHaveBeenCalledOnce();
+    expect(onBuild).not.toHaveBeenCalled();
+  });
+
+  it("coalesces queued endpoint changes and publishes their targets after a single stats write", async () => {
+    const names = ["main", "other"];
+    const fixture = createProject(names);
+    const onBuild = vi.fn();
+    const handle = await startServer({ onBuild }, true, names, true);
+    expect(onBuild.mock.calls[0][0]).toMatchObject({
+      revision: 1,
+      changedTargets: ["client", "server"],
+      isRebuild: false,
+    });
+    let release!: () => void;
+    onBuild.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    try {
+      fixture.serverChangeStreams[0].push({ issues: [] });
+      await vi.waitFor(() => expect(onBuild).toHaveBeenCalledTimes(2));
+      expect(onBuild.mock.calls[1][0]).toMatchObject({
+        revision: 2,
+        changedTargets: ["server"],
+      });
+      fixture.clientChangeStreams[0].push({ issues: [] });
+      fixture.clientChangeStreams[1].push({ issues: [] });
+      fixture.serverChangeStreams[0].push({ issues: [] });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(fixture.project.writeAllEntrypointsToDisk).toHaveBeenCalledTimes(
+        2,
+      );
+    } finally {
+      release?.();
+    }
+    await vi.waitFor(() => expect(onBuild).toHaveBeenCalledTimes(3));
+    expect(onBuild.mock.calls[2][0]).toMatchObject({
+      revision: 3,
+      changedTargets: ["client", "server"],
+    });
+    expect(fixture.project.writeAllEntrypointsToDisk).toHaveBeenCalledTimes(3);
+    await handle.writeAllEntrypointsToDisk();
+    expect(onBuild.mock.calls[3][0]).toMatchObject({
+      revision: 4,
+      changedTargets: [],
+    });
+  });
+
+  it("retains unacknowledged server changes for the next successful publication", async () => {
+    const fixture = createProject();
+    const onBuild = vi.fn();
+    await startServer({ onBuild }, false, ["main"], true);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failed = new Error("Runtime failed to accept the snapshot");
+    onBuild.mockRejectedValueOnce(failed);
+    fixture.serverChangeStreams[0].push({ issues: [] });
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith(failed));
+    fixture.clientChanges.push({ issues: [] });
+    await vi.waitFor(() => expect(onBuild).toHaveBeenCalledTimes(3));
+    expect(onBuild.mock.calls[2][0]).toMatchObject({
+      revision: 3,
+      changedTargets: ["client", "server"],
+    });
+  });
+
   it.each([false, true])(
     "awaits initial client output and callback before onReady (stats: %s)",
     async (stats) => {

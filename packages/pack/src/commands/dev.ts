@@ -156,6 +156,15 @@ export interface DevServerClientBuildContext {
   isRebuild: boolean;
 }
 
+export const devServerBuildPublicationVersion = 1;
+
+export interface DevServerBuildContext extends DevServerClientBuildContext {
+  /** Monotonically increasing publication number within this serve() session. */
+  revision: number;
+  /** Output directions invalidated in this batch, including previously unpublished changes. */
+  changedTargets: Array<"client" | "server">;
+}
+
 export interface DevServerHandle {
   port: number;
   hostname: string;
@@ -182,6 +191,8 @@ export interface StartServerOptions {
   onClientBuild?: (
     context: DevServerClientBuildContext,
   ) => void | Promise<void>;
+  /** Awaited after successful output, configured stats and HTML writes, before the next write. */
+  onBuild?: (context: DevServerBuildContext) => void | Promise<void>;
   /**
    * Called after the initial dev build has been written and the HTTP server is
    * listening. Integrations can await this instead of polling the internal
@@ -345,6 +356,7 @@ async function runDev(
     projectPathResolved,
     rootPathResolved,
     serverOptions?.onClientBuild,
+    serverOptions?.onBuild,
   );
   let server: ReturnType<typeof honoServe> | undefined;
   let webSocket: ReturnType<typeof createNodeWebSocket> | undefined;
