@@ -337,6 +337,9 @@ export async function createHotReloader(
   const progress = showProgress ? new TaskProgress(project) : undefined;
 
   const entrypointsSubscription = project.entrypointsSubscribe();
+  let updatesSubscription:
+    | ReturnType<Project["updateInfoSubscribe"]>
+    | undefined;
 
   let currentEntriesHandlingResolve: ((value?: unknown) => void) | undefined;
   let currentEntriesHandling = new Promise(
@@ -1012,7 +1015,11 @@ export async function createHotReloader(
       hmrEventHappened = false;
       progress?.stop();
       closed = true;
-      const disposePromise = disposeBackgroundWatchSubscriptions();
+      const disposePromise = Promise.all([
+        disposeBackgroundWatchSubscriptions(),
+        entrypointsSubscription.return?.(),
+        updatesSubscription?.return?.(),
+      ]);
       closePromise ??= outputWriteTask
         .then(() => (persistentCaching ? project.shutdown() : project.onExit()))
         .catch((err) => {
@@ -1046,7 +1053,8 @@ export async function createHotReloader(
   finishHmrEvent(Date.now() - initialBuildStart);
 
   async function handleProjectUpdates() {
-    for await (const updateMessage of project.updateInfoSubscribe(30)) {
+    updatesSubscription = project.updateInfoSubscribe(30);
+    for await (const updateMessage of updatesSubscription) {
       switch (updateMessage.updateType) {
         case "start": {
           hotReloader.send({ action: HMR_ACTIONS_SENT_TO_BROWSER.BUILDING });
@@ -1084,6 +1092,7 @@ export async function createHotReloader(
   }
 
   handleProjectUpdates().catch((err) => {
+    if (closed) return;
     console.error(err);
     process.exit(1);
   });

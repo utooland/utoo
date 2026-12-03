@@ -102,6 +102,12 @@ resolving. Compilation and HTML generation errors reject the call. Await
 Calling `close()` does not exit the process. To manage the surrounding process
 yourself, pass `{ port: 3000, returnHandle: true, handleSignals: false }` as the fourth argument.
 
+Embedders can read `nativeDevSessionCloseVersion` from `@utoo/pack/package.json`
+before loading the native addon. Version 1 means that closing a development
+session releases its entrypoint and update subscriptions so an otherwise idle
+Node.js host can exit naturally. Integrations using a separately linked binary
+can confirm that its `getDevSessionCloseVersion()` also returns 1.
+
 Pass `onClientBuild({ clientPaths, isRebuild })` in the fourth argument to publish
 framework HTML after successful client builds. It runs after assets, enabled
 stats and built-in HTML are written, even without a connected browser. The first

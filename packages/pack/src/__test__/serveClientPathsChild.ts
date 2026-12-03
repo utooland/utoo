@@ -26,7 +26,7 @@ async function main() {
 
   let readyContext: DevServerReadyContext | undefined;
 
-  await serve(
+  const handle = await serve(
     {
       config: {
         entry: [{ import: "./src/index.js", name: "main" }],
@@ -39,6 +39,8 @@ async function main() {
     {
       hostname: "127.0.0.1",
       logServerInfo: false,
+      returnHandle: true,
+      handleSignals: false,
       port,
       onReady(context) {
         readyContext = context;
@@ -70,7 +72,7 @@ async function main() {
       unsupportedMethodStatus: unsupportedMethod.status,
     })}`,
   );
-  process.kill(process.pid, "SIGTERM");
+  await handle.close();
 }
 
 main().catch((error) => {

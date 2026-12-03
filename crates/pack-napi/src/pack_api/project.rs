@@ -3,7 +3,7 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -370,6 +370,7 @@ pub struct ProjectInstance {
     pub turbopack_ctx: TurbopackContext,
     pub container: ResolvedVc<ProjectContainer>,
     pub exit_receiver: tokio::sync::Mutex<Option<ExitReceiver>>,
+    update_subscriptions: Mutex<Option<tokio::task::JoinSet<()>>>,
 }
 
 #[napi(ts_return_type = "Promise<{ __napiType: \"Project\" }>")]
@@ -560,6 +561,7 @@ pub fn project_new<'env>(
                     turbopack_ctx,
                     container,
                     exit_receiver: tokio::sync::Mutex::new(Some(exit_receiver)),
+                    update_subscriptions: Mutex::new(Some(tokio::task::JoinSet::new())),
                 },
                 100,
             ))
@@ -595,6 +597,10 @@ pub async fn project_on_exit(
 }
 
 async fn project_on_exit_internal(project: &ProjectInstance) {
+    let updates = project.update_subscriptions.lock().unwrap().take();
+    if let Some(mut updates) = updates {
+        updates.shutdown().await;
+    }
     let exit_receiver = project.exit_receiver.lock().await.take();
     exit_receiver
         .expect("`project.onExitSync` must only be called once")
@@ -1109,7 +1115,11 @@ pub fn project_update_info_subscribe(
         .callee_handled::<true>()
         .build_callback(|ctx| Ok(NapiUpdateMessage::from(ctx.value)))?;
     let turbo_tasks = project.turbopack_ctx.turbo_tasks().clone();
-    tokio::spawn(async move {
+    let mut subscriptions = project.update_subscriptions.lock().unwrap();
+    let subscriptions = subscriptions
+        .as_mut()
+        .ok_or_else(|| napi::Error::from_reason("The project is closing"))?;
+    subscriptions.spawn(async move {
         loop {
             let update_info = turbo_tasks
                 .aggregated_update_info(Duration::ZERO, Duration::ZERO)
