@@ -84,7 +84,7 @@ function runServeClientPathsFixture() {
 }
 
 describe("serve client paths", () => {
-  it("serves initial client paths with correct HTTP statuses", async () => {
+  it("serves client paths and pushes edited module code to an active HMR subscription", async () => {
     await expect(runServeClientPathsFixture()).resolves.toMatchInlineSnapshot(`
       {
         "clientPaths": [

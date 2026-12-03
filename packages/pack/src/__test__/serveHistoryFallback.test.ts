@@ -122,11 +122,16 @@ async function startServer(
 }
 
 describe("shared serve() history fallback option", () => {
-  it.each(["/index.html", "/home"])(
-    "serves one complete HTML publication when %s is replaced between stat and open",
-    async (pathname) => {
+  it.each([
+    ["/index.html", "index.html"],
+    ["/index.xhtml", "index.xhtml"],
+    ["/home", "index.html"],
+  ])(
+    "serves one complete document when %s is replaced between stat and open",
+    async (pathname, document) => {
       const request = await startServer();
-      const filename = path.join(distPath, "index.html");
+      const filename = path.join(distPath, document);
+      fs.writeFileSync(filename, SPA_HTML);
       const replacement = `${SPA_HTML}<script>console.log("更新")</script>`;
       const candidate = path.join(distPath, "next.html");
       fs.writeFileSync(candidate, replacement);
@@ -313,17 +318,21 @@ describe("dev server SPA history fallback", () => {
 
   it("supports HEAD navigation under output.publicPath", async () => {
     const request = await startServer({ output: { publicPath: "/app/" } });
+    const snapshots = vi.spyOn(Response.prototype, "arrayBuffer");
     const page = await request("/app/home/settings?tab=details", {
       headers: { accept: "text/html" },
     });
+    expect(snapshots).toHaveBeenCalledTimes(1);
     expect(page.status).toBe(200);
     expect(await page.text()).toBe(SPA_HTML);
 
+    snapshots.mockClear();
     const response = await request("/app/home/settings?tab=details", {
       method: "HEAD",
       headers: { accept: "text/html" },
     });
 
+    expect(snapshots).not.toHaveBeenCalled();
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/html");
     expect(await response.text()).toBe("");

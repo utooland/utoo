@@ -91,8 +91,11 @@ jobs:
 
           node --test packages/pack-cli/test/*.test.cjs
 
-          # Check worker cycles, content hashes and SharedWorker identity against this build.
-          npm test --workspace @utoo/pack -- src/__test__/workerContentHash.test.ts
+          # Exercise worker output, HMR delivery and document serving against this build.
+          npm test --workspace @utoo/pack -- \
+            src/__test__/workerContentHash.test.ts \
+            src/__test__/serveClientPaths.test.ts \
+            src/__test__/serveHistoryFallback.test.ts
 
           # Regression coverage for independent PostCSS and loader evaluator graphs sharing one
           # build-time runtime (utooland/utoo#3316).

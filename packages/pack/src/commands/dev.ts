@@ -100,11 +100,10 @@ function serveDevFile(
   const serve = serveStatic(options);
   return async (context, next) => {
     const response = await serve(context, next);
-    if (
-      context.req.method !== "GET" ||
-      response?.status !== 200 ||
-      !response.headers.get("content-type")?.startsWith("text/html")
-    )
+    if (context.req.method !== "GET" || response?.status !== 200)
+      return response;
+    const mediaType = response.headers.get("content-type")?.split(";", 1)[0];
+    if (mediaType !== "text/html" && mediaType !== "application/xhtml+xml")
       return response;
 
     // A rebuild may replace the document between serveStatic's stat and open.
