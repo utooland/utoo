@@ -1,0 +1,23 @@
+packages/pack/src/core/hmr.ts
+  s_b28cb6bbe1b3ac::t_ad03a33938658b 1126-1129
+  s_b28cb6bbe1b3ac::t_073f98b96413b4 1091,1123-1125,1130
+packages/pack/src/__test__/embeddedDevFailure.test.ts
+  s_b28cb6bbe1b3ac::t_073f98b96413b4 56-58,64,68-69
+  s_b28cb6bbe1b3ac::t_ad03a33938658b 59-63,65-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2da5ff43f9d389ff0e35aecea367ba5a70596444",
+  "prompts": {},
+  "sessions": {
+    "s_b28cb6bbe1b3ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a37-0011-7703-b289-13a9c60cfa88",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
