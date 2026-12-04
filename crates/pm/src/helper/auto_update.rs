@@ -356,16 +356,59 @@ async fn execute_update(
     result
 }
 
+async fn stage_project_npmrc(source_cwd: &Path, staging_prefix: &Path) -> Result<bool> {
+    if source_cwd == staging_prefix {
+        return Ok(false);
+    }
+
+    let source_npmrc = source_cwd.join(".npmrc");
+    let content = match crate::fs::read(&source_npmrc).await {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Failed to read {}", source_npmrc.display()));
+        }
+    };
+
+    let staged_npmrc = staging_prefix.join(".npmrc");
+    crate::fs::write(&staged_npmrc, content)
+        .await
+        .with_context(|| format!("Failed to write {}", staged_npmrc.display()))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o600);
+        crate::fs::set_permissions(&staged_npmrc, perms)
+            .await
+            .with_context(|| {
+                format!(
+                    "Failed to restrict permissions on {}",
+                    staged_npmrc.display()
+                )
+            })?;
+    }
+
+    Ok(true)
+}
+
 async fn run_staged_install(
     staging_prefix: &Path,
     version: &str,
     registry: &str,
     cache_dir: &Path,
 ) -> Result<()> {
+    if let Ok(cwd) = std::env::current_dir()
+        && let Err(error) = stage_project_npmrc(&cwd, staging_prefix).await
+    {
+        tracing::debug!("Failed to stage project .npmrc: {error:#}");
+    }
+
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(APP_NAME));
     let prefix_str = staging_prefix.to_string_lossy();
     let cache_dir_str = cache_dir.to_string_lossy();
-    let status = tokio::process::Command::new(&executable)
+    let status_result = tokio::process::Command::new(&executable)
         .args([
             "i",
             &format!("{APP_NAME}@{version}"),
@@ -387,8 +430,11 @@ async fn run_staged_install(
         .stderr(Stdio::null())
         .status()
         .await
-        .context("Failed to execute staged update command")?;
+        .context("Failed to execute staged update command");
 
+    let _ = crate::fs::remove_file(staging_prefix.join(".npmrc")).await;
+
+    let status = status_result?;
     if status.success() {
         Ok(())
     } else {
@@ -1461,5 +1507,52 @@ mod tests {
                 PathBuf::from("bin/utoo.js")
             );
         }
+    }
+
+    #[tokio::test]
+    async fn test_stage_project_npmrc_copies_project_credentials_only() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let project_dir = temp_dir.path().join("project");
+        let empty_project_dir = temp_dir.path().join("empty-project");
+        let staging_dir = temp_dir.path().join("staging");
+        let empty_staging_dir = temp_dir.path().join("empty-staging");
+
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::create_dir_all(&empty_project_dir).unwrap();
+        fs::create_dir_all(&staging_dir).unwrap();
+        fs::create_dir_all(&empty_staging_dir).unwrap();
+
+        let npmrc_body = "//registry.example.com/:_authToken=secret-token\n";
+        fs::write(project_dir.join(".npmrc"), npmrc_body).unwrap();
+        fs::write(project_dir.join(".utoo.toml"), "omit = [\"optional\"]\n").unwrap();
+
+        assert!(
+            stage_project_npmrc(&project_dir, &staging_dir)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(staging_dir.join(".npmrc")).unwrap(),
+            npmrc_body
+        );
+        assert!(!staging_dir.join(".utoo.toml").exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(staging_dir.join(".npmrc"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        assert!(
+            !stage_project_npmrc(&empty_project_dir, &empty_staging_dir)
+                .await
+                .unwrap()
+        );
+        assert!(!empty_staging_dir.join(".npmrc").exists());
     }
 }
