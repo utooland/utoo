@@ -145,6 +145,8 @@ export interface WSLike {
   close(code?: number, reason?: string): void;
 }
 
+export type HotReloaderCloseReason = "session" | "process-exit";
+
 export interface HotReloaderInterface {
   turbopackProject?: Project;
   serverStats: WebpackStats | null;
@@ -178,7 +180,7 @@ export interface HotReloaderInterface {
    * Returns false when the path is not a lazy compilation manifest chunk.
    */
   activateLazyChunk(chunkPath: string): Promise<boolean>;
-  close(): Promise<void>;
+  close(reason?: HotReloaderCloseReason): Promise<void>;
 }
 
 export type ChangeSubscriptions = Map<
@@ -1106,7 +1108,7 @@ export async function createHotReloader(
       });
     },
 
-    async close() {
+    async close(reason = "session") {
       hmrEventHappened = false;
       progress?.stop();
       closed = true;
@@ -1117,7 +1119,11 @@ export async function createHotReloader(
         updatesSubscription?.return?.(),
       ]);
       closePromise ??= outputWriteTask
-        .then(() => (persistentCaching ? project.shutdown() : project.onExit()))
+        .then(() =>
+          reason === "process-exit" && !persistentCaching
+            ? project.onExit()
+            : project.shutdown(),
+        )
         .catch((err) => {
           if (onFatalError) throw err;
           console.error(err);

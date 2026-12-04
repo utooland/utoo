@@ -608,11 +608,9 @@ async fn project_on_exit_internal(project: &ProjectInstance) {
         .await;
 }
 
-/// Runs `project_on_exit`, and then waits for turbo_tasks to gracefully shut down.
+/// Waits for TurboTasks to stop, then runs the project's exit handlers.
 ///
-/// This is used in builds where it's important that we completely persist turbo-tasks to disk, but
-/// it's skipped in the development server (`project_on_exit` is used instead with a short timeout),
-/// where we prioritize fast exit and user responsiveness over all else.
+/// Use this when disposing a project while its host process remains running.
 #[napi]
 pub async fn project_shutdown(
     #[napi(ts_arg_type = "{ __napiType: \"Project\" }")] project: &External<ProjectInstance>,

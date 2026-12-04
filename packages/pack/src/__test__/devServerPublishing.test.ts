@@ -260,12 +260,12 @@ describe("dev server publishing pipeline", () => {
     );
     try {
       await vi.waitFor(() => expect(second.writeToDisk).toHaveBeenCalledOnce());
-      expect(fixture.project.onExit).not.toHaveBeenCalled();
+      expect(fixture.project.shutdown).not.toHaveBeenCalled();
     } finally {
       release();
     }
     expect(await result).toBe(error);
-    expect(fixture.project.onExit).toHaveBeenCalledOnce();
+    expect(fixture.project.shutdown).toHaveBeenCalledOnce();
     expect(onBuild).not.toHaveBeenCalled();
   });
 
@@ -373,7 +373,7 @@ describe("dev server publishing pipeline", () => {
         const closing = handle.close();
         expect(handle.close()).toBe(closing);
         await vi.waitFor(() =>
-          expect(fixture.project.onExit).toHaveBeenCalledOnce(),
+          expect(fixture.project.shutdown).toHaveBeenCalledOnce(),
         );
         await closing;
         expect(context.signal.aborted).toBe(true);
@@ -460,7 +460,7 @@ describe("dev server publishing pipeline", () => {
         },
       }),
     ).rejects.toBe(error);
-    expect(fixture.project.onExit).toHaveBeenCalledOnce();
+    expect(fixture.project.shutdown).toHaveBeenCalledOnce();
   });
 
   it("publishes HTML with fresh content hashes and preserves the native result", async () => {
@@ -605,13 +605,13 @@ describe("dev server publishing pipeline", () => {
       fixture.clientChanges.push({ issues: [] });
       await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
       const closing = handle.close();
-      expect(fixture.project.onExit).not.toHaveBeenCalled();
+      expect(fixture.project.shutdown).not.toHaveBeenCalled();
       release();
       await closing;
     } finally {
       release();
     }
-    expect(fixture.project.onExit).toHaveBeenCalledOnce();
+    expect(fixture.project.shutdown).toHaveBeenCalledOnce();
     expect(onClientBuild).toHaveBeenCalledOnce();
   });
 
