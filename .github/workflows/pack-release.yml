@@ -387,7 +387,7 @@ jobs:
           set -euo pipefail
           : "${VERSION:?VERSION is required}"
 
-          # npm publish can succeed before registry metadata exposes the version.
+          # Registry metadata can expose the version before its tarball is served.
           # Wait for every native package: an unavailable optional dependency can
           # be skipped during install even if the JS packages are already visible.
           packages=(
@@ -405,10 +405,13 @@ jobs:
           for attempt in {1..18}; do
             ready=true
             for package in "${packages[@]}"; do
-              if version=$(npm view "${package}@${VERSION}" version \
+              if tarball=$(npm view "${package}@${VERSION}" dist.tarball \
                 --registry=https://registry.npmjs.org \
                 --prefer-online --fetch-retries=0 --fetch-timeout=10000) && \
-                [[ "$version" == "$VERSION" ]]; then
+                [[ -n "$tarball" ]] && \
+                curl --head --fail --silent --show-error --location \
+                  --proto '=https' --proto-redir '=https' --max-time 10 \
+                  --output /dev/null -- "$tarball"; then
                 echo "${package}@${VERSION} is available"
               else
                 echo "Waiting for ${package}@${VERSION} (attempt ${attempt}/18)"
