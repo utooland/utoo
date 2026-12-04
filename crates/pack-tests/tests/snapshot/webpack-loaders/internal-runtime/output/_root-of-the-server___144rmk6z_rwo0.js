@@ -246,6 +246,13 @@ __turbopack_context__.s([
 ]);
 let source = null;
 let eventCallbacks = [];
+const RECONNECT_DELAYS_MS = [
+    1_000,
+    2_000,
+    5_000,
+    10_000,
+    30_000
+];
 // Helper function to dispatch messages to all event callbacks
 function dispatchMessage(message) {
     for (const eventCallback of eventCallbacks){
@@ -284,8 +291,14 @@ function getSocketUrl() {
 }
 let reloading = false;
 let serverSessionId = null;
+let reconnectTimer;
 function connectHMR(options) {
+    let hasConnected = false;
+    let reconnectAttempt = 0;
+    if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
     function init() {
+        reconnectTimer = undefined;
+        if (reloading) return;
         if (source) source.close();
         console.log("[HMR] connecting...");
         function handleOnline() {
@@ -310,6 +323,8 @@ function connectHMR(options) {
                         return;
                     }
                     serverSessionId = msg.data.sessionId;
+                    hasConnected = true;
+                    reconnectAttempt = 0;
                     // Convert to turbopack format and trigger handleSocketConnected
                     const connected = {
                         type: "turbopack-connected",
@@ -361,6 +376,15 @@ function connectHMR(options) {
                 source = null;
             }
             window.console.warn("[HMR] disconnected");
+            // A WebSocket upgrade alone does not confirm the proxy forwarded HMR.
+            if (!hasConnected || reloading) return;
+            const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
+            if (delay === undefined) {
+                window.console.warn("[HMR] reconnect attempts exhausted");
+                return;
+            }
+            reconnectAttempt++;
+            reconnectTimer = setTimeout(init, delay);
         }
         source = new WebSocket(`${getSocketUrl()}${options.path}`);
         source.onopen = handleOnline;
