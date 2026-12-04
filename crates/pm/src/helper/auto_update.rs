@@ -84,7 +84,7 @@ pub async fn init_auto_update() {
     if force {
         match fetch_and_cache_version().await {
             Ok(version) if version != APP_VERSION => {
-                try_update(&version).await;
+                try_update(&version, true).await;
             }
             Err(e) => {
                 tracing::debug!("Force update fetch failed: {e}");
@@ -109,7 +109,7 @@ pub async fn init_auto_update() {
         Ok(cache) if !is_cache_expired(&cache) => {
             // Step 1: cache is fresh — check version and act
             if cache.version != APP_VERSION {
-                try_update(&cache.version).await;
+                try_update(&cache.version, false).await;
             }
         }
         _ => {
@@ -124,22 +124,36 @@ pub async fn init_auto_update() {
     }
 }
 
+fn should_skip_due_to_cooldown(
+    cache: &VersionCache,
+    new_version: &str,
+    now: u64,
+    ignore_cooldown: bool,
+) -> bool {
+    if ignore_cooldown || cache.version != new_version {
+        return false;
+    }
+    cache
+        .last_update_failed
+        .is_some_and(|failed_at| now.saturating_sub(failed_at) < UPDATE_RETRY_COOLDOWN_SECS)
+}
+
 /// Attempt silent update after verifying the platform optional package is usable.
 /// Respects a 24h cooldown after a failed attempt to avoid nagging.
-async fn try_update(new_version: &str) {
+async fn try_update(new_version: &str, ignore_cooldown: bool) {
     // Check cooldown from last failed attempt for the same target version.
-    if let Ok(cache) = read_version_cache()
-        && cache.version == new_version
-        && let Some(failed_at) = cache.last_update_failed
+    if !ignore_cooldown
+        && let Ok(cache) = read_version_cache()
+        && should_skip_due_to_cooldown(&cache, new_version, now_secs(), false)
     {
-        let now = now_secs();
-        let elapsed = now.saturating_sub(failed_at);
-        if elapsed < UPDATE_RETRY_COOLDOWN_SECS {
-            tracing::debug!(
-                "Skipping update to {new_version} (last failure {elapsed}s ago, cooldown {UPDATE_RETRY_COOLDOWN_SECS}s)"
-            );
-            return;
-        }
+        let elapsed = cache
+            .last_update_failed
+            .map(|failed_at| now_secs().saturating_sub(failed_at))
+            .unwrap_or(0);
+        tracing::debug!(
+            "Skipping update to {new_version} (last failure {elapsed}s ago, cooldown {UPDATE_RETRY_COOLDOWN_SECS}s)"
+        );
+        return;
     }
 
     let target = match platform_target(std::env::consts::OS, std::env::consts::ARCH) {
@@ -405,41 +419,24 @@ async fn execute_update(
     result
 }
 
-async fn stage_project_npmrc(source_cwd: &Path, staging_prefix: &Path) -> Result<bool> {
-    if source_cwd == staging_prefix {
-        return Ok(false);
+fn resolve_staged_cache_dir(cache_dir: &Path) -> Result<PathBuf> {
+    std::path::absolute(cache_dir)
+        .with_context(|| format!("Failed to resolve cache directory {}", cache_dir.display()))
+}
+
+fn has_non_empty_env(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+fn forwarded_npm_token(
+    resolved_token: Option<String>,
+    has_npm_token_env: bool,
+    has_node_auth_token_env: bool,
+) -> Option<String> {
+    if has_npm_token_env || has_node_auth_token_env {
+        return None;
     }
-
-    let source_npmrc = source_cwd.join(".npmrc");
-    let content = match crate::fs::read(&source_npmrc).await {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("Failed to read {}", source_npmrc.display()));
-        }
-    };
-
-    let staged_npmrc = staging_prefix.join(".npmrc");
-    crate::fs::write(&staged_npmrc, content)
-        .await
-        .with_context(|| format!("Failed to write {}", staged_npmrc.display()))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = fs::Permissions::from_mode(0o600);
-        crate::fs::set_permissions(&staged_npmrc, perms)
-            .await
-            .with_context(|| {
-                format!(
-                    "Failed to restrict permissions on {}",
-                    staged_npmrc.display()
-                )
-            })?;
-    }
-
-    Ok(true)
+    resolved_token.filter(|token| !token.is_empty())
 }
 
 async fn run_staged_install(
@@ -448,27 +445,28 @@ async fn run_staged_install(
     registry: &str,
     cache_dir: &Path,
 ) -> Result<()> {
-    if let Ok(cwd) = std::env::current_dir()
-        && let Err(error) = stage_project_npmrc(&cwd, staging_prefix).await
-    {
-        tracing::debug!("Failed to stage project .npmrc: {error:#}");
-    }
-
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(APP_NAME));
-    let prefix_str = staging_prefix.to_string_lossy();
-    let cache_dir_str = cache_dir.to_string_lossy();
-    let status_result = tokio::process::Command::new(&executable)
-        .args([
-            "i",
-            &format!("{APP_NAME}@{version}"),
-            "-g",
-            "--prefix",
-            prefix_str.as_ref(),
-            "--registry",
-            registry,
-            "--cache-dir",
-            cache_dir_str.as_ref(),
-        ])
+    let abs_cache_dir = resolve_staged_cache_dir(cache_dir)?;
+    let has_npm_token = has_non_empty_env("NPM_TOKEN");
+    let has_node_auth_token = has_non_empty_env("NODE_AUTH_TOKEN");
+    let resolved_token = if has_npm_token || has_node_auth_token {
+        None
+    } else {
+        crate::service::auth::cached_token().await
+    };
+    let token_to_forward = forwarded_npm_token(resolved_token, has_npm_token, has_node_auth_token);
+
+    let mut command = tokio::process::Command::new(&executable);
+    command
+        .arg("i")
+        .arg(format!("{APP_NAME}@{version}"))
+        .arg("-g")
+        .arg("--prefix")
+        .arg(staging_prefix)
+        .arg("--registry")
+        .arg(registry)
+        .arg("--cache-dir")
+        .arg(&abs_cache_dir)
         .current_dir(staging_prefix)
         .env("CI", "1")
         .env("UTOO_SELF_PIN", "0")
@@ -476,14 +474,15 @@ async fn run_staged_install(
         .env_remove("UTOO_MANAGED_PACKAGE_ROOT")
         .kill_on_drop(true)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(token) = token_to_forward {
+        command.env("NPM_TOKEN", token);
+    }
+
+    let status = command
         .status()
         .await
-        .context("Failed to execute staged update command");
-
-    let _ = crate::fs::remove_file(staging_prefix.join(".npmrc")).await;
-
-    let status = status_result?;
+        .context("Failed to execute staged update command")?;
     if status.success() {
         Ok(())
     } else {
@@ -522,11 +521,22 @@ async fn verify_staged_main_package(staged_root: &Path, expected_version: &str) 
         );
     }
 
-    for (_bin_name, rel_path) in main_pkg.bin_entries() {
+    let bin_entries = main_pkg.bin_entries();
+    if bin_entries.is_empty() || !bin_entries.iter().any(|(name, _)| name == APP_NAME) {
+        anyhow::bail!("Staged {APP_NAME}@{expected_version} is missing {APP_NAME} bin entry");
+    }
+
+    for (_bin_name, rel_path) in bin_entries {
         let bin_entry = staged_root.join(&rel_path);
-        if !crate::fs::try_exists(&bin_entry).await? {
-            anyhow::bail!(
+        let metadata = crate::fs::metadata(&bin_entry).await.with_context(|| {
+            format!(
                 "Staged {APP_NAME}@{expected_version} is missing bin entry {}",
+                bin_entry.display()
+            )
+        })?;
+        if !metadata.is_file() {
+            anyhow::bail!(
+                "Staged {APP_NAME}@{expected_version} bin entry {} is not a file",
                 bin_entry.display()
             );
         }
@@ -1558,51 +1568,110 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_stage_project_npmrc_copies_project_credentials_only() {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let project_dir = temp_dir.path().join("project");
-        let empty_project_dir = temp_dir.path().join("empty-project");
-        let staging_dir = temp_dir.path().join("staging");
-        let empty_staging_dir = temp_dir.path().join("empty-staging");
+    #[test]
+    fn test_should_skip_due_to_cooldown_respects_ignore_cooldown() {
+        let cache = VersionCache {
+            version: "1.1.14".to_string(),
+            check_time: 1000,
+            last_update_failed: Some(1000),
+        };
+        assert!(should_skip_due_to_cooldown(&cache, "1.1.14", 1500, false));
+        assert!(!should_skip_due_to_cooldown(&cache, "1.1.14", 1500, true));
+        assert!(!should_skip_due_to_cooldown(&cache, "1.1.15", 1500, false));
+        assert!(!should_skip_due_to_cooldown(
+            &cache,
+            "1.1.14",
+            1000 + UPDATE_RETRY_COOLDOWN_SECS,
+            false
+        ));
+    }
 
-        fs::create_dir_all(&project_dir).unwrap();
-        fs::create_dir_all(&empty_project_dir).unwrap();
-        fs::create_dir_all(&staging_dir).unwrap();
-        fs::create_dir_all(&empty_staging_dir).unwrap();
+    #[test]
+    fn test_resolve_staged_cache_dir_absolutizes_relative_path() {
+        let resolved = resolve_staged_cache_dir(Path::new(".cache/utoo")).unwrap();
+        assert!(resolved.is_absolute());
+        assert!(resolved.ends_with(Path::new(".cache/utoo")));
+    }
 
-        let npmrc_body = "//registry.example.com/:_authToken=secret-token\n";
-        fs::write(project_dir.join(".npmrc"), npmrc_body).unwrap();
-        fs::write(project_dir.join(".utoo.toml"), "omit = [\"optional\"]\n").unwrap();
-
-        assert!(
-            stage_project_npmrc(&project_dir, &staging_dir)
-                .await
-                .unwrap()
+    #[test]
+    fn test_forwarded_npm_token_only_fills_when_env_unset() {
+        assert_eq!(
+            forwarded_npm_token(Some("tok".to_string()), false, false),
+            Some("tok".to_string())
         );
         assert_eq!(
-            fs::read_to_string(staging_dir.join(".npmrc")).unwrap(),
-            npmrc_body
+            forwarded_npm_token(Some("tok".to_string()), true, false),
+            None
         );
-        assert!(!staging_dir.join(".utoo.toml").exists());
+        assert_eq!(
+            forwarded_npm_token(Some("tok".to_string()), false, true),
+            None
+        );
+        assert_eq!(forwarded_npm_token(Some(String::new()), false, false), None);
+        assert_eq!(forwarded_npm_token(None, false, false), None);
+    }
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(staging_dir.join(".npmrc"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o600);
+    #[tokio::test]
+    async fn test_verify_staged_install_rejects_empty_and_non_file_main_bins() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let target = platform_target("linux", "aarch64").unwrap();
+
+        let no_bin_root = temp_dir.path().join("no-bin");
+        write_staged_fixture(
+            &no_bin_root,
+            "1.1.14",
+            &target,
+            Some("1.1.14"),
+            Some(b"#!/bin/sh\necho 1.1.14\n"),
+        );
+        fs::write(
+            no_bin_root.join("package.json"),
+            br#"{"name":"utoo","version":"1.1.14"}"#,
+        )
+        .unwrap();
+        match verify_staged_install(&no_bin_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::Failed(err)) => {
+                assert!(err.to_string().contains("missing utoo bin entry"));
+            }
+            other => panic!("expected Failed for empty bin, got {other:?}"),
         }
 
-        assert!(
-            !stage_project_npmrc(&empty_project_dir, &empty_staging_dir)
-                .await
-                .unwrap()
+        let missing_utoo_bin_root = temp_dir.path().join("missing-utoo-bin");
+        write_staged_fixture(
+            &missing_utoo_bin_root,
+            "1.1.14",
+            &target,
+            Some("1.1.14"),
+            Some(b"#!/bin/sh\necho 1.1.14\n"),
         );
-        assert!(!empty_staging_dir.join(".npmrc").exists());
+        fs::write(
+            missing_utoo_bin_root.join("package.json"),
+            br#"{"name":"utoo","version":"1.1.14","bin":{"ut":"bin/utoo.js"}}"#,
+        )
+        .unwrap();
+        match verify_staged_install(&missing_utoo_bin_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::Failed(err)) => {
+                assert!(err.to_string().contains("missing utoo bin entry"));
+            }
+            other => panic!("expected Failed for missing utoo bin, got {other:?}"),
+        }
+
+        let dir_bin_root = temp_dir.path().join("dir-bin");
+        write_staged_fixture(
+            &dir_bin_root,
+            "1.1.14",
+            &target,
+            Some("1.1.14"),
+            Some(b"#!/bin/sh\necho 1.1.14\n"),
+        );
+        fs::remove_file(dir_bin_root.join("bin/utoo.js")).unwrap();
+        fs::create_dir_all(dir_bin_root.join("bin/utoo.js")).unwrap();
+        match verify_staged_install(&dir_bin_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::Failed(err)) => {
+                assert!(err.to_string().contains("not a file"));
+            }
+            other => panic!("expected Failed for directory bin, got {other:?}"),
+        }
     }
 
     #[tokio::test]
