@@ -1,0 +1,23 @@
+packages/pack/src/__test__/hmrWebSocketReconnect.test.ts
+  s_0425f6cfbb996a::t_72c835f7a78ab2 17,20-27,74-82,114,117,121-123
+  s_0425f6cfbb996a::t_6ac91f60617619 1-16,18-19,28-73,83-113,115-116,118-120,124-129
+crates/pack-core/js/src/hmr/websocket.ts
+  s_0425f6cfbb996a::t_0ec4a11bee110e 15,76,80-83,85-86,178,180-187
+  s_0425f6cfbb996a::t_72c835f7a78ab2 119-120,179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bddaa8255b1e2c389d569ee50167c352cd0783b9",
+  "prompts": {},
+  "sessions": {
+    "s_0425f6cfbb996a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f61-3b70-7cb2-a9fe-d2cd56ab3c5e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
