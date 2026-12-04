@@ -594,23 +594,109 @@ fn copy_dir_all_sync(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn move_dir_sync(src: &Path, dst: &Path) -> Result<()> {
+fn remove_entry_sync(path: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("Failed to inspect {}", path.display()))?;
+    if metadata.is_dir() {
+        fs::remove_dir_all(path)
+            .with_context(|| format!("Failed to remove directory {}", path.display()))
+    } else {
+        fs::remove_file(path).with_context(|| format!("Failed to remove {}", path.display()))
+    }
+}
+
+fn move_entry_sync(src: &Path, dst: &Path) -> Result<()> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         // Docker OverlayFS lowerdir renames return EXDEV when redirect_dir is off.
         Err(error) if is_cross_device_error(&error) => {
-            copy_dir_all_sync(src, dst)?;
-            fs::remove_dir_all(src)
-                .with_context(|| format!("Failed to remove moved directory {}", src.display()))?;
+            let metadata = fs::symlink_metadata(src)
+                .with_context(|| format!("Failed to inspect {}", src.display()))?;
+            if metadata.file_type().is_symlink() {
+                copy_symlink_sync(src, dst)?;
+                fs::remove_file(src)
+                    .with_context(|| format!("Failed to remove moved symlink {}", src.display()))?;
+            } else if metadata.is_dir() {
+                copy_dir_all_sync(src, dst)?;
+                fs::remove_dir_all(src).with_context(|| {
+                    format!("Failed to remove moved directory {}", src.display())
+                })?;
+            } else {
+                fs::copy(src, dst).with_context(|| {
+                    format!("Failed to copy {} to {}", src.display(), dst.display())
+                })?;
+                fs::remove_file(src)
+                    .with_context(|| format!("Failed to remove moved file {}", src.display()))?;
+            }
             Ok(())
         }
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "Failed to move directory {} to {}",
-                src.display(),
-                dst.display()
-            )
-        }),
+        Err(error) => Err(error)
+            .with_context(|| format!("Failed to move {} to {}", src.display(), dst.display())),
+    }
+}
+
+struct BinBackupEntry {
+    bin_path: PathBuf,
+    backup_path: Option<PathBuf>,
+}
+
+fn backup_bin_entries_sync(
+    global_bin_dir: &Path,
+    bin_names: &[String],
+) -> Result<Vec<BinBackupEntry>> {
+    let mut backups = Vec::with_capacity(bin_names.len());
+    for bin_name in bin_names {
+        let bin_path = global_bin_dir.join(bin_name);
+        if fs::symlink_metadata(&bin_path).is_ok() {
+            let file_name = bin_path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| bin_name.clone());
+            let backup_path = bin_path.with_file_name(format!(
+                ".{file_name}.utoo-backup-{}-{}",
+                std::process::id(),
+                now_nanos()
+            ));
+            if let Err(error) = move_entry_sync(&bin_path, &backup_path)
+                .with_context(|| format!("Failed to back up global bin {}", bin_path.display()))
+            {
+                rollback_bin_entries_sync(&backups);
+                return Err(error);
+            }
+            backups.push(BinBackupEntry {
+                bin_path,
+                backup_path: Some(backup_path),
+            });
+        } else {
+            backups.push(BinBackupEntry {
+                bin_path,
+                backup_path: None,
+            });
+        }
+    }
+    Ok(backups)
+}
+
+fn rollback_bin_entries_sync(backups: &[BinBackupEntry]) {
+    for entry in backups.iter().rev() {
+        if fs::symlink_metadata(&entry.bin_path).is_ok() {
+            let _ = remove_entry_sync(&entry.bin_path);
+        }
+        if let Some(backup_path) = &entry.backup_path
+            && fs::symlink_metadata(backup_path).is_ok()
+        {
+            let _ = move_entry_sync(backup_path, &entry.bin_path);
+        }
+    }
+}
+
+fn cleanup_bin_backups_sync(backups: &[BinBackupEntry]) {
+    for entry in backups {
+        if let Some(backup_path) = &entry.backup_path
+            && fs::symlink_metadata(backup_path).is_ok()
+        {
+            let _ = remove_entry_sync(backup_path);
+        }
     }
 }
 
@@ -620,14 +706,14 @@ fn swap_staged_to_live_sync(
     backup_root: &Path,
 ) -> Result<bool> {
     let had_backup = if fs::symlink_metadata(live_root).is_ok() {
-        move_dir_sync(live_root, backup_root)
+        move_entry_sync(live_root, backup_root)
             .with_context(|| format!("Failed to back up {}", live_root.display()))?;
         true
     } else {
         false
     };
 
-    if let Err(error) = move_dir_sync(staged_root, live_root).with_context(|| {
+    if let Err(error) = move_entry_sync(staged_root, live_root).with_context(|| {
         format!(
             "Failed to promote staged update from {} to {}",
             staged_root.display(),
@@ -647,7 +733,32 @@ fn rollback_live_sync(live_root: &Path, backup_root: &Path, had_backup: bool) ->
     }
     had_backup
         && fs::symlink_metadata(backup_root).is_ok()
-        && move_dir_sync(backup_root, live_root).is_ok()
+        && move_entry_sync(backup_root, live_root).is_ok()
+}
+
+async fn rollback_promoted_install(
+    live_root: &Path,
+    backup_root: PathBuf,
+    had_backup: bool,
+    bin_backups: Vec<BinBackupEntry>,
+    global_bin_dir: &Path,
+) {
+    let live_path = live_root.to_path_buf();
+    let had_any_bin_backup = bin_backups.iter().any(|entry| entry.backup_path.is_some());
+    let restored = tokio::task::spawn_blocking(move || {
+        let dir_restored = rollback_live_sync(&live_path, &backup_root, had_backup);
+        rollback_bin_entries_sync(&bin_backups);
+        dir_restored
+    })
+    .await
+    .unwrap_or(false);
+
+    if restored
+        && !had_any_bin_backup
+        && let Ok(info) = PackageInfo::from_path(live_root).await
+    {
+        let _ = info.link_to_target(global_bin_dir).await;
+    }
 }
 
 async fn promote_staged_install(
@@ -673,36 +784,72 @@ async fn promote_staged_install(
     .await
     .context("Directory swap task failed")??;
 
-    let link_result: Result<()> = async {
-        let package_info = PackageInfo::from_path(live_root)
-            .await
-            .context("Failed to load promoted global package")?;
-        package_info
-            .link_to_target(global_bin_dir)
-            .await
-            .context("Failed to link global binaries")?;
-        Ok(())
-    }
-    .await;
+    let package_info = match PackageInfo::from_path(live_root)
+        .await
+        .context("Failed to load promoted global package")
+    {
+        Ok(info) => info,
+        Err(error) => {
+            rollback_promoted_install(
+                live_root,
+                backup_root,
+                had_backup,
+                Vec::new(),
+                global_bin_dir,
+            )
+            .await;
+            return Err(error);
+        }
+    };
 
-    match link_result {
+    let bin_names: Vec<String> = package_info
+        .bin_files
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let bin_dir = global_bin_dir.to_path_buf();
+    let bin_backups =
+        match tokio::task::spawn_blocking(move || backup_bin_entries_sync(&bin_dir, &bin_names))
+            .await
+            .context("Global bin backup task failed")
+            .and_then(std::convert::identity)
+        {
+            Ok(backups) => backups,
+            Err(error) => {
+                rollback_promoted_install(
+                    live_root,
+                    backup_root,
+                    had_backup,
+                    Vec::new(),
+                    global_bin_dir,
+                )
+                .await;
+                return Err(error);
+            }
+        };
+
+    match package_info
+        .link_to_target(global_bin_dir)
+        .await
+        .context("Failed to link global binaries")
+    {
         Ok(()) => {
+            let _ =
+                tokio::task::spawn_blocking(move || cleanup_bin_backups_sync(&bin_backups)).await;
             if had_backup {
                 let _ = crate::fs::remove_dir_all(&backup_root).await;
             }
             Ok(())
         }
         Err(error) => {
-            let live_path = live_root.to_path_buf();
-            let backup_path = backup_root;
-            let restored = tokio::task::spawn_blocking(move || {
-                rollback_live_sync(&live_path, &backup_path, had_backup)
-            })
-            .await
-            .unwrap_or(false);
-            if restored && let Ok(info) = PackageInfo::from_path(live_root).await {
-                let _ = info.link_to_target(global_bin_dir).await;
-            }
+            rollback_promoted_install(
+                live_root,
+                backup_root,
+                had_backup,
+                bin_backups,
+                global_bin_dir,
+            )
+            .await;
             Err(error)
         }
     }
@@ -1196,6 +1343,12 @@ mod tests {
             Some("1.1.8"),
             Some(b"old-binary"),
         );
+        PackageInfo::from_path(&live_root)
+            .await
+            .unwrap()
+            .link_to_target(&bin_dir)
+            .await
+            .unwrap();
         // Make staged package fail link_to_target (empty package name triggers PackageInfo::from_path error).
         fs::create_dir_all(&staged_root).unwrap();
         fs::write(
@@ -1212,6 +1365,60 @@ mod tests {
             .unwrap();
         assert_eq!(restored_pkg.version, "1.1.8");
         assert!(bin_dir.join("utoo").exists());
+    }
+
+    #[tokio::test]
+    async fn test_promote_staged_install_restores_standalone_bin_when_partial_link_fails() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let node_modules = temp_dir.path().join("lib/node_modules");
+        let bin_dir = temp_dir.path().join("bin");
+        let live_root = node_modules.join("utoo");
+        let staged_root = temp_dir.path().join("staged/utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+
+        fs::create_dir_all(&node_modules).unwrap();
+        fs::create_dir_all(&bin_dir).unwrap();
+        let standalone_bin = bin_dir.join("utoo");
+        fs::write(&standalone_bin, b"standalone-binary").unwrap();
+
+        write_staged_fixture(
+            &staged_root,
+            "1.1.15",
+            &target,
+            Some("1.1.15"),
+            Some(b"new-binary"),
+        );
+        // Add a second bin entry whose target file does not exist so link_to_target fails mid-way
+        // after replacing the standalone `utoo` executable.
+        fs::write(
+            staged_root.join("package.json"),
+            br#"{"name":"utoo","version":"1.1.15","bin":{"utoo":"bin/utoo.js","utx":"bin/missing.js"}}"#,
+        )
+        .unwrap();
+
+        let result = promote_staged_install(&staged_root, &live_root, &bin_dir).await;
+        assert!(result.is_err());
+
+        assert!(
+            !live_root.exists(),
+            "live_root should be removed on standalone rollback"
+        );
+        let restored_meta = fs::symlink_metadata(&standalone_bin).unwrap();
+        assert!(!restored_meta.file_type().is_symlink());
+        assert_eq!(fs::read(&standalone_bin).unwrap(), b"standalone-binary");
+        assert!(!bin_dir.join("utx").exists());
+
+        let leftover_bin_backups = fs::read_dir(&bin_dir)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".utoo-backup-")
+            })
+            .count();
+        assert_eq!(leftover_bin_backups, 0);
     }
 
     #[test]
