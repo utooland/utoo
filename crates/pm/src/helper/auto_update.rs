@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use utoo_ruborist::manifest::PackageJson;
 
@@ -64,6 +65,8 @@ const CACHE_TTL_SECS: u64 = 3600; // 1 hour
 const UPDATE_RETRY_COOLDOWN_SECS: u64 = 86400; // 24 hours
 const OPTIONAL_CHECK_TIMEOUT_SECS: u64 = 5;
 const BINARY_CHECK_TIMEOUT_SECS: u64 = 5;
+
+static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Single entry point for auto-update logic.
 ///
@@ -272,15 +275,20 @@ async fn is_live_version_current(live_root: &Path, expected_version: &str) -> bo
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("system time before UNIX epoch")
+        .unwrap_or_default()
         .as_secs()
 }
 
 fn now_nanos() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("system time before UNIX epoch")
+        .unwrap_or_default()
         .as_nanos()
+}
+
+fn unique_backup_suffix() -> String {
+    let seq = BACKUP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{}-{seq}", std::process::id(), now_nanos())
 }
 
 fn is_cache_expired(cache: &VersionCache) -> bool {
@@ -623,6 +631,25 @@ fn is_cross_device_error(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::CrossesDevices
 }
 
+#[cfg(windows)]
+fn is_windows_dir_reparse(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    (metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0
+}
+
+fn is_symlink_or_reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        metadata.file_type().is_symlink()
+            || (!metadata.is_dir() && is_windows_dir_reparse(metadata))
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
 fn copy_symlink_sync(src: &Path, dst: &Path) -> Result<()> {
     let target =
         fs::read_link(src).with_context(|| format!("Failed to read symlink {}", src.display()))?;
@@ -636,7 +663,10 @@ fn copy_symlink_sync(src: &Path, dst: &Path) -> Result<()> {
     })?;
     #[cfg(windows)]
     {
-        let is_dir = fs::metadata(src).is_ok_and(|meta| meta.is_dir());
+        let is_dir = fs::symlink_metadata(src)
+            .ok()
+            .is_some_and(|meta| is_windows_dir_reparse(&meta))
+            || fs::metadata(src).is_ok_and(|meta| meta.is_dir());
         if is_dir {
             std::os::windows::fs::symlink_dir(&target, dst)
         } else {
@@ -665,7 +695,15 @@ fn copy_dir_entries_sync(src: &Path, dst: &Path) -> Result<()> {
             .with_context(|| format!("Failed to inspect {}", entry.path().display()))?;
         let entry_src = entry.path();
         let entry_dst = dst.join(entry.file_name());
-        if file_type.is_symlink() {
+        #[cfg(windows)]
+        let is_dir_reparse = !file_type.is_dir()
+            && fs::symlink_metadata(&entry_src)
+                .ok()
+                .is_some_and(|meta| is_windows_dir_reparse(&meta));
+        #[cfg(not(windows))]
+        let is_dir_reparse = false;
+
+        if file_type.is_symlink() || is_dir_reparse {
             copy_symlink_sync(&entry_src, &entry_dst)?;
         } else if file_type.is_dir() {
             copy_dir_entries_sync(&entry_src, &entry_dst)?;
@@ -693,7 +731,14 @@ fn copy_dir_all_sync(src: &Path, dst: &Path) -> Result<()> {
 fn remove_entry_sync(path: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(path)
         .with_context(|| format!("Failed to inspect {}", path.display()))?;
-    if metadata.is_dir() {
+    if is_symlink_or_reparse(&metadata) {
+        #[cfg(windows)]
+        if is_windows_dir_reparse(&metadata) {
+            return fs::remove_dir(path)
+                .with_context(|| format!("Failed to remove symlink {}", path.display()));
+        }
+        fs::remove_file(path).with_context(|| format!("Failed to remove {}", path.display()))
+    } else if metadata.is_dir() {
         fs::remove_dir_all(path)
             .with_context(|| format!("Failed to remove directory {}", path.display()))
     } else {
@@ -701,31 +746,123 @@ fn remove_entry_sync(path: &Path) -> Result<()> {
     }
 }
 
+fn restore_missing_entries_sync(backup: &Path, target: &Path) -> Result<()> {
+    match fs::symlink_metadata(target) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return copy_dir_all_sync(backup, target);
+        }
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Failed to inspect {} during restore", target.display()));
+        }
+        Ok(meta) if !meta.is_dir() || is_symlink_or_reparse(&meta) => {
+            anyhow::bail!(
+                "Cannot restore directory contents into non-directory {}",
+                target.display()
+            );
+        }
+        Ok(_) => {}
+    }
+
+    for entry in fs::read_dir(backup)
+        .with_context(|| format!("Failed to read backup directory {}", backup.display()))?
+    {
+        let entry = entry.with_context(|| format!("Failed to read entry in {}", backup.display()))?;
+        let backup_entry = entry.path();
+        let target_entry = target.join(entry.file_name());
+        let backup_meta = fs::symlink_metadata(&backup_entry)
+            .with_context(|| format!("Failed to inspect {}", backup_entry.display()))?;
+
+        match fs::symlink_metadata(&target_entry) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if is_symlink_or_reparse(&backup_meta) {
+                    copy_symlink_sync(&backup_entry, &target_entry)?;
+                } else if backup_meta.is_dir() {
+                    copy_dir_all_sync(&backup_entry, &target_entry)?;
+                } else {
+                    fs::copy(&backup_entry, &target_entry).with_context(|| {
+                        format!(
+                            "Failed to restore {} to {}",
+                            backup_entry.display(),
+                            target_entry.display()
+                        )
+                    })?;
+                }
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("Failed to inspect {} during restore", target_entry.display())
+                });
+            }
+            Ok(target_meta)
+                if backup_meta.is_dir()
+                    && !is_symlink_or_reparse(&backup_meta)
+                    && target_meta.is_dir()
+                    && !is_symlink_or_reparse(&target_meta) =>
+            {
+                restore_missing_entries_sync(&backup_entry, &target_entry)?;
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn copy_and_remove_entry_sync(src: &Path, dst: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(src)
+        .with_context(|| format!("Failed to inspect {}", src.display()))?;
+    if is_symlink_or_reparse(&metadata) {
+        copy_symlink_sync(src, dst)?;
+        if let Err(error) = remove_entry_sync(src) {
+            let _ = remove_entry_sync(dst);
+            return Err(error)
+                .with_context(|| format!("Failed to remove moved symlink {}", src.display()));
+        }
+    } else if metadata.is_dir() {
+        copy_dir_all_sync(src, dst)?;
+        if let Err(error) = fs::remove_dir_all(src) {
+            match restore_missing_entries_sync(dst, src) {
+                Ok(()) => {
+                    let _ = remove_entry_sync(dst);
+                    return Err(error).with_context(|| {
+                        format!(
+                            "Failed to remove moved directory {} (restored original)",
+                            src.display()
+                        )
+                    });
+                }
+                Err(restore_err) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "Failed to remove moved directory {} and failed to restore from {} ({restore_err:#})",
+                            src.display(),
+                            dst.display()
+                        )
+                    });
+                }
+            }
+        }
+    } else {
+        if let Err(error) = fs::copy(src, dst) {
+            let _ = remove_entry_sync(dst);
+            return Err(error).with_context(|| {
+                format!("Failed to copy {} to {}", src.display(), dst.display())
+            });
+        }
+        if let Err(error) = fs::remove_file(src) {
+            let _ = remove_entry_sync(dst);
+            return Err(error)
+                .with_context(|| format!("Failed to remove moved file {}", src.display()));
+        }
+    }
+    Ok(())
+}
+
 fn move_entry_sync(src: &Path, dst: &Path) -> Result<()> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         // Docker OverlayFS lowerdir renames return EXDEV when redirect_dir is off.
-        Err(error) if is_cross_device_error(&error) => {
-            let metadata = fs::symlink_metadata(src)
-                .with_context(|| format!("Failed to inspect {}", src.display()))?;
-            if metadata.file_type().is_symlink() {
-                copy_symlink_sync(src, dst)?;
-                fs::remove_file(src)
-                    .with_context(|| format!("Failed to remove moved symlink {}", src.display()))?;
-            } else if metadata.is_dir() {
-                copy_dir_all_sync(src, dst)?;
-                fs::remove_dir_all(src).with_context(|| {
-                    format!("Failed to remove moved directory {}", src.display())
-                })?;
-            } else {
-                fs::copy(src, dst).with_context(|| {
-                    format!("Failed to copy {} to {}", src.display(), dst.display())
-                })?;
-                fs::remove_file(src)
-                    .with_context(|| format!("Failed to remove moved file {}", src.display()))?;
-            }
-            Ok(())
-        }
+        Err(error) if is_cross_device_error(&error) => copy_and_remove_entry_sync(src, dst),
         Err(error) => Err(error)
             .with_context(|| format!("Failed to move {} to {}", src.display(), dst.display())),
     }
@@ -743,31 +880,36 @@ fn backup_bin_entries_sync(
     let mut backups = Vec::with_capacity(bin_names.len());
     for bin_name in bin_names {
         let bin_path = global_bin_dir.join(bin_name);
-        if fs::symlink_metadata(&bin_path).is_ok() {
-            let file_name = bin_path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| bin_name.clone());
-            let backup_path = bin_path.with_file_name(format!(
-                ".{file_name}.utoo-backup-{}-{}",
-                std::process::id(),
-                now_nanos()
-            ));
-            if let Err(error) = move_entry_sync(&bin_path, &backup_path)
-                .with_context(|| format!("Failed to back up global bin {}", bin_path.display()))
-            {
-                rollback_bin_entries_sync(&backups);
-                return Err(error);
+        match fs::symlink_metadata(&bin_path) {
+            Ok(_) => {
+                let file_name = bin_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| bin_name.clone());
+                let backup_path = bin_path
+                    .with_file_name(format!(".{file_name}.utoo-backup-{}", unique_backup_suffix()));
+                if let Err(error) = move_entry_sync(&bin_path, &backup_path)
+                    .with_context(|| format!("Failed to back up global bin {}", bin_path.display()))
+                {
+                    rollback_bin_entries_sync(&backups);
+                    return Err(error);
+                }
+                backups.push(BinBackupEntry {
+                    bin_path,
+                    backup_path: Some(backup_path),
+                });
             }
-            backups.push(BinBackupEntry {
-                bin_path,
-                backup_path: Some(backup_path),
-            });
-        } else {
-            backups.push(BinBackupEntry {
-                bin_path,
-                backup_path: None,
-            });
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                backups.push(BinBackupEntry {
+                    bin_path,
+                    backup_path: None,
+                });
+            }
+            Err(error) => {
+                rollback_bin_entries_sync(&backups);
+                return Err(error)
+                    .with_context(|| format!("Failed to inspect global bin {}", bin_path.display()));
+            }
         }
     }
     Ok(backups)
@@ -775,13 +917,23 @@ fn backup_bin_entries_sync(
 
 fn rollback_bin_entries_sync(backups: &[BinBackupEntry]) {
     for entry in backups.iter().rev() {
-        if fs::symlink_metadata(&entry.bin_path).is_ok() {
-            let _ = remove_entry_sync(&entry.bin_path);
+        if fs::symlink_metadata(&entry.bin_path).is_ok()
+            && let Err(error) = remove_entry_sync(&entry.bin_path)
+        {
+            tracing::warn!(
+                "Failed to remove partial bin {} during rollback: {error:#}",
+                entry.bin_path.display()
+            );
         }
         if let Some(backup_path) = &entry.backup_path
             && fs::symlink_metadata(backup_path).is_ok()
+            && let Err(error) = move_entry_sync(backup_path, &entry.bin_path)
         {
-            let _ = move_entry_sync(backup_path, &entry.bin_path);
+            tracing::warn!(
+                "Failed to restore global bin {} from {}: {error:#}",
+                entry.bin_path.display(),
+                backup_path.display()
+            );
         }
     }
 }
@@ -790,8 +942,12 @@ fn cleanup_bin_backups_sync(backups: &[BinBackupEntry]) {
     for entry in backups {
         if let Some(backup_path) = &entry.backup_path
             && fs::symlink_metadata(backup_path).is_ok()
+            && let Err(error) = remove_entry_sync(backup_path)
         {
-            let _ = remove_entry_sync(backup_path);
+            tracing::warn!(
+                "Failed to clean up bin backup {}: {error:#}",
+                backup_path.display()
+            );
         }
     }
 }
@@ -801,12 +957,17 @@ fn swap_staged_to_live_sync(
     live_root: &Path,
     backup_root: &Path,
 ) -> Result<bool> {
-    let had_backup = if fs::symlink_metadata(live_root).is_ok() {
-        move_entry_sync(live_root, backup_root)
-            .with_context(|| format!("Failed to back up {}", live_root.display()))?;
-        true
-    } else {
-        false
+    let had_backup = match fs::symlink_metadata(live_root) {
+        Ok(_) => {
+            move_entry_sync(live_root, backup_root)
+                .with_context(|| format!("Failed to back up {}", live_root.display()))?;
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Failed to inspect {}", live_root.display()));
+        }
     };
 
     if let Err(error) = move_entry_sync(staged_root, live_root).with_context(|| {
@@ -824,12 +985,27 @@ fn swap_staged_to_live_sync(
 }
 
 fn rollback_live_sync(live_root: &Path, backup_root: &Path, had_backup: bool) -> bool {
-    if fs::symlink_metadata(live_root).is_ok() {
-        let _ = remove_entry_sync(live_root);
+    if fs::symlink_metadata(live_root).is_ok()
+        && let Err(error) = remove_entry_sync(live_root)
+    {
+        tracing::warn!(
+            "Failed to remove partial live directory {} during rollback: {error:#}",
+            live_root.display()
+        );
     }
-    had_backup
-        && fs::symlink_metadata(backup_root).is_ok()
-        && move_entry_sync(backup_root, live_root).is_ok()
+    if had_backup && fs::symlink_metadata(backup_root).is_ok() {
+        match move_entry_sync(backup_root, live_root) {
+            Ok(()) => return true,
+            Err(error) => {
+                tracing::warn!(
+                    "Failed to restore {} from {} during rollback: {error:#}",
+                    live_root.display(),
+                    backup_root.display()
+                );
+            }
+        }
+    }
+    false
 }
 
 async fn rollback_promoted_install(
@@ -837,23 +1013,15 @@ async fn rollback_promoted_install(
     backup_root: PathBuf,
     had_backup: bool,
     bin_backups: Vec<BinBackupEntry>,
-    global_bin_dir: &Path,
 ) {
     let live_path = live_root.to_path_buf();
-    let had_any_bin_backup = bin_backups.iter().any(|entry| entry.backup_path.is_some());
-    let restored = tokio::task::spawn_blocking(move || {
-        let dir_restored = rollback_live_sync(&live_path, &backup_root, had_backup);
+    if let Err(error) = tokio::task::spawn_blocking(move || {
+        rollback_live_sync(&live_path, &backup_root, had_backup);
         rollback_bin_entries_sync(&bin_backups);
-        dir_restored
     })
     .await
-    .unwrap_or(false);
-
-    if restored
-        && !had_any_bin_backup
-        && let Ok(info) = PackageInfo::from_path(live_root).await
     {
-        let _ = info.link_to_target(global_bin_dir).await;
+        tracing::warn!("Auto-update rollback task failed: {error}");
     }
 }
 
@@ -865,11 +1033,7 @@ async fn promote_staged_install(
     let parent = live_root
         .parent()
         .context("Global package root has no parent directory")?;
-    let backup_root = parent.join(format!(
-        ".utoo-backup-{}-{}",
-        std::process::id(),
-        now_nanos()
-    ));
+    let backup_root = parent.join(format!(".utoo-backup-{}", unique_backup_suffix()));
 
     let staged_path = staged_root.to_path_buf();
     let live_path = live_root.to_path_buf();
@@ -886,14 +1050,7 @@ async fn promote_staged_install(
     {
         Ok(info) => info,
         Err(error) => {
-            rollback_promoted_install(
-                live_root,
-                backup_root,
-                had_backup,
-                Vec::new(),
-                global_bin_dir,
-            )
-            .await;
+            rollback_promoted_install(live_root, backup_root, had_backup, Vec::new()).await;
             return Err(error);
         }
     };
@@ -912,14 +1069,7 @@ async fn promote_staged_install(
         {
             Ok(backups) => backups,
             Err(error) => {
-                rollback_promoted_install(
-                    live_root,
-                    backup_root,
-                    had_backup,
-                    Vec::new(),
-                    global_bin_dir,
-                )
-                .await;
+                rollback_promoted_install(live_root, backup_root, had_backup, Vec::new()).await;
                 return Err(error);
             }
         };
@@ -932,22 +1082,21 @@ async fn promote_staged_install(
         Ok(()) => {
             let _ = tokio::task::spawn_blocking(move || {
                 cleanup_bin_backups_sync(&bin_backups);
-                if had_backup && fs::symlink_metadata(&backup_root).is_ok() {
-                    let _ = remove_entry_sync(&backup_root);
+                if had_backup
+                    && fs::symlink_metadata(&backup_root).is_ok()
+                    && let Err(error) = remove_entry_sync(&backup_root)
+                {
+                    tracing::warn!(
+                        "Failed to clean up live backup {}: {error:#}",
+                        backup_root.display()
+                    );
                 }
             })
             .await;
             Ok(())
         }
         Err(error) => {
-            rollback_promoted_install(
-                live_root,
-                backup_root,
-                had_backup,
-                bin_backups,
-                global_bin_dir,
-            )
-            .await;
+            rollback_promoted_install(live_root, backup_root, had_backup, bin_backups).await;
             Err(error)
         }
     }
@@ -1810,5 +1959,110 @@ mod tests {
             })
             .count();
         assert_eq!(leftover_bin_backups, 0);
+    }
+
+    #[tokio::test]
+    async fn test_promote_staged_install_does_not_overwrite_unrelated_bin_when_from_path_fails() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let node_modules = temp_dir.path().join("lib/node_modules");
+        let bin_dir = temp_dir.path().join("bin");
+        let live_root = node_modules.join("utoo");
+        let staged_root = temp_dir.path().join("staged/utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+
+        write_staged_fixture(
+            &live_root,
+            "1.1.8",
+            &target,
+            Some("1.1.8"),
+            Some(b"old-binary"),
+        );
+        fs::create_dir_all(&bin_dir).unwrap();
+        let custom_bin = bin_dir.join("utoo");
+        fs::write(&custom_bin, b"custom-wrapper").unwrap();
+
+        // Trigger PackageInfo::from_path failure before backup_bin_entries_sync runs.
+        fs::create_dir_all(&staged_root).unwrap();
+        fs::write(
+            staged_root.join("package.json"),
+            br#"{"name":"","version":"1.1.15"}"#,
+        )
+        .unwrap();
+
+        let result = promote_staged_install(&staged_root, &live_root, &bin_dir).await;
+        assert!(result.is_err());
+
+        let restored_pkg: PackageJson = crate::util::json::load_package_json(&live_root)
+            .await
+            .unwrap();
+        assert_eq!(restored_pkg.version, "1.1.8");
+        assert!(!fs::symlink_metadata(&custom_bin).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&custom_bin).unwrap(), b"custom-wrapper");
+    }
+
+    #[test]
+    fn test_copy_and_remove_entry_sync_moves_dir_file_and_symlink() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let src_file = temp_dir.path().join("src.txt");
+        let dst_file = temp_dir.path().join("dst.txt");
+        fs::write(&src_file, b"hello").unwrap();
+        copy_and_remove_entry_sync(&src_file, &dst_file).unwrap();
+        assert!(!src_file.exists());
+        assert_eq!(fs::read(&dst_file).unwrap(), b"hello");
+
+        let target = platform_target("linux", "aarch64").unwrap();
+        let src_dir = temp_dir.path().join("src-dir");
+        let dst_dir = temp_dir.path().join("dst-dir");
+        write_staged_fixture(
+            &src_dir,
+            "1.1.14",
+            &target,
+            Some("1.1.14"),
+            Some(b"#!/bin/sh\necho 1.1.14\n"),
+        );
+        copy_and_remove_entry_sync(&src_dir, &dst_dir).unwrap();
+        assert!(!src_dir.exists());
+        assert!(dst_dir.join("package.json").is_file());
+
+        #[cfg(unix)]
+        {
+            let src_link = temp_dir.path().join("src-link");
+            let dst_link = temp_dir.path().join("dst-link");
+            std::os::unix::fs::symlink("dst.txt", &src_link).unwrap();
+            copy_and_remove_entry_sync(&src_link, &dst_link).unwrap();
+            assert!(fs::symlink_metadata(&src_link).is_err());
+            assert_eq!(fs::read_link(&dst_link).unwrap(), PathBuf::from("dst.txt"));
+        }
+    }
+
+    #[test]
+    fn test_restore_missing_entries_sync_recovers_partially_deleted_live_dir() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let live_dir = temp_dir.path().join("live");
+        let backup_dir = temp_dir.path().join("backup");
+        let target = platform_target("linux", "aarch64").unwrap();
+
+        write_staged_fixture(
+            &live_dir,
+            "1.1.8",
+            &target,
+            Some("1.1.8"),
+            Some(b"#!/bin/sh\necho 1.1.8\n"),
+        );
+        copy_dir_all_sync(&live_dir, &backup_dir).unwrap();
+
+        // Simulate partial deletion during failed remove_dir_all.
+        fs::remove_file(live_dir.join("package.json")).unwrap();
+        fs::remove_dir_all(optional_package_dir(&live_dir, target.package_name)).unwrap();
+
+        restore_missing_entries_sync(&backup_dir, &live_dir).unwrap();
+
+        assert!(live_dir.join("package.json").is_file());
+        assert!(live_dir.join("bin/utoo.js").is_file());
+        assert!(
+            optional_package_dir(&live_dir, target.package_name)
+                .join(target.executable)
+                .is_file()
+        );
     }
 }

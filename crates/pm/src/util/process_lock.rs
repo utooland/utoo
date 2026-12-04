@@ -13,7 +13,9 @@ pub struct ProcessLock {
 }
 
 fn open_lock_file(lock_path: &Path) -> Result<File> {
-    if let Some(parent) = lock_path.parent() {
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(parent).with_context(|| {
             format!(
                 "Failed to create lock parent directory {}",
@@ -100,6 +102,7 @@ mod tests {
     const CHILD_ACQUIRED_PATH: &str = "UTOO_PROCESS_LOCK_TEST_ACQUIRED";
     const CHILD_TRY_LOCK_PATH: &str = "UTOO_PROCESS_TRY_LOCK_TEST_PATH";
     const CHILD_TRY_LOCK_EXPECT_FREE: &str = "UTOO_PROCESS_TRY_LOCK_EXPECT_FREE";
+    const CHILD_TRY_LOCK_RAN_PATH: &str = "UTOO_PROCESS_TRY_LOCK_RAN_PATH";
 
     #[test]
     fn sibling_path_keeps_lock_outside_protected_directory() {
@@ -166,31 +169,43 @@ mod tests {
             let expect_free = std::env::var_os(CHILD_TRY_LOCK_EXPECT_FREE).is_some();
             let guard = try_lock_exclusive_sync(Path::new(&lock_path)).unwrap();
             assert_eq!(guard.is_some(), expect_free);
+            if let Some(ran_path) = std::env::var_os(CHILD_TRY_LOCK_RAN_PATH) {
+                std::fs::write(ran_path, b"").unwrap();
+            }
             return;
         }
 
         let temp = TempDir::new().unwrap();
         let target = temp.path().join("global/utoo");
         let lock_path = sibling_lock_path(&target, ".auto-update.lock").unwrap();
+        let contended_ran = temp.path().join("contended-ran");
+        let free_ran = temp.path().join("free-ran");
         let parent_lock = lock_exclusive_sync(&lock_path).unwrap();
 
         let contended_status = Command::new(std::env::current_exe().unwrap())
-            .arg("try_lock_returns_none_while_exclusive_lock_is_held")
+            .arg("util::process_lock::tests::try_lock_returns_none_while_exclusive_lock_is_held")
+            .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_TRY_LOCK_PATH, &lock_path)
+            .env(CHILD_TRY_LOCK_RAN_PATH, &contended_ran)
+            .env_remove(CHILD_TRY_LOCK_EXPECT_FREE)
             .status()
             .unwrap();
         assert!(contended_status.success());
+        assert!(contended_ran.exists());
 
         drop(parent_lock);
 
         let free_status = Command::new(std::env::current_exe().unwrap())
-            .arg("try_lock_returns_none_while_exclusive_lock_is_held")
+            .arg("util::process_lock::tests::try_lock_returns_none_while_exclusive_lock_is_held")
+            .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_TRY_LOCK_PATH, &lock_path)
+            .env(CHILD_TRY_LOCK_RAN_PATH, &free_ran)
             .env(CHILD_TRY_LOCK_EXPECT_FREE, "1")
             .status()
             .unwrap();
         assert!(free_status.success());
+        assert!(free_ran.exists());
     }
 }
