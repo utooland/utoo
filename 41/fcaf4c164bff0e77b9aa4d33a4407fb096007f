@@ -1,0 +1,18 @@
+crates/pack-tests/tests/snapshot/basic/public_hmr_api/output/input_index_11lo8plvb-si2.js
+  h_05d0a07afcde4c 5
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/_root-of-the-server___144rmk6z_rwo0.js
+  h_05d0a07afcde4c 249-255,294,296-298,300-301,326-327,379-387
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/input_index_mjs_11lo8plvb-si2.js
+  h_05d0a07afcde4c 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "41fcaf4c164bff0e77b9aa4d33a4407fb096007f",
+  "prompts": {},
+  "humans": {
+    "h_05d0a07afcde4c": {
+      "author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
