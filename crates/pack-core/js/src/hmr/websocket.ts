@@ -12,6 +12,7 @@ type WebSocketMessage =
 
 let source: WebSocket | null = null;
 let eventCallbacks: Array<(event: WebSocketMessage) => void> = [];
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 
 // Helper function to dispatch messages to all event callbacks
 function dispatchMessage(message: WebSocketMessage) {
@@ -72,10 +73,17 @@ export interface HMROptions {
 
 let reloading = false;
 let serverSessionId: number | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
 // This is not used by Next.js, but it is used by the standalone turbopack-cli
 export function connectHMR(options: HMROptions) {
+  let hasConnected = false;
+  let reconnectAttempt = 0;
+  if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
+
   function init() {
+    reconnectTimer = undefined;
+    if (reloading) return;
     if (source) source.close();
 
     console.log("[HMR] connecting...");
@@ -108,6 +116,8 @@ export function connectHMR(options: HMROptions) {
           }
 
           serverSessionId = msg.data.sessionId;
+          hasConnected = true;
+          reconnectAttempt = 0;
 
           // Convert to turbopack format and trigger handleSocketConnected
           const connected: WebSocketMessage = {
@@ -165,6 +175,16 @@ export function connectHMR(options: HMROptions) {
       }
 
       window.console.warn("[HMR] disconnected");
+
+      // A WebSocket upgrade alone does not confirm the proxy forwarded HMR.
+      if (!hasConnected || reloading) return;
+      const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
+      if (delay === undefined) {
+        window.console.warn("[HMR] reconnect attempts exhausted");
+        return;
+      }
+      reconnectAttempt++;
+      reconnectTimer = setTimeout(init, delay);
     }
 
     source = new WebSocket(`${getSocketUrl()}${options.path}`);
