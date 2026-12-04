@@ -40,6 +40,7 @@ use anyhow::{Context, Result};
 use colored::Colorize;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -64,9 +65,18 @@ enum UpdateAttemptError {
 const CACHE_TTL_SECS: u64 = 3600; // 1 hour
 const UPDATE_RETRY_COOLDOWN_SECS: u64 = 86400; // 24 hours
 const OPTIONAL_CHECK_TIMEOUT_SECS: u64 = 5;
+const STAGED_INSTALL_TIMEOUT_SECS: u64 = 60;
 const BINARY_CHECK_TIMEOUT_SECS: u64 = 5;
 
 static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn eprintln_lossy(args: std::fmt::Arguments<'_>) {
+    let mut err = std::io::stderr().lock();
+    let _write_failed = err
+        .write_fmt(args)
+        .and_then(|_| err.write_all(b"\n"))
+        .is_err();
+}
 
 /// Single entry point for auto-update logic.
 ///
@@ -163,7 +173,7 @@ async fn try_update(new_version: &str, ignore_cooldown: bool) {
         Ok(target) => target,
         Err(e) => {
             tracing::warn!("Blocking auto-update to {new_version}: {e:#}");
-            mark_update_failed(Some(now_secs()));
+            mark_update_failed(new_version, Some(now_secs()));
             return;
         }
     };
@@ -176,6 +186,22 @@ async fn try_update(new_version: &str, ignore_cooldown: bool) {
         }
     };
     let live_root = global_node_modules.join(APP_NAME);
+
+    if !ignore_cooldown && is_live_version_current(&live_root, &target, new_version).await {
+        tracing::debug!("Skipping auto-update: {APP_NAME}@{new_version} is already promoted");
+        mark_update_failed(new_version, None);
+        return;
+    }
+
+    if let Err(error) = ensure_optional_package_available(new_version, &target).await {
+        tracing::warn!(
+            "Blocking auto-update to {new_version} (optional package {} unavailable): {error:#}",
+            target.package_name,
+        );
+        mark_update_failed(new_version, Some(now_secs()));
+        return;
+    }
+
     let lock_path = match sibling_lock_path(&live_root, ".auto-update.lock") {
         Ok(path) => path,
         Err(error) => {
@@ -197,47 +223,38 @@ async fn try_update(new_version: &str, ignore_cooldown: bool) {
         }
     };
 
-    if is_live_version_current(&live_root, new_version).await {
+    if !ignore_cooldown && is_live_version_current(&live_root, &target, new_version).await {
         tracing::debug!("Skipping auto-update: {APP_NAME}@{new_version} is already promoted");
-        mark_update_failed(None);
+        mark_update_failed(new_version, None);
         return;
     }
 
-    if let Err(error) = ensure_optional_package_available(new_version, &target).await {
-        tracing::warn!(
-            "Blocking auto-update to {new_version} (optional package {} unavailable): {error:#}",
-            target.package_name,
-        );
-        mark_update_failed(Some(now_secs()));
-        return;
-    }
-
-    println!(
+    eprintln_lossy(format_args!(
         "{} utoo: {} → {}",
         "Updating".cyan(),
         APP_VERSION.yellow(),
         new_version.green(),
-    );
+    ));
 
     match execute_update(new_version, &target, &global_node_modules, &global_bin_dir).await {
         Ok(()) => {
-            println!("{}", "Updated successfully.".green());
-            mark_update_failed(None);
+            eprintln_lossy(format_args!("{}", "Updated successfully.".green()));
+            mark_update_failed(new_version, None);
         }
         Err(UpdateAttemptError::OptionalPackageUnavailable(e)) => {
             tracing::debug!(
                 "Blocked auto-update to {new_version} (optional package {} unusable): {e:#}",
                 target.package_name
             );
-            mark_update_failed(Some(now_secs()));
-            println!(
+            mark_update_failed(new_version, Some(now_secs()));
+            eprintln_lossy(format_args!(
                 "{}",
                 format!(
                     "Auto-update to {new_version} blocked: optional package {} is unavailable; kept current utoo@{APP_VERSION}.",
                     target.package_name
                 )
                 .yellow()
-            );
+            ));
         }
         Err(UpdateAttemptError::Failed(e)) => {
             report_update_failure(new_version, e);
@@ -247,14 +264,14 @@ async fn try_update(new_version: &str, ignore_cooldown: bool) {
 
 fn report_update_failure(new_version: &str, error: anyhow::Error) {
     tracing::debug!("Auto update failed: {error:#}");
-    mark_update_failed(Some(now_secs()));
-    println!(
+    mark_update_failed(new_version, Some(now_secs()));
+    eprintln_lossy(format_args!(
         "\n  {} {} → {}\n  Run {} to update.\n",
         "Update available:".yellow(),
         APP_VERSION.yellow(),
         new_version.green(),
         "`utoo i utoo@latest -g`".cyan(),
-    );
+    ));
 }
 
 async fn resolve_global_install_paths() -> Result<(PathBuf, PathBuf)> {
@@ -266,10 +283,31 @@ async fn resolve_global_install_paths() -> Result<(PathBuf, PathBuf)> {
     Ok((global_node_modules, global_bin_dir))
 }
 
-async fn is_live_version_current(live_root: &Path, expected_version: &str) -> bool {
-    crate::util::json::load_package_json::<PackageJson>(live_root)
+async fn is_live_version_current(
+    live_root: &Path,
+    target: &PlatformTarget,
+    expected_version: &str,
+) -> bool {
+    let Ok(main_pkg) = crate::util::json::load_package_json::<PackageJson>(live_root).await else {
+        return false;
+    };
+    if main_pkg.name != APP_NAME || main_pkg.version != expected_version {
+        return false;
+    }
+
+    let optional_dir = optional_package_dir(live_root, target.package_name);
+    let Ok(optional_pkg) = crate::util::json::load_package_json::<PackageJson>(&optional_dir).await
+    else {
+        return false;
+    };
+    if optional_pkg.name != target.package_name || optional_pkg.version != expected_version {
+        return false;
+    }
+
+    let binary_path = optional_dir.join(target.executable);
+    crate::fs::metadata(&binary_path)
         .await
-        .is_ok_and(|pkg| pkg.name == APP_NAME && pkg.version == expected_version)
+        .is_ok_and(|meta| meta.is_file())
 }
 
 fn now_secs() -> u64 {
@@ -301,13 +339,24 @@ fn next_last_update_failed(previous: Option<&VersionCache>, new_version: &str) -
         .and_then(|cache| cache.last_update_failed)
 }
 
-/// Write (or clear) the `last_update_failed` timestamp in the cache file.
-fn mark_update_failed(timestamp: Option<u64>) {
-    if let Ok(mut cache) = read_version_cache() {
-        cache.last_update_failed = timestamp;
-        if let Err(e) = save_version_cache(&cache) {
-            tracing::debug!("Failed to save version cache: {e}");
-        }
+/// Write (or clear) the `last_update_failed` timestamp if `cache.version` still matches `expected_version`.
+fn mark_update_failed(expected_version: &str, timestamp: Option<u64>) {
+    mark_update_failed_at(&get_cache_path(), expected_version, timestamp);
+}
+
+fn mark_update_failed_at(cache_path: &Path, expected_version: &str, timestamp: Option<u64>) {
+    let Ok(content) = fs::read_to_string(cache_path) else {
+        return;
+    };
+    let Ok(mut cache) = serde_json::from_str::<VersionCache>(&content) else {
+        return;
+    };
+    if cache.version != expected_version {
+        return;
+    }
+    cache.last_update_failed = timestamp;
+    if let Err(e) = save_version_cache_at(cache_path, &cache) {
+        tracing::debug!("Failed to save version cache: {e}");
     }
 }
 
@@ -451,6 +500,7 @@ async fn run_staged_install(
         .arg("i")
         .arg(format!("{APP_NAME}@{version}"))
         .arg("-g")
+        .arg("--ignore-scripts")
         .arg("--prefix")
         .arg(staging_prefix)
         .arg("--registry")
@@ -469,10 +519,15 @@ async fn run_staged_install(
         command.env("NPM_TOKEN", token);
     }
 
-    let status = command
-        .status()
-        .await
-        .context("Failed to execute staged update command")?;
+    let status = tokio::time::timeout(
+        Duration::from_secs(STAGED_INSTALL_TIMEOUT_SECS),
+        command.status(),
+    )
+    .await
+    .with_context(|| {
+        format!("Timed out after {STAGED_INSTALL_TIMEOUT_SECS}s running staged update command")
+    })?
+    .context("Failed to execute staged update command")?;
     if status.success() {
         Ok(())
     } else {
@@ -767,7 +822,8 @@ fn restore_missing_entries_sync(backup: &Path, target: &Path) -> Result<()> {
     for entry in fs::read_dir(backup)
         .with_context(|| format!("Failed to read backup directory {}", backup.display()))?
     {
-        let entry = entry.with_context(|| format!("Failed to read entry in {}", backup.display()))?;
+        let entry =
+            entry.with_context(|| format!("Failed to read entry in {}", backup.display()))?;
         let backup_entry = entry.path();
         let target_entry = target.join(entry.file_name());
         let backup_meta = fs::symlink_metadata(&backup_entry)
@@ -791,7 +847,10 @@ fn restore_missing_entries_sync(backup: &Path, target: &Path) -> Result<()> {
             }
             Err(error) => {
                 return Err(error).with_context(|| {
-                    format!("Failed to inspect {} during restore", target_entry.display())
+                    format!(
+                        "Failed to inspect {} during restore",
+                        target_entry.display()
+                    )
                 });
             }
             Ok(target_meta)
@@ -845,9 +904,8 @@ fn copy_and_remove_entry_sync(src: &Path, dst: &Path) -> Result<()> {
     } else {
         if let Err(error) = fs::copy(src, dst) {
             let _ = remove_entry_sync(dst);
-            return Err(error).with_context(|| {
-                format!("Failed to copy {} to {}", src.display(), dst.display())
-            });
+            return Err(error)
+                .with_context(|| format!("Failed to copy {} to {}", src.display(), dst.display()));
         }
         if let Err(error) = fs::remove_file(src) {
             let _ = remove_entry_sync(dst);
@@ -886,8 +944,10 @@ fn backup_bin_entries_sync(
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| bin_name.clone());
-                let backup_path = bin_path
-                    .with_file_name(format!(".{file_name}.utoo-backup-{}", unique_backup_suffix()));
+                let backup_path = bin_path.with_file_name(format!(
+                    ".{file_name}.utoo-backup-{}",
+                    unique_backup_suffix()
+                ));
                 if let Err(error) = move_entry_sync(&bin_path, &backup_path)
                     .with_context(|| format!("Failed to back up global bin {}", bin_path.display()))
                 {
@@ -907,8 +967,9 @@ fn backup_bin_entries_sync(
             }
             Err(error) => {
                 rollback_bin_entries_sync(&backups);
-                return Err(error)
-                    .with_context(|| format!("Failed to inspect global bin {}", bin_path.display()));
+                return Err(error).with_context(|| {
+                    format!("Failed to inspect global bin {}", bin_path.display())
+                });
             }
         }
     }
@@ -1152,12 +1213,24 @@ fn read_version_cache() -> Result<VersionCache> {
 }
 
 fn save_version_cache(cache: &VersionCache) -> Result<()> {
-    let cache_path = get_cache_path();
-    if let Some(parent) = cache_path.parent() {
+    save_version_cache_at(&get_cache_path(), cache)
+}
+
+fn save_version_cache_at(cache_path: &Path, cache: &VersionCache) -> Result<()> {
+    if let Some(parent) = cache_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent).context("Failed to create cache directory")?;
     }
     let content = serde_json::to_string(cache).context("Failed to serialize version cache")?;
-    fs::write(cache_path, content).context("Failed to write version cache file")
+    let tmp_path =
+        cache_path.with_file_name(format!(".remote-version.{}.tmp", unique_backup_suffix()));
+    fs::write(&tmp_path, content).context("Failed to write temporary version cache file")?;
+    if let Err(error) = fs::rename(&tmp_path, cache_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error).context("Failed to finalize version cache file");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1826,7 +1899,7 @@ mod tests {
         let live_root = temp_dir.path().join("utoo");
         let target = platform_target("macos", "aarch64").unwrap();
 
-        assert!(!is_live_version_current(&live_root, "1.1.15").await);
+        assert!(!is_live_version_current(&live_root, &target, "1.1.15").await);
 
         write_staged_fixture(
             &live_root,
@@ -1835,8 +1908,18 @@ mod tests {
             Some("1.1.14"),
             Some(b"old-binary"),
         );
-        assert!(!is_live_version_current(&live_root, "1.1.15").await);
-        assert!(is_live_version_current(&live_root, "1.1.14").await);
+        assert!(!is_live_version_current(&live_root, &target, "1.1.15").await);
+        assert!(is_live_version_current(&live_root, &target, "1.1.14").await);
+
+        // Missing optional binary must not count as current even when main package.json matches.
+        let optional_bin =
+            optional_package_dir(&live_root, target.package_name).join(target.executable);
+        fs::remove_file(&optional_bin).unwrap();
+        assert!(!is_live_version_current(&live_root, &target, "1.1.14").await);
+
+        // Missing optional package must not count as current either.
+        fs::remove_dir_all(optional_package_dir(&live_root, target.package_name)).unwrap();
+        assert!(!is_live_version_current(&live_root, &target, "1.1.14").await);
     }
 
     #[cfg(unix)]
@@ -1996,7 +2079,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(restored_pkg.version, "1.1.8");
-        assert!(!fs::symlink_metadata(&custom_bin).unwrap().file_type().is_symlink());
+        assert!(
+            !fs::symlink_metadata(&custom_bin)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(fs::read(&custom_bin).unwrap(), b"custom-wrapper");
     }
 
@@ -2064,5 +2152,72 @@ mod tests {
                 .join(target.executable)
                 .is_file()
         );
+    }
+
+    #[test]
+    fn test_mark_update_failed_does_not_pollute_newer_cached_version() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache_path = temp_dir.path().join(".utoo").join("remote-version.json");
+        let cache = VersionCache {
+            version: "1.1.15".to_string(),
+            check_time: 1000,
+            last_update_failed: None,
+        };
+        save_version_cache_at(&cache_path, &cache).unwrap();
+
+        mark_update_failed_at(&cache_path, "1.1.14", Some(2000));
+        let loaded: VersionCache =
+            serde_json::from_str(&fs::read_to_string(&cache_path).unwrap()).unwrap();
+        assert_eq!(loaded.version, "1.1.15");
+        assert_eq!(loaded.last_update_failed, None);
+
+        mark_update_failed_at(&cache_path, "1.1.15", Some(2000));
+        let loaded: VersionCache =
+            serde_json::from_str(&fs::read_to_string(&cache_path).unwrap()).unwrap();
+        assert_eq!(loaded.last_update_failed, Some(2000));
+    }
+
+    #[test]
+    fn test_save_version_cache_at_replaces_atomically_without_temp_leftovers() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache_dir = temp_dir.path().join(".utoo");
+        let cache_path = cache_dir.join("remote-version.json");
+
+        save_version_cache_at(
+            &cache_path,
+            &VersionCache {
+                version: "1.1.14".to_string(),
+                check_time: 100,
+                last_update_failed: Some(90),
+            },
+        )
+        .unwrap();
+        save_version_cache_at(
+            &cache_path,
+            &VersionCache {
+                version: "1.1.15".to_string(),
+                check_time: 200,
+                last_update_failed: None,
+            },
+        )
+        .unwrap();
+
+        let loaded: VersionCache =
+            serde_json::from_str(&fs::read_to_string(&cache_path).unwrap()).unwrap();
+        assert_eq!(loaded.version, "1.1.15");
+        assert_eq!(loaded.check_time, 200);
+        assert_eq!(loaded.last_update_failed, None);
+
+        let leftover_tmps = fs::read_dir(&cache_dir)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".remote-version.")
+            })
+            .count();
+        assert_eq!(leftover_tmps, 0);
     }
 }
