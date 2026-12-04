@@ -217,7 +217,7 @@ pub(crate) fn platform_target(os: &str, arch: &str) -> Result<PlatformTarget> {
             executable: "bin/utoo.exe",
             cache_key: "win32-x64",
         },
-        _ => bail!("Utoo self-pinning does not support {os}-{arch}"),
+        _ => bail!("Unsupported Utoo platform target {os}-{arch}"),
     };
     Ok(target)
 }

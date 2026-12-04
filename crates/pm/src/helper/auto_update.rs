@@ -202,9 +202,8 @@ async fn try_update(new_version: &str, ignore_cooldown: bool) {
 
     if let Err(error) = ensure_optional_package_available(new_version, &target).await {
         tracing::warn!(
-            "Blocking auto-update to {new_version} (optional package {} unavailable): {:#}",
+            "Blocking auto-update to {new_version} (optional package {} unavailable): {error:#}",
             target.package_name,
-            error.into_anyhow()
         );
         mark_update_failed(Some(now_secs()));
         return;
@@ -223,7 +222,7 @@ async fn try_update(new_version: &str, ignore_cooldown: bool) {
             mark_update_failed(None);
         }
         Err(UpdateAttemptError::OptionalPackageUnavailable(e)) => {
-            tracing::warn!(
+            tracing::debug!(
                 "Blocked auto-update to {new_version} (optional package {} unusable): {e:#}",
                 target.package_name
             );
@@ -259,8 +258,8 @@ async fn resolve_global_install_paths() -> Result<(PathBuf, PathBuf)> {
     let prefix = resolve_global_prefix(None).await;
     let global_node_modules = get_global_package_dir(prefix.as_deref())
         .context("Failed to resolve global package directory")?;
-    let global_bin_dir = get_global_bin_dir(prefix.as_deref())
-        .context("Failed to resolve global bin directory")?;
+    let global_bin_dir =
+        get_global_bin_dir(prefix.as_deref()).context("Failed to resolve global bin directory")?;
     Ok((global_node_modules, global_bin_dir))
 }
 
@@ -268,14 +267,6 @@ async fn is_live_version_current(live_root: &Path, expected_version: &str) -> bo
     crate::util::json::load_package_json::<PackageJson>(live_root)
         .await
         .is_ok_and(|pkg| pkg.name == APP_NAME && pkg.version == expected_version)
-}
-
-impl UpdateAttemptError {
-    fn into_anyhow(self) -> anyhow::Error {
-        match self {
-            Self::OptionalPackageUnavailable(e) | Self::Failed(e) => e,
-        }
-    }
 }
 
 fn now_secs() -> u64 {
@@ -342,26 +333,17 @@ fn validate_resolved_optional_package(
     Ok(())
 }
 
-async fn ensure_optional_package_available(
-    version: &str,
-    target: &PlatformTarget,
-) -> std::result::Result<(), UpdateAttemptError> {
+async fn ensure_optional_package_available(version: &str, target: &PlatformTarget) -> Result<()> {
     let spec = format!("{}@{version}", target.package_name);
     let resolved = tokio::time::timeout(
         Duration::from_secs(OPTIONAL_CHECK_TIMEOUT_SECS),
         resolve_package_spec_details(&spec),
     )
     .await
-    .map_err(|_| {
-        UpdateAttemptError::OptionalPackageUnavailable(anyhow::anyhow!(
-            "timed out checking {spec} on registry"
-        ))
-    })?
-    .with_context(|| format!("failed to resolve {spec}"))
-    .map_err(UpdateAttemptError::OptionalPackageUnavailable)?;
+    .map_err(|_| anyhow::anyhow!("timed out checking {spec} on registry"))?
+    .with_context(|| format!("failed to resolve {spec}"))?;
 
     validate_resolved_optional_package(target, version, &resolved)
-        .map_err(UpdateAttemptError::OptionalPackageUnavailable)
 }
 
 async fn execute_update(
@@ -604,8 +586,17 @@ async fn validate_staged_binary(binary: &Path, expected_version: &str) -> Result
     .with_context(|| format!("Failed to execute {} --version", binary.display()))?;
 
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        if stderr.is_empty() {
+            anyhow::bail!(
+                "Optional binary {} failed version check with {}",
+                binary.display(),
+                output.status
+            );
+        }
         anyhow::bail!(
-            "Optional binary {} failed version check with {}",
+            "Optional binary {} failed version check with {}: {stderr}",
             binary.display(),
             output.status
         );
@@ -834,7 +825,7 @@ fn swap_staged_to_live_sync(
 
 fn rollback_live_sync(live_root: &Path, backup_root: &Path, had_backup: bool) -> bool {
     if fs::symlink_metadata(live_root).is_ok() {
-        let _ = fs::remove_dir_all(live_root);
+        let _ = remove_entry_sync(live_root);
     }
     had_backup
         && fs::symlink_metadata(backup_root).is_ok()
@@ -939,11 +930,13 @@ async fn promote_staged_install(
         .context("Failed to link global binaries")
     {
         Ok(()) => {
-            let _ =
-                tokio::task::spawn_blocking(move || cleanup_bin_backups_sync(&bin_backups)).await;
-            if had_backup {
-                let _ = crate::fs::remove_dir_all(&backup_root).await;
-            }
+            let _ = tokio::task::spawn_blocking(move || {
+                cleanup_bin_backups_sync(&bin_backups);
+                if had_backup && fs::symlink_metadata(&backup_root).is_ok() {
+                    let _ = remove_entry_sync(&backup_root);
+                }
+            })
+            .await;
             Ok(())
         }
         Err(error) => {
@@ -1345,15 +1338,19 @@ mod tests {
             "1.1.14",
             &target,
             Some("1.1.14"),
-            Some(b"#!/bin/sh\nexit 1\n"),
+            Some(b"#!/bin/sh\necho \"missing libc\" >&2\nexit 1\n"),
         );
         match verify_staged_install(&bad_exit_root, &target, "1.1.14").await {
             Err(UpdateAttemptError::OptionalPackageUnavailable(err)) => {
                 #[cfg(unix)]
-                assert!(
-                    err.to_string().contains("failed version check"),
-                    "unexpected error: {err:#}"
-                );
+                {
+                    let msg = err.to_string();
+                    assert!(
+                        msg.contains("failed version check"),
+                        "unexpected error: {err:#}"
+                    );
+                    assert!(msg.contains("missing libc"), "unexpected error: {err:#}");
+                }
                 #[cfg(not(unix))]
                 drop(err);
             }
@@ -1691,5 +1688,127 @@ mod tests {
         );
         assert!(!is_live_version_current(&live_root, "1.1.15").await);
         assert!(is_live_version_current(&live_root, "1.1.14").await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_promote_staged_install_cleans_up_symlink_live_root_backup() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let node_modules = temp_dir.path().join("lib/node_modules");
+        let bin_dir = temp_dir.path().join("bin");
+        let linked_target = temp_dir.path().join("linked/utoo");
+        let live_root = node_modules.join("utoo");
+        let staged_root = temp_dir.path().join("staged/utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+
+        fs::create_dir_all(&node_modules).unwrap();
+        write_staged_fixture(
+            &linked_target,
+            "1.1.8",
+            &target,
+            Some("1.1.8"),
+            Some(b"old-binary"),
+        );
+        std::os::unix::fs::symlink(&linked_target, &live_root).unwrap();
+        write_staged_fixture(
+            &staged_root,
+            "1.1.15",
+            &target,
+            Some("1.1.15"),
+            Some(b"new-binary"),
+        );
+
+        promote_staged_install(&staged_root, &live_root, &bin_dir)
+            .await
+            .unwrap();
+
+        let promoted_pkg: PackageJson = crate::util::json::load_package_json(&live_root)
+            .await
+            .unwrap();
+        assert_eq!(promoted_pkg.version, "1.1.15");
+        let leftover_backups = fs::read_dir(&node_modules)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".utoo-backup-")
+            })
+            .count();
+        assert_eq!(leftover_backups, 0);
+    }
+
+    #[tokio::test]
+    async fn test_promote_staged_install_restores_existing_shims_when_partial_link_fails() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let node_modules = temp_dir.path().join("lib/node_modules");
+        let bin_dir = temp_dir.path().join("bin");
+        let live_root = node_modules.join("utoo");
+        let staged_root = temp_dir.path().join("staged/utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+
+        write_staged_fixture(
+            &live_root,
+            "1.1.8",
+            &target,
+            Some("1.1.8"),
+            Some(b"old-binary"),
+        );
+        PackageInfo::from_path(&live_root)
+            .await
+            .unwrap()
+            .link_to_target(&bin_dir)
+            .await
+            .unwrap();
+
+        write_staged_fixture(
+            &staged_root,
+            "1.1.15",
+            &target,
+            Some("1.1.15"),
+            Some(b"new-binary"),
+        );
+        fs::write(
+            staged_root.join("package.json"),
+            br#"{"name":"utoo","version":"1.1.15","bin":{"utoo":"bin/utoo.js","ut":"bin/utoo.js","ut-new":"bin/utoo.js","utx":"bin/missing.js"}}"#,
+        )
+        .unwrap();
+
+        let result = promote_staged_install(&staged_root, &live_root, &bin_dir).await;
+        assert!(result.is_err());
+
+        let restored_pkg: PackageJson = crate::util::json::load_package_json(&live_root)
+            .await
+            .unwrap();
+        assert_eq!(restored_pkg.version, "1.1.8");
+        assert!(bin_dir.join("utoo").exists());
+        assert!(bin_dir.join("ut").exists());
+        assert!(!bin_dir.join("ut-new").exists());
+        assert!(!bin_dir.join("utx").exists());
+
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                fs::canonicalize(bin_dir.join("utoo")).unwrap(),
+                fs::canonicalize(live_root.join("bin/utoo.js")).unwrap()
+            );
+            assert_eq!(
+                fs::canonicalize(bin_dir.join("ut")).unwrap(),
+                fs::canonicalize(live_root.join("bin/utoo.js")).unwrap()
+            );
+        }
+
+        let leftover_bin_backups = fs::read_dir(&bin_dir)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".utoo-backup-")
+            })
+            .count();
+        assert_eq!(leftover_bin_backups, 0);
     }
 }
