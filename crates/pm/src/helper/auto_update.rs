@@ -523,29 +523,118 @@ async fn validate_staged_binary(binary: &Path, expected_version: &str) -> Result
     Ok(())
 }
 
+fn is_cross_device_error(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::CrossesDevices
+}
+
+fn copy_symlink_sync(src: &Path, dst: &Path) -> Result<()> {
+    let target =
+        fs::read_link(src).with_context(|| format!("Failed to read symlink {}", src.display()))?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, dst).with_context(|| {
+        format!(
+            "Failed to create symlink {} -> {}",
+            dst.display(),
+            target.display()
+        )
+    })?;
+    #[cfg(windows)]
+    {
+        let is_dir = fs::metadata(src).is_ok_and(|meta| meta.is_dir());
+        if is_dir {
+            std::os::windows::fs::symlink_dir(&target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(&target, dst)
+        }
+        .with_context(|| {
+            format!(
+                "Failed to create symlink {} -> {}",
+                dst.display(),
+                target.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn copy_dir_entries_sync(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst)
+        .with_context(|| format!("Failed to create directory {}", dst.display()))?;
+    for entry in
+        fs::read_dir(src).with_context(|| format!("Failed to read directory {}", src.display()))?
+    {
+        let entry = entry.with_context(|| format!("Failed to read entry in {}", src.display()))?;
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("Failed to inspect {}", entry.path().display()))?;
+        let entry_src = entry.path();
+        let entry_dst = dst.join(entry.file_name());
+        if file_type.is_symlink() {
+            copy_symlink_sync(&entry_src, &entry_dst)?;
+        } else if file_type.is_dir() {
+            copy_dir_entries_sync(&entry_src, &entry_dst)?;
+        } else {
+            fs::copy(&entry_src, &entry_dst).with_context(|| {
+                format!(
+                    "Failed to copy {} to {}",
+                    entry_src.display(),
+                    entry_dst.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir_all_sync(src: &Path, dst: &Path) -> Result<()> {
+    if let Err(error) = copy_dir_entries_sync(src, dst) {
+        let _ = fs::remove_dir_all(dst);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn move_dir_sync(src: &Path, dst: &Path) -> Result<()> {
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        // Docker OverlayFS lowerdir renames return EXDEV when redirect_dir is off.
+        Err(error) if is_cross_device_error(&error) => {
+            copy_dir_all_sync(src, dst)?;
+            fs::remove_dir_all(src)
+                .with_context(|| format!("Failed to remove moved directory {}", src.display()))?;
+            Ok(())
+        }
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "Failed to move directory {} to {}",
+                src.display(),
+                dst.display()
+            )
+        }),
+    }
+}
+
 fn swap_staged_to_live_sync(
     staged_root: &Path,
     live_root: &Path,
     backup_root: &Path,
 ) -> Result<bool> {
     let had_backup = if fs::symlink_metadata(live_root).is_ok() {
-        fs::rename(live_root, backup_root)
+        move_dir_sync(live_root, backup_root)
             .with_context(|| format!("Failed to back up {}", live_root.display()))?;
         true
     } else {
         false
     };
 
-    if let Err(error) = fs::rename(staged_root, live_root).with_context(|| {
+    if let Err(error) = move_dir_sync(staged_root, live_root).with_context(|| {
         format!(
             "Failed to promote staged update from {} to {}",
             staged_root.display(),
             live_root.display()
         )
     }) {
-        if had_backup && fs::symlink_metadata(backup_root).is_ok() {
-            let _ = fs::rename(backup_root, live_root);
-        }
+        rollback_live_sync(live_root, backup_root, had_backup);
         return Err(error);
     }
 
@@ -558,7 +647,7 @@ fn rollback_live_sync(live_root: &Path, backup_root: &Path, had_backup: bool) ->
     }
     had_backup
         && fs::symlink_metadata(backup_root).is_ok()
-        && fs::rename(backup_root, live_root).is_ok()
+        && move_dir_sync(backup_root, live_root).is_ok()
 }
 
 async fn promote_staged_install(
@@ -1123,5 +1212,47 @@ mod tests {
             .unwrap();
         assert_eq!(restored_pkg.version, "1.1.8");
         assert!(bin_dir.join("utoo").exists());
+    }
+
+    #[test]
+    fn test_copy_dir_all_sync_preserves_files_and_symlinks() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let src = temp_dir.path().join("src");
+        let dst = temp_dir.path().join("dst");
+        let target = platform_target("linux", "aarch64").unwrap();
+
+        write_staged_fixture(
+            &src,
+            "1.1.8",
+            &target,
+            Some("1.1.8"),
+            Some(b"#!/bin/sh\necho 1.1.8\n"),
+        );
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("bin/utoo.js", src.join("utoo-link")).unwrap();
+        #[cfg(windows)]
+        let _ = std::os::windows::fs::symlink_file("bin\\utoo.js", src.join("utoo-link"));
+
+        copy_dir_all_sync(&src, &dst).unwrap();
+
+        assert!(dst.join("package.json").is_file());
+        assert!(dst.join("bin/utoo.js").is_file());
+        let copied_opt_bin =
+            optional_package_dir(&dst, target.package_name).join(target.executable);
+        assert!(copied_opt_bin.is_file());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&copied_opt_bin).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0);
+            let link_meta = fs::symlink_metadata(dst.join("utoo-link")).unwrap();
+            assert!(link_meta.file_type().is_symlink());
+            assert_eq!(
+                fs::read_link(dst.join("utoo-link")).unwrap(),
+                PathBuf::from("bin/utoo.js")
+            );
+        }
     }
 }
