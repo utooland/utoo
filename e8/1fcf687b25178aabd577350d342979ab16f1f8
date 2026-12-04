@@ -1,0 +1,30 @@
+packages/pack/src/core/hmr.ts
+  s_eba253bff652a7::t_884214f547c507 148-149,183,1111,1122-1126
+packages/pack/src/__test__/serveSignals.fixture.config.ts
+  s_eba253bff652a7::t_9aac973cf11d07 26-27
+packages/pack/src/__test__/devServerPublishing.test.ts
+  s_eba253bff652a7::t_91dd6edae8f17e 263,268,376,463,608,614
+packages/pack/src/__test__/hmrClientIsolation.test.ts
+  s_eba253bff652a7::t_884214f547c507 70,73,79-85,140-167
+  s_eba253bff652a7::t_8664f44b2a69c9 168
+crates/pack-napi/src/pack_api/project.rs
+  s_eba253bff652a7::t_7fef1818927d1d 611,613
+packages/pack/src/commands/dev.ts
+  s_eba253bff652a7::t_884214f547c507 22-26,407,415,460,469-476,487
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e81fcf687b25178aabd577350d342979ab16f1f8",
+  "prompts": {},
+  "sessions": {
+    "s_eba253bff652a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2403f-73a5-7300-82d9-90cb44e6c383",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
