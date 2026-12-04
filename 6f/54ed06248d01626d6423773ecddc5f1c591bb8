@@ -1,0 +1,19 @@
+packages/pack/src/binding.d.ts
+  s_eba253bff652a7::t_37f668186d6f06 285,287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6f54ed06248d01626d6423773ecddc5f1c591bb8",
+  "prompts": {},
+  "sessions": {
+    "s_eba253bff652a7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2403f-73a5-7300-82d9-90cb44e6c383",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
