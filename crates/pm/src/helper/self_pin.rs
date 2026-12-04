@@ -50,10 +50,10 @@ struct CacheMetadata {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct PlatformTarget {
-    package_name: &'static str,
-    executable: &'static str,
-    cache_key: &'static str,
+pub(crate) struct PlatformTarget {
+    pub(crate) package_name: &'static str,
+    pub(crate) executable: &'static str,
+    pub(crate) cache_key: &'static str,
 }
 
 #[derive(Debug)]
@@ -189,7 +189,7 @@ fn validate_exact_version(pin: &ProjectPin) -> Result<()> {
     Ok(())
 }
 
-fn platform_target(os: &str, arch: &str) -> Result<PlatformTarget> {
+pub(crate) fn platform_target(os: &str, arch: &str) -> Result<PlatformTarget> {
     let target = match (os, arch) {
         ("macos", "x86_64") => PlatformTarget {
             package_name: "@utoo/utoo-darwin-x64",

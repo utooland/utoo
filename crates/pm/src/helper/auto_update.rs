@@ -1,35 +1,48 @@
 //! Auto-update flow:
 //!
 //! ```text
-//!   cache fresh?  --no-->  background fetch + write cache
-//!       |                          |
-//!      yes              version != current?
-//!       |                   |            |
-//!  version != current?     no           yes
-//!    |          |        (done)          |
-//!   no         yes                      |
-//! (done)        +----------+------------+
-//!               |
-//!        cooldown (24h)?  --yes-->  (done)
-//!               |
-//!              no
-//!               |
-//!        try update
-//!          |        |
-//!        success  failure --> eprintln! + set cooldown
+//!   cache fresh?  --no-->  background fetch + write cache (done)
+//!       |
+//!      yes
+//!       |
+//!  version != current? --no--> (done)
+//!       |
+//!      yes
+//!       |
+//!  cooldown (24h)? --yes--> (done)
+//!       |
+//!      no
+//!       |
+//!  preflight: optional pkg on registry? --no--> warn + set cooldown (keep live)
+//!       |
+//!      yes
+//!       |
+//!  isolated staging install (--prefix <tmp>)
+//!       |
+//!  verify main pkg + optional pkg + binary (--version) --no--> block + set cooldown (keep live)
+//!       |
+//!      yes
+//!       |
+//!  atomic promote (spawn_blocking swap -> link; rollback on error)
 //! ```
 
-use crate::constants::APP_VERSION;
+use crate::constants::{APP_NAME, APP_VERSION};
+use crate::helper::global_bin::{get_global_bin_dir, get_global_package_dir};
+use crate::helper::lock::{ResolvedPackageSpec, resolve_package_spec_details};
+use crate::helper::self_pin::{PlatformTarget, platform_target};
+use crate::model::package::PackageInfo;
 use crate::util::http::client_builder;
 use crate::util::invocation;
-use crate::util::user_config::get_registry;
+use crate::util::platform_const::GLOBAL_NODE_MODULES;
+use crate::util::user_config::{get_cache_dir, get_registry, resolve_global_prefix};
 use anyhow::{Context, Result};
 use colored::Colorize;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use utoo_ruborist::manifest::PackageJson;
 
 #[derive(Serialize, Deserialize, Debug)]
 struct VersionCache {
@@ -40,8 +53,16 @@ struct VersionCache {
     last_update_failed: Option<u64>,
 }
 
+#[derive(Debug)]
+enum UpdateAttemptError {
+    OptionalPackageUnavailable(anyhow::Error),
+    Failed(anyhow::Error),
+}
+
 const CACHE_TTL_SECS: u64 = 3600; // 1 hour
 const UPDATE_RETRY_COOLDOWN_SECS: u64 = 86400; // 24 hours
+const OPTIONAL_CHECK_TIMEOUT_SECS: u64 = 5;
+const BINARY_CHECK_TIMEOUT_SECS: u64 = 5;
 
 /// Single entry point for auto-update logic.
 ///
@@ -91,38 +112,52 @@ pub async fn init_auto_update() {
             }
         }
         _ => {
-            // Step 2: no cache or expired — fetch in background, update if needed
+            // Step 2: no cache or expired — refresh cache in the background so
+            // short-lived commands never cancel an in-flight disk promotion.
             tokio::spawn(async {
-                match fetch_and_cache_version().await {
-                    Ok(version) if version != APP_VERSION => {
-                        try_update(&version).await;
-                    }
-                    Err(e) => {
-                        tracing::debug!("Background version fetch failed: {e}");
-                    }
-                    _ => {}
+                if let Err(e) = fetch_and_cache_version().await {
+                    tracing::debug!("Background version fetch failed: {e}");
                 }
             });
         }
     }
 }
 
-/// Attempt silent update; print a prompt on failure.
+/// Attempt silent update after verifying the platform optional package is usable.
 /// Respects a 24h cooldown after a failed attempt to avoid nagging.
 async fn try_update(new_version: &str) {
-    // Check cooldown from last failed attempt
+    // Check cooldown from last failed attempt for the same target version.
     if let Ok(cache) = read_version_cache()
+        && cache.version == new_version
         && let Some(failed_at) = cache.last_update_failed
     {
         let now = now_secs();
-        if now - failed_at < UPDATE_RETRY_COOLDOWN_SECS {
+        let elapsed = now.saturating_sub(failed_at);
+        if elapsed < UPDATE_RETRY_COOLDOWN_SECS {
             tracing::debug!(
-                "Skipping update (last failure {}s ago, cooldown {}s)",
-                now - failed_at,
-                UPDATE_RETRY_COOLDOWN_SECS,
+                "Skipping update to {new_version} (last failure {elapsed}s ago, cooldown {UPDATE_RETRY_COOLDOWN_SECS}s)"
             );
             return;
         }
+    }
+
+    let target = match platform_target(std::env::consts::OS, std::env::consts::ARCH) {
+        Ok(target) => target,
+        Err(e) => {
+            tracing::warn!("Blocking auto-update to {new_version}: {e:#}");
+            mark_update_failed(Some(now_secs()));
+            return;
+        }
+    };
+
+    if let Err(error) = ensure_optional_package_available(new_version, &target).await {
+        tracing::warn!(
+            "Blocking auto-update to {new_version} (optional package {} unavailable): {:#}",
+            target.package_name,
+            error.into_anyhow()
+        );
+        mark_update_failed(Some(now_secs()));
+        return;
     }
 
     println!(
@@ -132,13 +167,28 @@ async fn try_update(new_version: &str) {
         new_version.green(),
     );
 
-    match execute_update(new_version).await {
-        Ok(_) => {
+    match execute_update(new_version, &target).await {
+        Ok(()) => {
             println!("{}", "Updated successfully.".green());
             mark_update_failed(None);
         }
-        Err(e) => {
-            tracing::debug!("Auto update failed: {e}");
+        Err(UpdateAttemptError::OptionalPackageUnavailable(e)) => {
+            tracing::warn!(
+                "Blocked auto-update to {new_version} (optional package {} unusable): {e:#}",
+                target.package_name
+            );
+            mark_update_failed(Some(now_secs()));
+            println!(
+                "{}",
+                format!(
+                    "Auto-update to {new_version} blocked: optional package {} is unavailable; kept current utoo@{APP_VERSION}.",
+                    target.package_name
+                )
+                .yellow()
+            );
+        }
+        Err(UpdateAttemptError::Failed(e)) => {
+            tracing::debug!("Auto update failed: {e:#}");
             mark_update_failed(Some(now_secs()));
             println!(
                 "\n  {} {} → {}\n  Run {} to update.\n",
@@ -151,6 +201,14 @@ async fn try_update(new_version: &str) {
     }
 }
 
+impl UpdateAttemptError {
+    fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            Self::OptionalPackageUnavailable(e) | Self::Failed(e) => e,
+        }
+    }
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -158,8 +216,21 @@ fn now_secs() -> u64 {
         .as_secs()
 }
 
+fn now_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system time before UNIX epoch")
+        .as_nanos()
+}
+
 fn is_cache_expired(cache: &VersionCache) -> bool {
-    now_secs() - cache.check_time > CACHE_TTL_SECS
+    now_secs().saturating_sub(cache.check_time) > CACHE_TTL_SECS
+}
+
+fn next_last_update_failed(previous: Option<&VersionCache>, new_version: &str) -> Option<u64> {
+    previous
+        .filter(|cache| cache.version == new_version)
+        .and_then(|cache| cache.last_update_failed)
 }
 
 /// Write (or clear) the `last_update_failed` timestamp in the cache file.
@@ -172,20 +243,379 @@ fn mark_update_failed(timestamp: Option<u64>) {
     }
 }
 
-async fn execute_update(version: &str) -> Result<()> {
-    let status = tokio::process::Command::new("utoo")
-        .args(["i", &format!("utoo@{version}"), "-g"])
+fn optional_package_dir(package_root: &Path, package_name: &str) -> PathBuf {
+    let mut dir = package_root.join("node_modules");
+    for segment in package_name.split('/') {
+        dir.push(segment);
+    }
+    dir
+}
+
+fn validate_resolved_optional_package(
+    target: &PlatformTarget,
+    expected_version: &str,
+    resolved: &ResolvedPackageSpec,
+) -> Result<()> {
+    if resolved.name != target.package_name || resolved.version != expected_version {
+        anyhow::bail!(
+            "registry resolved {}@{expected_version} as {}@{}",
+            target.package_name,
+            resolved.name,
+            resolved.version
+        );
+    }
+    if resolved.tarball_url.trim().is_empty() {
+        anyhow::bail!(
+            "resolved {}@{expected_version} has an empty tarball URL",
+            target.package_name
+        );
+    }
+    Ok(())
+}
+
+async fn ensure_optional_package_available(
+    version: &str,
+    target: &PlatformTarget,
+) -> std::result::Result<(), UpdateAttemptError> {
+    let spec = format!("{}@{version}", target.package_name);
+    let resolved = tokio::time::timeout(
+        Duration::from_secs(OPTIONAL_CHECK_TIMEOUT_SECS),
+        resolve_package_spec_details(&spec),
+    )
+    .await
+    .map_err(|_| {
+        UpdateAttemptError::OptionalPackageUnavailable(anyhow::anyhow!(
+            "timed out checking {spec} on registry"
+        ))
+    })?
+    .with_context(|| format!("failed to resolve {spec}"))
+    .map_err(UpdateAttemptError::OptionalPackageUnavailable)?;
+
+    validate_resolved_optional_package(target, version, &resolved)
+        .map_err(UpdateAttemptError::OptionalPackageUnavailable)
+}
+
+async fn execute_update(
+    version: &str,
+    target: &PlatformTarget,
+) -> std::result::Result<(), UpdateAttemptError> {
+    let prefix = resolve_global_prefix(None).await;
+    let global_node_modules = get_global_package_dir(prefix.as_deref())
+        .context("Failed to resolve global package directory")
+        .map_err(UpdateAttemptError::Failed)?;
+    let global_bin_dir = get_global_bin_dir(prefix.as_deref())
+        .context("Failed to resolve global bin directory")
+        .map_err(UpdateAttemptError::Failed)?;
+
+    crate::fs::create_dir_all(&global_node_modules)
+        .await
+        .with_context(|| {
+            format!(
+                "Failed to create global package directory {}",
+                global_node_modules.display()
+            )
+        })
+        .map_err(UpdateAttemptError::Failed)?;
+
+    // Keep staging inside the target global node_modules directory so the final
+    // promote stays on the same filesystem without touching live files on error.
+    let staging_parent = global_node_modules.clone();
+    let staging_dir = tokio::task::spawn_blocking(move || {
+        tempfile::Builder::new()
+            .prefix(".utoo-auto-update-")
+            .tempdir_in(&staging_parent)
+    })
+    .await
+    .context("Staging directory creation task failed")
+    .map_err(UpdateAttemptError::Failed)?
+    .context("Failed to create staging directory for auto-update")
+    .map_err(UpdateAttemptError::Failed)?;
+    let staging_path = staging_dir.path().to_path_buf();
+
+    let registry = get_registry();
+    let cache_dir = get_cache_dir();
+    let result = async {
+        run_staged_install(&staging_path, version, &registry, &cache_dir)
+            .await
+            .map_err(UpdateAttemptError::Failed)?;
+
+        let staged_root = staging_path.join(GLOBAL_NODE_MODULES).join(APP_NAME);
+        verify_staged_install(&staged_root, target, version).await?;
+
+        let live_root = global_node_modules.join(APP_NAME);
+        promote_staged_install(&staged_root, &live_root, &global_bin_dir)
+            .await
+            .map_err(UpdateAttemptError::Failed)?;
+
+        Ok(())
+    }
+    .await;
+
+    let _ = crate::fs::remove_dir_all(&staging_path).await;
+    drop(staging_dir);
+    result
+}
+
+async fn run_staged_install(
+    staging_prefix: &Path,
+    version: &str,
+    registry: &str,
+    cache_dir: &Path,
+) -> Result<()> {
+    let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(APP_NAME));
+    let prefix_str = staging_prefix.to_string_lossy();
+    let cache_dir_str = cache_dir.to_string_lossy();
+    let status = tokio::process::Command::new(&executable)
+        .args([
+            "i",
+            &format!("{APP_NAME}@{version}"),
+            "-g",
+            "--prefix",
+            prefix_str.as_ref(),
+            "--registry",
+            registry,
+            "--cache-dir",
+            cache_dir_str.as_ref(),
+        ])
+        .current_dir(staging_prefix)
         .env("CI", "1")
+        .env("UTOO_SELF_PIN", "0")
+        .env_remove("UTOO_FORCE_UPDATE")
+        .env_remove("UTOO_MANAGED_PACKAGE_ROOT")
+        .kill_on_drop(true)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .await
-        .context("Failed to execute update command")?;
+        .context("Failed to execute staged update command")?;
 
     if status.success() {
         Ok(())
     } else {
-        anyhow::bail!("update command exited with {status}")
+        anyhow::bail!("staged update command exited with {status}")
+    }
+}
+
+async fn verify_staged_install(
+    staged_root: &Path,
+    target: &PlatformTarget,
+    expected_version: &str,
+) -> std::result::Result<(), UpdateAttemptError> {
+    verify_staged_main_package(staged_root, expected_version)
+        .await
+        .map_err(UpdateAttemptError::Failed)?;
+
+    verify_staged_optional_package(staged_root, target, expected_version)
+        .await
+        .map_err(UpdateAttemptError::OptionalPackageUnavailable)
+}
+
+async fn verify_staged_main_package(staged_root: &Path, expected_version: &str) -> Result<()> {
+    let main_pkg: PackageJson = crate::util::json::load_package_json(staged_root)
+        .await
+        .with_context(|| {
+            format!(
+                "Staged update is missing {}",
+                staged_root.join("package.json").display()
+            )
+        })?;
+    if main_pkg.name != APP_NAME || main_pkg.version != expected_version {
+        anyhow::bail!(
+            "Staged root package is {}@{}, expected {APP_NAME}@{expected_version}",
+            main_pkg.name,
+            main_pkg.version
+        );
+    }
+
+    for (_bin_name, rel_path) in main_pkg.bin_entries() {
+        let bin_entry = staged_root.join(&rel_path);
+        if !crate::fs::try_exists(&bin_entry).await? {
+            anyhow::bail!(
+                "Staged {APP_NAME}@{expected_version} is missing bin entry {}",
+                bin_entry.display()
+            );
+        }
+    }
+
+    Ok(())
+}
+
+async fn verify_staged_optional_package(
+    staged_root: &Path,
+    target: &PlatformTarget,
+    expected_version: &str,
+) -> Result<()> {
+    let optional_dir = optional_package_dir(staged_root, target.package_name);
+    let optional_pkg: PackageJson = crate::util::json::load_package_json(&optional_dir)
+        .await
+        .with_context(|| {
+            format!(
+                "Staged update is missing optional package {}@{expected_version} at {}",
+                target.package_name,
+                optional_dir.display()
+            )
+        })?;
+    if optional_pkg.name != target.package_name || optional_pkg.version != expected_version {
+        anyhow::bail!(
+            "Staged optional package is {}@{}, expected {}@{expected_version}",
+            optional_pkg.name,
+            optional_pkg.version,
+            target.package_name
+        );
+    }
+
+    let binary_path = optional_dir.join(target.executable);
+    let metadata = crate::fs::metadata(&binary_path).await.with_context(|| {
+        format!(
+            "Optional package {} is missing binary {}",
+            target.package_name,
+            binary_path.display()
+        )
+    })?;
+    if !metadata.is_file() {
+        anyhow::bail!(
+            "Optional package binary {} is not a file",
+            binary_path.display()
+        );
+    }
+
+    validate_staged_binary(&binary_path, expected_version).await
+}
+
+async fn validate_staged_binary(binary: &Path, expected_version: &str) -> Result<()> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(BINARY_CHECK_TIMEOUT_SECS),
+        tokio::process::Command::new(binary)
+            .arg("--version")
+            .env("CI", "1")
+            .env("UTOO_SELF_PIN", "0")
+            .env_remove("UTOO_FORCE_UPDATE")
+            .env_remove("UTOO_MANAGED_PACKAGE_ROOT")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .with_context(|| format!("Timed out running {} --version", binary.display()))?
+    .with_context(|| format!("Failed to execute {} --version", binary.display()))?;
+
+    if !output.status.success() {
+        anyhow::bail!(
+            "Optional binary {} failed version check with {}",
+            binary.display(),
+            output.status
+        );
+    }
+
+    let actual = String::from_utf8(output.stdout).with_context(|| {
+        format!(
+            "Optional binary {} emitted non-UTF-8 version output",
+            binary.display()
+        )
+    })?;
+    if actual.trim() != expected_version {
+        anyhow::bail!(
+            "Optional binary {} reported version {}, expected {expected_version}",
+            binary.display(),
+            actual.trim()
+        );
+    }
+
+    Ok(())
+}
+
+fn swap_staged_to_live_sync(
+    staged_root: &Path,
+    live_root: &Path,
+    backup_root: &Path,
+) -> Result<bool> {
+    let had_backup = if fs::symlink_metadata(live_root).is_ok() {
+        fs::rename(live_root, backup_root)
+            .with_context(|| format!("Failed to back up {}", live_root.display()))?;
+        true
+    } else {
+        false
+    };
+
+    if let Err(error) = fs::rename(staged_root, live_root).with_context(|| {
+        format!(
+            "Failed to promote staged update from {} to {}",
+            staged_root.display(),
+            live_root.display()
+        )
+    }) {
+        if had_backup && fs::symlink_metadata(backup_root).is_ok() {
+            let _ = fs::rename(backup_root, live_root);
+        }
+        return Err(error);
+    }
+
+    Ok(had_backup)
+}
+
+fn rollback_live_sync(live_root: &Path, backup_root: &Path, had_backup: bool) -> bool {
+    if fs::symlink_metadata(live_root).is_ok() {
+        let _ = fs::remove_dir_all(live_root);
+    }
+    had_backup
+        && fs::symlink_metadata(backup_root).is_ok()
+        && fs::rename(backup_root, live_root).is_ok()
+}
+
+async fn promote_staged_install(
+    staged_root: &Path,
+    live_root: &Path,
+    global_bin_dir: &Path,
+) -> Result<()> {
+    let parent = live_root
+        .parent()
+        .context("Global package root has no parent directory")?;
+    let backup_root = parent.join(format!(
+        ".utoo-backup-{}-{}",
+        std::process::id(),
+        now_nanos()
+    ));
+
+    let staged_path = staged_root.to_path_buf();
+    let live_path = live_root.to_path_buf();
+    let backup_path = backup_root.clone();
+    let had_backup = tokio::task::spawn_blocking(move || {
+        swap_staged_to_live_sync(&staged_path, &live_path, &backup_path)
+    })
+    .await
+    .context("Directory swap task failed")??;
+
+    let link_result: Result<()> = async {
+        let package_info = PackageInfo::from_path(live_root)
+            .await
+            .context("Failed to load promoted global package")?;
+        package_info
+            .link_to_target(global_bin_dir)
+            .await
+            .context("Failed to link global binaries")?;
+        Ok(())
+    }
+    .await;
+
+    match link_result {
+        Ok(()) => {
+            if had_backup {
+                let _ = crate::fs::remove_dir_all(&backup_root).await;
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let live_path = live_root.to_path_buf();
+            let backup_path = backup_root;
+            let restored = tokio::task::spawn_blocking(move || {
+                rollback_live_sync(&live_path, &backup_path, had_backup)
+            })
+            .await
+            .unwrap_or(false);
+            if restored && let Ok(info) = PackageInfo::from_path(live_root).await {
+                let _ = info.link_to_target(global_bin_dir).await;
+            }
+            Err(error)
+        }
     }
 }
 
@@ -213,7 +643,8 @@ async fn fetch_and_cache_version() -> Result<String> {
         .context("Unable to get version information")?
         .to_string();
 
-    let last_update_failed = read_version_cache().ok().and_then(|c| c.last_update_failed);
+    let previous = read_version_cache().ok();
+    let last_update_failed = next_last_update_failed(previous.as_ref(), &version);
     let cache = VersionCache {
         version,
         check_time: now_secs(),
@@ -389,5 +820,308 @@ mod tests {
             .stderr(Stdio::inherit())
             .status();
         assert!(result.is_err());
+    }
+
+    fn write_staged_fixture(
+        root: &Path,
+        main_version: &str,
+        target: &PlatformTarget,
+        optional_version: Option<&str>,
+        binary_contents: Option<&[u8]>,
+    ) {
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            format!(
+                r#"{{"name":"utoo","version":"{main_version}","bin":{{"utoo":"bin/utoo.js","ut":"bin/utoo.js"}}}}"#
+            ),
+        )
+        .unwrap();
+        fs::write(root.join("bin/utoo.js"), b"#!/usr/bin/env node\n").unwrap();
+
+        if let Some(opt_ver) = optional_version {
+            let opt_dir = optional_package_dir(root, target.package_name);
+            let bin_path = opt_dir.join(target.executable);
+            fs::create_dir_all(bin_path.parent().unwrap()).unwrap();
+            fs::write(
+                opt_dir.join("package.json"),
+                format!(
+                    r#"{{"name":"{}","version":"{opt_ver}"}}"#,
+                    target.package_name
+                ),
+            )
+            .unwrap();
+            if let Some(bytes) = binary_contents {
+                fs::write(&bin_path, bytes).unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mut perms = fs::metadata(&bin_path).unwrap().permissions();
+                    perms.set_mode(0o755);
+                    fs::set_permissions(&bin_path, perms).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_validate_resolved_optional_package_checks_name_version_and_tarball() {
+        let target = platform_target("linux", "aarch64").unwrap();
+        let valid = ResolvedPackageSpec {
+            name: "@utoo/utoo-linux-arm64".to_string(),
+            version: "1.1.14".to_string(),
+            version_spec: "1.1.14".to_string(),
+            tarball_url: "https://registry.example.com/pkg.tgz".to_string(),
+            integrity: None,
+            shasum: None,
+        };
+        assert!(validate_resolved_optional_package(&target, "1.1.14", &valid).is_ok());
+
+        let wrong_name = ResolvedPackageSpec {
+            name: "@utoo/utoo-linux-x64".to_string(),
+            version: "1.1.14".to_string(),
+            version_spec: "1.1.14".to_string(),
+            tarball_url: "https://registry.example.com/pkg.tgz".to_string(),
+            integrity: None,
+            shasum: None,
+        };
+        assert!(validate_resolved_optional_package(&target, "1.1.14", &wrong_name).is_err());
+
+        let wrong_version = ResolvedPackageSpec {
+            name: "@utoo/utoo-linux-arm64".to_string(),
+            version: "1.1.13".to_string(),
+            version_spec: "1.1.14".to_string(),
+            tarball_url: "https://registry.example.com/pkg.tgz".to_string(),
+            integrity: None,
+            shasum: None,
+        };
+        assert!(validate_resolved_optional_package(&target, "1.1.14", &wrong_version).is_err());
+
+        let empty_tarball = ResolvedPackageSpec {
+            name: "@utoo/utoo-linux-arm64".to_string(),
+            version: "1.1.14".to_string(),
+            version_spec: "1.1.14".to_string(),
+            tarball_url: String::new(),
+            integrity: None,
+            shasum: None,
+        };
+        assert!(validate_resolved_optional_package(&target, "1.1.14", &empty_tarball).is_err());
+    }
+
+    #[test]
+    fn test_next_last_update_failed_resets_cooldown_on_new_version() {
+        let prev = VersionCache {
+            version: "1.1.14".to_string(),
+            check_time: 1000,
+            last_update_failed: Some(950),
+        };
+        assert_eq!(next_last_update_failed(Some(&prev), "1.1.14"), Some(950));
+        assert_eq!(next_last_update_failed(Some(&prev), "1.1.15"), None);
+        assert_eq!(next_last_update_failed(None, "1.1.15"), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_verify_staged_install_succeeds_with_working_optional_binary() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let staged_root = temp_dir.path().join("utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+        write_staged_fixture(
+            &staged_root,
+            "1.1.15",
+            &target,
+            Some("1.1.15"),
+            Some(b"#!/bin/sh\necho \"1.1.15\"\n"),
+        );
+
+        assert!(
+            verify_staged_install(&staged_root, &target, "1.1.15")
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_verify_staged_install_rejects_missing_optional_package() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let staged_root = temp_dir.path().join("utoo");
+        let target = platform_target("linux", "aarch64").unwrap();
+        write_staged_fixture(&staged_root, "1.1.14", &target, None, None);
+
+        match verify_staged_install(&staged_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::OptionalPackageUnavailable(err)) => {
+                assert!(err.to_string().contains("@utoo/utoo-linux-arm64"));
+            }
+            other => panic!("expected OptionalPackageUnavailable, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_verify_staged_install_rejects_optional_version_mismatch() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let staged_root = temp_dir.path().join("utoo");
+        let target = platform_target("linux", "aarch64").unwrap();
+        write_staged_fixture(
+            &staged_root,
+            "1.1.14",
+            &target,
+            Some("1.1.13"),
+            Some(b"#!/bin/sh\necho \"1.1.13\"\n"),
+        );
+
+        match verify_staged_install(&staged_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::OptionalPackageUnavailable(err)) => {
+                assert!(err.to_string().contains("1.1.13"));
+            }
+            other => panic!("expected OptionalPackageUnavailable, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_verify_staged_install_classifies_missing_main_bin_as_failed() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let staged_root = temp_dir.path().join("utoo");
+        let target = platform_target("linux", "aarch64").unwrap();
+        write_staged_fixture(&staged_root, "1.1.14", &target, None, None);
+        fs::remove_file(staged_root.join("bin/utoo.js")).unwrap();
+
+        match verify_staged_install(&staged_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::Failed(err)) => {
+                assert!(err.to_string().contains("missing bin entry"));
+            }
+            other => panic!("expected Failed, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_verify_staged_install_rejects_unusable_optional_binary() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let target = platform_target("linux", "aarch64").unwrap();
+
+        let bad_exit_root = temp_dir.path().join("bad-exit");
+        write_staged_fixture(
+            &bad_exit_root,
+            "1.1.14",
+            &target,
+            Some("1.1.14"),
+            Some(b"#!/bin/sh\nexit 1\n"),
+        );
+        match verify_staged_install(&bad_exit_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::OptionalPackageUnavailable(err)) => {
+                #[cfg(unix)]
+                assert!(
+                    err.to_string().contains("failed version check"),
+                    "unexpected error: {err:#}"
+                );
+                #[cfg(not(unix))]
+                drop(err);
+            }
+            other => panic!("expected OptionalPackageUnavailable, got {other:?}"),
+        }
+
+        let wrong_output_root = temp_dir.path().join("wrong-output");
+        write_staged_fixture(
+            &wrong_output_root,
+            "1.1.14",
+            &target,
+            Some("1.1.14"),
+            Some(b"#!/bin/sh\necho \"1.1.8\"\n"),
+        );
+        match verify_staged_install(&wrong_output_root, &target, "1.1.14").await {
+            Err(UpdateAttemptError::OptionalPackageUnavailable(err)) => {
+                #[cfg(unix)]
+                assert!(
+                    err.to_string()
+                        .contains("reported version 1.1.8, expected 1.1.14"),
+                    "unexpected error: {err:#}"
+                );
+                #[cfg(not(unix))]
+                drop(err);
+            }
+            other => panic!("expected OptionalPackageUnavailable, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_promote_staged_install_replaces_live_and_links_bins() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let node_modules = temp_dir.path().join("lib/node_modules");
+        let bin_dir = temp_dir.path().join("bin");
+        let live_root = node_modules.join("utoo");
+        let staged_root = temp_dir.path().join("staged/utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+
+        write_staged_fixture(
+            &live_root,
+            "1.1.8",
+            &target,
+            Some("1.1.8"),
+            Some(b"old-binary"),
+        );
+        write_staged_fixture(
+            &staged_root,
+            "1.1.15",
+            &target,
+            Some("1.1.15"),
+            Some(b"new-binary"),
+        );
+
+        promote_staged_install(&staged_root, &live_root, &bin_dir)
+            .await
+            .unwrap();
+
+        let promoted_pkg: PackageJson = crate::util::json::load_package_json(&live_root)
+            .await
+            .unwrap();
+        assert_eq!(promoted_pkg.version, "1.1.15");
+        assert!(!staged_root.exists());
+        assert!(bin_dir.join("utoo").exists());
+        assert!(bin_dir.join("ut").exists());
+
+        let leftover_backups = fs::read_dir(&node_modules)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".utoo-backup-")
+            })
+            .count();
+        assert_eq!(leftover_backups, 0);
+    }
+
+    #[tokio::test]
+    async fn test_promote_staged_install_rolls_back_on_failure() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let node_modules = temp_dir.path().join("lib/node_modules");
+        let bin_dir = temp_dir.path().join("bin");
+        let live_root = node_modules.join("utoo");
+        let staged_root = temp_dir.path().join("staged/utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+
+        write_staged_fixture(
+            &live_root,
+            "1.1.8",
+            &target,
+            Some("1.1.8"),
+            Some(b"old-binary"),
+        );
+        // Make staged package fail link_to_target (empty package name triggers PackageInfo::from_path error).
+        fs::create_dir_all(&staged_root).unwrap();
+        fs::write(
+            staged_root.join("package.json"),
+            br#"{"name":"","version":"1.1.15"}"#,
+        )
+        .unwrap();
+
+        let result = promote_staged_install(&staged_root, &live_root, &bin_dir).await;
+        assert!(result.is_err());
+
+        let restored_pkg: PackageJson = crate::util::json::load_package_json(&live_root)
+            .await
+            .unwrap();
+        assert_eq!(restored_pkg.version, "1.1.8");
+        assert!(bin_dir.join("utoo").exists());
     }
 }
