@@ -1,0 +1,25 @@
+crates/pack-napi/src/pack_api/project.rs
+  s_0425f6cfbb996a::t_80d0b2ffd454b7 372,550,556-562,571,587-591,597,609,634
+  s_0425f6cfbb996a::t_51b2bbe95b6f2e 40-41,554-555,602,604,625
+crates/pack-api/src/project.rs
+  s_0425f6cfbb996a::t_51b2bbe95b6f2e 403
+  s_0425f6cfbb996a::t_d86023c9b55269 734-740
+  s_0425f6cfbb996a::t_80d0b2ffd454b7 22,25,380-402,404-415,422,440,611-614,631-632,634-636,641,647-651,673,676,723-724,726-730,741
+  s_0425f6cfbb996a::t_259178c7c6aa9b 674-675
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "57d175fdf45d02efec24a4a1ad257f618665b9cf",
+  "prompts": {},
+  "sessions": {
+    "s_0425f6cfbb996a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f61-3b70-7cb2-a9fe-d2cd56ab3c5e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
