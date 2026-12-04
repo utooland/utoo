@@ -34,6 +34,7 @@ use crate::model::package::PackageInfo;
 use crate::util::http::client_builder;
 use crate::util::invocation;
 use crate::util::platform_const::GLOBAL_NODE_MODULES;
+use crate::util::process_lock::{sibling_lock_path, try_lock_exclusive};
 use crate::util::user_config::{get_cache_dir, get_registry, resolve_global_prefix};
 use anyhow::{Context, Result};
 use colored::Colorize;
@@ -150,6 +151,41 @@ async fn try_update(new_version: &str) {
         }
     };
 
+    let (global_node_modules, global_bin_dir) = match resolve_global_install_paths().await {
+        Ok(paths) => paths,
+        Err(error) => {
+            report_update_failure(new_version, error);
+            return;
+        }
+    };
+    let live_root = global_node_modules.join(APP_NAME);
+    let lock_path = match sibling_lock_path(&live_root, ".auto-update.lock") {
+        Ok(path) => path,
+        Err(error) => {
+            report_update_failure(new_version, error);
+            return;
+        }
+    };
+    let _update_lock = match try_lock_exclusive(&lock_path).await {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            tracing::debug!(
+                "Skipping auto-update to {new_version}: another update is already in progress"
+            );
+            return;
+        }
+        Err(error) => {
+            report_update_failure(new_version, error);
+            return;
+        }
+    };
+
+    if is_live_version_current(&live_root, new_version).await {
+        tracing::debug!("Skipping auto-update: {APP_NAME}@{new_version} is already promoted");
+        mark_update_failed(None);
+        return;
+    }
+
     if let Err(error) = ensure_optional_package_available(new_version, &target).await {
         tracing::warn!(
             "Blocking auto-update to {new_version} (optional package {} unavailable): {:#}",
@@ -167,7 +203,7 @@ async fn try_update(new_version: &str) {
         new_version.green(),
     );
 
-    match execute_update(new_version, &target).await {
+    match execute_update(new_version, &target, &global_node_modules, &global_bin_dir).await {
         Ok(()) => {
             println!("{}", "Updated successfully.".green());
             mark_update_failed(None);
@@ -188,17 +224,36 @@ async fn try_update(new_version: &str) {
             );
         }
         Err(UpdateAttemptError::Failed(e)) => {
-            tracing::debug!("Auto update failed: {e:#}");
-            mark_update_failed(Some(now_secs()));
-            println!(
-                "\n  {} {} → {}\n  Run {} to update.\n",
-                "Update available:".yellow(),
-                APP_VERSION.yellow(),
-                new_version.green(),
-                "`utoo i utoo@latest -g`".cyan(),
-            );
+            report_update_failure(new_version, e);
         }
     }
+}
+
+fn report_update_failure(new_version: &str, error: anyhow::Error) {
+    tracing::debug!("Auto update failed: {error:#}");
+    mark_update_failed(Some(now_secs()));
+    println!(
+        "\n  {} {} → {}\n  Run {} to update.\n",
+        "Update available:".yellow(),
+        APP_VERSION.yellow(),
+        new_version.green(),
+        "`utoo i utoo@latest -g`".cyan(),
+    );
+}
+
+async fn resolve_global_install_paths() -> Result<(PathBuf, PathBuf)> {
+    let prefix = resolve_global_prefix(None).await;
+    let global_node_modules = get_global_package_dir(prefix.as_deref())
+        .context("Failed to resolve global package directory")?;
+    let global_bin_dir = get_global_bin_dir(prefix.as_deref())
+        .context("Failed to resolve global bin directory")?;
+    Ok((global_node_modules, global_bin_dir))
+}
+
+async fn is_live_version_current(live_root: &Path, expected_version: &str) -> bool {
+    crate::util::json::load_package_json::<PackageJson>(live_root)
+        .await
+        .is_ok_and(|pkg| pkg.name == APP_NAME && pkg.version == expected_version)
 }
 
 impl UpdateAttemptError {
@@ -298,16 +353,10 @@ async fn ensure_optional_package_available(
 async fn execute_update(
     version: &str,
     target: &PlatformTarget,
+    global_node_modules: &Path,
+    global_bin_dir: &Path,
 ) -> std::result::Result<(), UpdateAttemptError> {
-    let prefix = resolve_global_prefix(None).await;
-    let global_node_modules = get_global_package_dir(prefix.as_deref())
-        .context("Failed to resolve global package directory")
-        .map_err(UpdateAttemptError::Failed)?;
-    let global_bin_dir = get_global_bin_dir(prefix.as_deref())
-        .context("Failed to resolve global bin directory")
-        .map_err(UpdateAttemptError::Failed)?;
-
-    crate::fs::create_dir_all(&global_node_modules)
+    crate::fs::create_dir_all(global_node_modules)
         .await
         .with_context(|| {
             format!(
@@ -319,7 +368,7 @@ async fn execute_update(
 
     // Keep staging inside the target global node_modules directory so the final
     // promote stays on the same filesystem without touching live files on error.
-    let staging_parent = global_node_modules.clone();
+    let staging_parent = global_node_modules.to_path_buf();
     let staging_dir = tokio::task::spawn_blocking(move || {
         tempfile::Builder::new()
             .prefix(".utoo-auto-update-")
@@ -343,7 +392,7 @@ async fn execute_update(
         verify_staged_install(&staged_root, target, version).await?;
 
         let live_root = global_node_modules.join(APP_NAME);
-        promote_staged_install(&staged_root, &live_root, &global_bin_dir)
+        promote_staged_install(&staged_root, &live_root, global_bin_dir)
             .await
             .map_err(UpdateAttemptError::Failed)?;
 
@@ -1554,5 +1603,24 @@ mod tests {
                 .unwrap()
         );
         assert!(!empty_staging_dir.join(".npmrc").exists());
+    }
+
+    #[tokio::test]
+    async fn test_is_live_version_current() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let live_root = temp_dir.path().join("utoo");
+        let target = platform_target("macos", "aarch64").unwrap();
+
+        assert!(!is_live_version_current(&live_root, "1.1.15").await);
+
+        write_staged_fixture(
+            &live_root,
+            "1.1.14",
+            &target,
+            Some("1.1.14"),
+            Some(b"old-binary"),
+        );
+        assert!(!is_live_version_current(&live_root, "1.1.15").await);
+        assert!(is_live_version_current(&live_root, "1.1.14").await);
     }
 }

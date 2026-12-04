@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -47,6 +47,30 @@ pub fn lock_exclusive_sync(lock_path: &Path) -> Result<ProcessLock> {
     Ok(ProcessLock { _file: file })
 }
 
+/// Try to acquire an exclusive process lock without blocking an async executor thread.
+///
+/// Returns `Ok(None)` when another process currently holds the lock.
+pub async fn try_lock_exclusive(lock_path: &Path) -> Result<Option<ProcessLock>> {
+    let lock_path = lock_path.to_path_buf();
+    tokio::task::spawn_blocking(move || try_lock_exclusive_sync(&lock_path))
+        .await
+        .context("Lock task failed")?
+}
+
+/// Try to acquire an exclusive process lock without blocking.
+///
+/// Returns `Ok(None)` when another process currently holds the lock.
+pub fn try_lock_exclusive_sync(lock_path: &Path) -> Result<Option<ProcessLock>> {
+    let file = open_lock_file(lock_path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(ProcessLock { _file: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("Failed to acquire lock on {}", lock_path.display()))
+        }
+    }
+}
+
 /// Return a stable sibling lock path outside the directory being protected.
 ///
 /// `/cache/tapable/2.3.3` with suffix `.lock` becomes
@@ -74,6 +98,8 @@ mod tests {
     const CHILD_LOCK_PATH: &str = "UTOO_PROCESS_LOCK_TEST_PATH";
     const CHILD_STARTED_PATH: &str = "UTOO_PROCESS_LOCK_TEST_STARTED";
     const CHILD_ACQUIRED_PATH: &str = "UTOO_PROCESS_LOCK_TEST_ACQUIRED";
+    const CHILD_TRY_LOCK_PATH: &str = "UTOO_PROCESS_TRY_LOCK_TEST_PATH";
+    const CHILD_TRY_LOCK_EXPECT_FREE: &str = "UTOO_PROCESS_TRY_LOCK_EXPECT_FREE";
 
     #[test]
     fn sibling_path_keeps_lock_outside_protected_directory() {
@@ -132,5 +158,39 @@ mod tests {
         assert!(child.wait().unwrap().success());
         assert!(acquired_path.exists());
         assert_eq!(std::fs::metadata(lock_path).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn try_lock_returns_none_while_exclusive_lock_is_held() {
+        if let Some(lock_path) = std::env::var_os(CHILD_TRY_LOCK_PATH) {
+            let expect_free = std::env::var_os(CHILD_TRY_LOCK_EXPECT_FREE).is_some();
+            let guard = try_lock_exclusive_sync(Path::new(&lock_path)).unwrap();
+            assert_eq!(guard.is_some(), expect_free);
+            return;
+        }
+
+        let temp = TempDir::new().unwrap();
+        let target = temp.path().join("global/utoo");
+        let lock_path = sibling_lock_path(&target, ".auto-update.lock").unwrap();
+        let parent_lock = lock_exclusive_sync(&lock_path).unwrap();
+
+        let contended_status = Command::new(std::env::current_exe().unwrap())
+            .arg("try_lock_returns_none_while_exclusive_lock_is_held")
+            .arg("--nocapture")
+            .env(CHILD_TRY_LOCK_PATH, &lock_path)
+            .status()
+            .unwrap();
+        assert!(contended_status.success());
+
+        drop(parent_lock);
+
+        let free_status = Command::new(std::env::current_exe().unwrap())
+            .arg("try_lock_returns_none_while_exclusive_lock_is_held")
+            .arg("--nocapture")
+            .env(CHILD_TRY_LOCK_PATH, &lock_path)
+            .env(CHILD_TRY_LOCK_EXPECT_FREE, "1")
+            .status()
+            .unwrap();
+        assert!(free_status.success());
     }
 }
