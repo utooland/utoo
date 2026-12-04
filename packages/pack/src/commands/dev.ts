@@ -19,8 +19,11 @@ import {
   resolveBundleOptions,
   type WebpackConfig,
 } from "../config/webpackCompat";
-import type { HotReloaderInterface } from "../core/hmr";
-import { createHotReloader } from "../core/hmr";
+import {
+  createHotReloader,
+  type HotReloaderCloseReason,
+  type HotReloaderInterface,
+} from "../core/hmr";
 import { createHttpProxyMiddleware } from "../core/proxyHono";
 import type { Project } from "../core/types";
 import { getOutputPath } from "../utils/cleanOutput";
@@ -401,7 +404,7 @@ async function runDev(
   };
   const rejectionHandled = () => {};
   const onSignal = () => {
-    void handle.close().then(
+    void closeDevServer("process-exit").then(
       () => process.exit(0),
       (error) => {
         console.error(error);
@@ -409,7 +412,7 @@ async function runDev(
       },
     );
   };
-  const closeResources = async () => {
+  const closeResources = async (reason: HotReloaderCloseReason) => {
     process.off("SIGINT", onSignal);
     process.off("rejectionHandled", rejectionHandled);
     process.off("uncaughtException", exception);
@@ -454,7 +457,7 @@ async function runDev(
     const results = await Promise.allSettled([
       closeHttp,
       closeWebSocket,
-      hotReloader.close(),
+      hotReloader.close(reason),
     ]);
     const errors = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : [],
@@ -463,6 +466,14 @@ async function runDev(
       throw new AggregateError(errors, "Failed to close the dev server");
     }
   };
+  function closeDevServer(reason: HotReloaderCloseReason) {
+    // Keep handling forwarded signals until the pending cache flush finishes.
+    closePromise ??= closeResources(reason).finally(() => {
+      process.off("SIGTERM", onSignal);
+    });
+    return closePromise;
+  }
+
   const handle: DevServerHandle = {
     port: serveOptsBase.port,
     hostname: serveOptsBase.hostname,
@@ -473,11 +484,7 @@ async function runDev(
       return hotReloader.writeAllEntrypointsToDisk();
     },
     close() {
-      // Keep handling forwarded signals until the pending cache flush finishes.
-      closePromise ??= closeResources().finally(() => {
-        process.off("SIGTERM", onSignal);
-      });
-      return closePromise;
+      return closeDevServer("session");
     },
   };
 
