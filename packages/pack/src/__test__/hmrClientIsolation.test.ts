@@ -67,15 +67,22 @@ afterEach(async () => {
   }
   tempDirs.length = 0;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
-function createTestReloader() {
+function createTestReloader(persistentCaching?: boolean) {
   const projectPath = fs.mkdtempSync(
     path.join(os.tmpdir(), "utoo-hmr-client-"),
   );
   tempDirs.push(projectPath);
   return createHotReloader(
-    { config: { entry: [], output: { clean: true, path: "./dist" } } } as never,
+    {
+      config: {
+        entry: [],
+        output: { clean: true, path: "./dist" },
+        persistentCaching,
+      },
+    } as never,
     projectPath,
     projectPath,
   );
@@ -129,4 +136,33 @@ describe("HMR client isolation", () => {
     });
     expect(healthyClient.messages).toEqual([]);
   });
+});
+
+describe("HMR project shutdown", () => {
+  it.each([
+    [false, false, "shutdown"],
+    [false, true, "onExit"],
+    [true, false, "shutdown"],
+    [true, true, "shutdown"],
+  ] as const)(
+    "closes a project (cache=%s, process exit=%s) with %s",
+    async (persistentCaching, processExit, expected) => {
+      vi.stubEnv("DISABLE_PERSISTENT_CACHE", "0");
+      projectMocks.project.shutdown.mockClear();
+      projectMocks.project.onExit.mockClear();
+      hotReloader = await createTestReloader(persistentCaching);
+
+      await Promise.all([
+        hotReloader.close(processExit ? "process-exit" : undefined),
+        hotReloader.close(),
+      ]);
+
+      expect(projectMocks.project.shutdown).toHaveBeenCalledTimes(
+        expected === "shutdown" ? 1 : 0,
+      );
+      expect(projectMocks.project.onExit).toHaveBeenCalledTimes(
+        expected === "onExit" ? 1 : 0,
+      );
+    },
+  );
 });
