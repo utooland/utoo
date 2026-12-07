@@ -1,0 +1,48 @@
+crates/pack-tests/tests/snapshot/style/images_inline_css/input/index.js
+  s_39afde6c6a99cc::t_b02df524736e15 1-4
+crates/pack-tests/tests/snapshot/style/images_inline_css/input/style.css
+  s_39afde6c6a99cc::t_b02df524736e15 1-3
+crates/pack-tests/tests/snapshot/style/images_inline_css/assert.js
+  s_39afde6c6a99cc::t_b02df524736e15 1-17
+  s_29527ad7f1a841::t_180fbf4df03b27 18
+crates/pack-core/src/shared/transforms/mod.rs
+  s_39afde6c6a99cc::t_09eebf7c623ab3 38-40
+crates/pack-tests/tests/snapshot/style/images_inline_css/config.json
+  s_39afde6c6a99cc::t_b02df524736e15 1-12
+crates/pack-tests/tests/snapshot/style/images_inline_css/output/18crou6zw0coj.js
+  s_29527ad7f1a841::t_c2114a4ec67593 1-18
+crates/pack-tests/tests/snapshot/style/images_inline_css/output/static/picker-camera.25fa9ec0.png
+  s_29527ad7f1a841::t_e0422af78c8ba8 1
+crates/pack-tests/tests/snapshot/style/images_inline_css/output/styles.css
+  s_29527ad7f1a841::t_cf4ff362c1b032 1-4
+crates/pack-tests/tests/snapshot/style/images_inline_css/output/turbopack-2znfky5j39wzx.js
+  s_29527ad7f1a841::t_0fef1213186a93 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "43df0ef37f96cf1d47238674e849d13afc2ba37d",
+  "prompts": {},
+  "sessions": {
+    "s_29527ad7f1a841": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7ed-f015-7590-81f3-d562f309751d",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_39afde6c6a99cc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24fb2-bb84-7483-ac8b-f0ff8db1cd62",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09eebf7c623ab3": 7,
+    "t_b02df524736e15": 7
+  }
+}
