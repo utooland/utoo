@@ -35,6 +35,9 @@ pub async fn get_image_rule(inline_limit: Option<u64>) -> Result<ModuleRule> {
             RuleCondition::not(RuleCondition::ReferenceType(ReferenceTypeCondition::Url(
                 Some(UrlReferenceSubType::Undefined),
             ))),
+            RuleCondition::not(RuleCondition::ReferenceType(ReferenceTypeCondition::Url(
+                Some(UrlReferenceSubType::CssUrl),
+            ))),
             RuleCondition::any(vec![
                 RuleCondition::ResourcePathEndsWith(".jpg".to_string()),
                 RuleCondition::ResourcePathEndsWith(".jpeg".to_string()),
