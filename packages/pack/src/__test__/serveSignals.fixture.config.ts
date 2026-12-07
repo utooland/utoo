@@ -23,7 +23,8 @@ export async function createHotReloader() {
     registerClient: () => {},
     unregisterClient: () => {},
     handleClientMessage: () => {},
-    close: async () => {
+    close: async (reason?: string) => {
+      if (reason !== "process-exit") throw new Error("Expected process exit");
       closeCalls++;
       await new Promise<void>((resolve) => {
         const onMessage = (message: unknown) => {
