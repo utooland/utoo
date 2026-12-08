@@ -1,0 +1,29 @@
+.github/scripts/test-pack-release-readiness.mjs
+  s_5b3732913f27b5::t_6abbe7c996250a 61,66,70,74-91
+  s_5b3732913f27b5::t_c3467ea065beac 92
+.github/workflows/pack-release.yml
+  s_5b3732913f27b5::t_2f02d5f658839e 373,405,417,427-428
+.github/workflows/pack-release-gate.yml
+  s_5b3732913f27b5::t_8a483acae15254 1-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d1ae73fe1e0d1e3937323c8238e7cbfa4fc29f2d",
+  "prompts": {},
+  "sessions": {
+    "s_5b3732913f27b5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a253b3-b202-7c51-b4a4-63cbe4b3942d",
+        "model": "qoder/qmodel_latest"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2f02d5f658839e": 7,
+    "t_6abbe7c996250a": 7,
+    "t_8a483acae15254": 7
+  }
+}
