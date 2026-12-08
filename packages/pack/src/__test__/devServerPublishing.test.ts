@@ -3,7 +3,12 @@ import http from "http";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NapiIssue, NapiWrittenEndpoint } from "../binding";
+import WebSocket from "ws";
+import type {
+  NapiIssue,
+  NapiUpdateMessage,
+  NapiWrittenEndpoint,
+} from "../binding";
 import type { Endpoint, RawEntrypoints } from "../core/types";
 
 const projectMocks = vi.hoisted(() => ({ projectFactory: vi.fn() }));
@@ -94,6 +99,7 @@ function createProject(entryNames = ["main"]) {
     createStream<TurbopackResult>(),
   );
   const entrypoints = createStream<TurbopackResult<RawEntrypoints>>();
+  const updates = createStream<NapiUpdateMessage>();
   fs.writeFileSync(path.join(projectPath, "entry.js"), "export default 1;\n");
 
   function writeAsset(name: string): NapiWrittenEndpoint {
@@ -116,7 +122,7 @@ function createProject(entryNames = ["main"]) {
     return {
       writeToDisk: vi.fn(async () => ({
         ...writeAsset(entryNames[index]),
-        issues: [],
+        issues: [...state.issues],
       })),
       clientChanged: vi.fn(async () => clientChangeStreams[index].stream),
       serverChanged: vi.fn(async () => serverChangeStreams[index].stream),
@@ -145,7 +151,7 @@ function createProject(entryNames = ["main"]) {
       nativeResults.push(result);
       return result;
     }),
-    updateInfoSubscribe: () => (async function* () {})(),
+    updateInfoSubscribe: () => updates.stream,
     onExit: vi.fn(async () => {}),
     shutdown: vi.fn(async () => {}),
   };
@@ -159,6 +165,7 @@ function createProject(entryNames = ["main"]) {
     state,
     subscribedEndpoints,
     subscribedEndpoint: subscribedEndpoints[0],
+    updates,
   };
 }
 
@@ -220,6 +227,19 @@ async function readHttp(handle: DevServerHandle, pathname = "/index.html") {
   );
   expect(response.status).toBe(200);
   return response.text();
+}
+
+async function connectHmr(handle: DevServerHandle) {
+  const messages: unknown[] = [];
+  const socket = new WebSocket(
+    `ws://${handle.hostname}:${handle.port}/turbopack-hmr`,
+  );
+  socket.on("message", (data) => messages.push(JSON.parse(data.toString())));
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  return { messages, socket };
 }
 
 beforeEach(() => {
@@ -680,6 +700,74 @@ describe("dev server publishing pipeline", () => {
       expect(written.issues).toEqual([]);
       expect(await readHttp(handle)).toContain('src="main.cccccccc.js"');
       expect(onClientBuild).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([false, true])(
+    "reports late write diagnostics to unsubscribed and reconnecting HMR clients (stats: %s)",
+    async (stats) => {
+      const fixture = createProject();
+      const handle = await startServer({}, stats);
+      const logError = vi.spyOn(console, "error").mockImplementation(() => {});
+      const client = await connectHmr(handle);
+      const diagnostic = expect.objectContaining({
+        message: expect.stringContaining("Publishing fixture diagnostic"),
+      });
+
+      async function finishNativeBuild(errors: unknown[]) {
+        client.messages.length = 0;
+        fixture.updates.push({ updateType: "start" });
+        fixture.updates.push({
+          updateType: "end",
+          value: { duration: 1, tasks: 1 },
+        });
+        await vi.waitFor(() => {
+          expect(client.messages.at(-1)).toMatchObject({
+            action: "built",
+            errors,
+          });
+        });
+      }
+
+      try {
+        // The native end event arrives before the background write result.
+        await finishNativeBuild([]);
+        fixture.state.issues = [createIssue("error")];
+        fixture.clientChanges.push({ issues: [] });
+        await vi.waitFor(() => {
+          expect(logError).toHaveBeenCalledWith(
+            expect.objectContaining({ name: "ModuleBuildError" }),
+          );
+          expect(client.messages.at(-1)).toMatchObject({
+            action: "built",
+            errors: [diagnostic],
+          });
+        });
+
+        const reconnecting = await connectHmr(handle);
+        try {
+          await vi.waitFor(() => {
+            expect(reconnecting.messages.at(-1)).toMatchObject({
+              action: "sync",
+              errors: [diagnostic],
+            });
+          });
+        } finally {
+          reconnecting.socket.terminate();
+        }
+
+        await finishNativeBuild([diagnostic]);
+        fixture.state.issues = [];
+        fixture.clientChanges.push({ issues: [] });
+        await vi.waitFor(() => {
+          expect(client.messages.at(-1)).toMatchObject({
+            action: "built",
+            errors: [],
+          });
+        });
+      } finally {
+        client.socket.terminate();
+      }
     },
   );
 });
