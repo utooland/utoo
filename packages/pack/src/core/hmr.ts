@@ -59,6 +59,7 @@ interface EndpointWriteBatch {
 }
 
 const projectWriteIssueKey = "project";
+const projectHtmlWriteKey = "html:project";
 
 export const HMR_CLIENT_MESSAGE_MAX_BYTES = 1_000_000;
 
@@ -365,6 +366,7 @@ export async function createHotReloader(
   const clientStates = new WeakMap<WSLike, ClientState>();
   const currentEntryIssues: EntryIssuesMap = new Map();
   const currentWriteIssues: EntryIssuesMap = new Map();
+  const currentWriteFailures = new Set<string>();
   let projectUpdateInProgress = false;
   let lastBroadcastWriteErrors = new Map<string, CompilationError>();
   const backgroundWatchSubscriptions = new Set<
@@ -414,6 +416,7 @@ export async function createHotReloader(
 
   function hasBlockingBuildIssues() {
     return (
+      currentWriteFailures.size > 0 ||
       hasBlockingIssues(currentEntryIssues) ||
       hasBlockingIssues(currentWriteIssues)
     );
@@ -516,6 +519,12 @@ export async function createHotReloader(
   function getWriteErrors() {
     const errors = new Map<string, CompilationError>();
     addIssuesToErrors(errors, currentWriteIssues);
+    if (currentWriteFailures.size > 0) {
+      errors.set("output-write-failure", {
+        message:
+          "Failed to write development output. See the terminal for details.",
+      });
+    }
     return errors;
   }
 
@@ -598,11 +607,39 @@ export async function createHotReloader(
     updateWrittenEndpointPaths(entrypoints.libraries, entrypoints.libraryPaths);
   }
 
+  async function trackWriteFailure<T>(
+    key: string,
+    write: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await write();
+      currentWriteFailures.delete(key);
+      return result;
+    } catch (error) {
+      currentWriteFailures.add(key);
+      throw error;
+    }
+  }
+
+  async function generateAllHtml() {
+    await trackWriteFailure(projectHtmlWriteKey, () =>
+      htmlGenerationManager.generateAll(),
+    );
+    for (const key of currentWriteFailures) {
+      if (key.startsWith("html:")) currentWriteFailures.delete(key);
+    }
+  }
+
   async function writeAllEntrypointsToDisk() {
-    const result = await project.writeAllEntrypointsToDisk();
+    const result = await trackWriteFailure(projectWriteIssueKey, () =>
+      project.writeAllEntrypointsToDisk(),
+    );
     currentWriteIssues.clear();
     processIssues(currentWriteIssues, projectWriteIssueKey, result, true, true);
     currentWriteIssues.delete(projectWriteIssueKey);
+    for (const key of currentWriteFailures) {
+      if (!key.startsWith("html:")) currentWriteFailures.delete(key);
+    }
     // All-write results contain new EndpointImpl objects. Keep the identities
     // used by subscriptions so subsequent endpoint writes update the same HTML groups.
     setEntrypoints({
@@ -610,7 +647,7 @@ export async function createHotReloader(
       apps: currentEntrypoints.apps,
       libraries: currentEntrypoints.libraries,
     });
-    await htmlGenerationManager.generateAll();
+    await generateAllHtml();
     return result;
   }
 
@@ -618,21 +655,28 @@ export async function createHotReloader(
     entrypoint: Endpoint,
     generateHtml = true,
   ) {
-    const result = await entrypoint.writeToDisk();
     const issueKey = String(currentWatchedEntrypoints.indexOf(entrypoint));
+    const result = await trackWriteFailure(issueKey, () =>
+      entrypoint.writeToDisk(),
+    );
     processIssues(currentWriteIssues, issueKey, result, true, true);
     currentWriteIssues.delete(issueKey);
     writtenEndpointPaths.set(entrypoint, result);
     htmlGenerationManager.setWrittenEndpointPath(entrypoint, result);
     if (generateHtml) {
-      await htmlGenerationManager.generateForEndpoint(entrypoint);
+      await trackWriteFailure(`html:${issueKey}`, () =>
+        htmlGenerationManager.generateForEndpoint(entrypoint),
+      );
     }
   }
 
   function needsProjectWrite() {
     // A project-wide failure cannot be cleared by a successful write of one endpoint.
     return (
-      shouldCreateWebpackStats || currentWriteIssues.has(projectWriteIssueKey)
+      shouldCreateWebpackStats ||
+      currentWriteIssues.has(projectWriteIssueKey) ||
+      currentWriteFailures.has(projectWriteIssueKey) ||
+      currentWriteFailures.has(projectHtmlWriteKey)
     );
   }
 
@@ -652,7 +696,7 @@ export async function createHotReloader(
     );
     const failed = writes.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
-    await htmlGenerationManager.generateAll();
+    await generateAllHtml();
   }
 
   async function flushEndpointBatch(batch: EndpointWriteBatch) {
@@ -850,6 +894,7 @@ export async function createHotReloader(
       await queueOutputWrite(async () => {
         for (const target of configuredTargets) unpublishedTargets.add(target);
         currentWriteIssues.clear();
+        currentWriteFailures.clear();
         currentEntrypoints = entrypoints;
         currentWatchedEntrypoints = [
           ...(entrypoints.apps ?? []),
@@ -1173,7 +1218,7 @@ export async function createHotReloader(
         const owners = [...writtenEndpointPaths.entries()]
           .filter(([, written]) => written.clientPaths.includes(chunkPath))
           .map(([endpoint]) => endpoint);
-        if (owners.length === 0 || needsProjectWrite()) {
+        if (owners.length === 0 || shouldCreateWebpackStats) {
           // Refresh project-wide stats, or recover a chunk without a known owner.
           await writeAllEntrypointsToDisk();
         } else {
