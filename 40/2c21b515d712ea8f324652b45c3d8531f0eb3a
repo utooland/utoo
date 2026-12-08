@@ -1,0 +1,29 @@
+.github/workflows/pack-release-gate.yml
+  s_5b3732913f27b5::t_8a483acae15254 1-30
+.github/workflows/pack-release.yml
+  s_5b3732913f27b5::t_2f02d5f658839e 373,405,417,427-428
+.github/scripts/test-pack-release-readiness.mjs
+  s_5b3732913f27b5::t_6abbe7c996250a 61,66,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "402c21b515d712ea8f324652b45c3d8531f0eb3a",
+  "prompts": {},
+  "sessions": {
+    "s_5b3732913f27b5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a253b3-b202-7c51-b4a4-63cbe4b3942d",
+        "model": "qoder/qmodel_latest"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_2f02d5f658839e": 7,
+    "t_6abbe7c996250a": 7,
+    "t_8a483acae15254": 7,
+    "t_e0b7443a887e53": 8
+  }
+}
