@@ -370,7 +370,7 @@ jobs:
     needs:
       - publish
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -402,7 +402,7 @@ jobs:
             @utoo/pack-linux-x64-musl
             @utoo/pack-win32-x64-msvc
           )
-          for attempt in {1..18}; do
+          for attempt in {1..30}; do
             ready=true
             for package in "${packages[@]}"; do
               if tarball=$(npm view "${package}@${VERSION}" dist.tarball \
@@ -414,7 +414,7 @@ jobs:
                   --output /dev/null -- "$tarball"; then
                 echo "${package}@${VERSION} is available"
               else
-                echo "Waiting for ${package}@${VERSION} (attempt ${attempt}/18)"
+                echo "Waiting for ${package}@${VERSION} (attempt ${attempt}/30)"
                 ready=false
                 break
               fi
@@ -424,8 +424,8 @@ jobs:
               echo "All ecosystem packages are available on npm"
               exit 0
             fi
-            if (( attempt < 18 )); then
-              sleep 45
+            if (( attempt < 30 )); then
+              sleep 60
             fi
           done
 
