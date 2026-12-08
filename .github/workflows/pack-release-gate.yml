@@ -1,0 +1,30 @@
+name: pack-release-gate
+
+on:
+  push:
+    branches: ["next"]
+    paths:
+      - ".github/workflows/pack-release.yml"
+      - ".github/workflows/pack-release-gate.yml"
+      - ".github/scripts/test-pack-release-readiness.mjs"
+  pull_request:
+    paths:
+      - ".github/workflows/pack-release.yml"
+      - ".github/workflows/pack-release-gate.yml"
+      - ".github/scripts/test-pack-release-readiness.mjs"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    name: Release gate regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test release readiness gate
+        run: node --test .github/scripts/test-pack-release-readiness.mjs

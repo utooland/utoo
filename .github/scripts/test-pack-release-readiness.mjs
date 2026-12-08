@@ -58,16 +58,16 @@ test("proceeds immediately when all tarballs are available", () => {
 test("retries when metadata is visible before the Pack tarball", () => {
   const { status, stdout } = runWaitStep("@utoo/pack", 2);
   assert.equal(status, 0, stdout);
-  assert.match(stdout, /Waiting for @utoo\/pack@1\.6\.14 \(attempt 1\/18\)/);
+  assert.match(stdout, /Waiting for @utoo\/pack@1\.6\.14 \(attempt 1\/30\)/);
   assert.match(stdout, /All ecosystem packages are available on npm/);
 });
 
 test("fails if an optional native tarball stays unavailable", () => {
-  const { status, stdout } = runWaitStep("@utoo/pack-win32-x64-msvc", 19);
+  const { status, stdout } = runWaitStep("@utoo/pack-win32-x64-msvc", 31);
   assert.equal(status, 1, stdout);
   assert.match(
     stdout,
-    /Waiting for @utoo\/pack-win32-x64-msvc@1\.6\.14 .*18\/18/,
+    /Waiting for @utoo\/pack-win32-x64-msvc@1\.6\.14 .*30\/30/,
   );
   assert.match(stdout, /ecosystem tests were not started/);
 });
