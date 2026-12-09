@@ -91,10 +91,11 @@ jobs:
 
           node --test packages/pack-cli/test/*.test.cjs
 
-          # Exercise worker output, HMR delivery and document serving against this build.
+          # Exercise worker output, HMR delivery and recovery, and document serving.
           npm test --workspace @utoo/pack -- \
             src/__test__/workerContentHash.test.ts \
             src/__test__/serveClientPaths.test.ts \
+            src/__test__/devServerPublishing.test.ts \
             src/__test__/serveHistoryFallback.test.ts
 
           # Regression coverage for independent PostCSS and loader evaluator graphs sharing one
