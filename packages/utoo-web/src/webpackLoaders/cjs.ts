@@ -1,9 +1,25 @@
 import "systemjs/dist/system.js";
 
 import nodePolyFills, { nodeModulePaths } from "./polyfills/nodePolyFills";
+import {
+  normalizeFilename,
+  parsePackageSpecifier,
+  resolvePackageExports,
+} from "./resolvePackage";
 
 const fs = nodePolyFills.fs;
 const path = nodePolyFills.path;
+
+interface ModuleNotFoundError extends Error {
+  code: "MODULE_NOT_FOUND";
+  requireStack: string[];
+}
+
+const pkgJsonCache: Record<string, any> = {};
+const resolutionCache: Record<string, string> = {};
+const searchPathsCache: Record<string, string[]> = {};
+const registeredSystemIds = new Set<string>();
+
 const installedModules = new Proxy<
   Record<string, { exports: any; loaded: boolean }>
 >(
@@ -11,15 +27,30 @@ const installedModules = new Proxy<
   {
     deleteProperty(cache, id) {
       // Transpilers invalidate require.cache when a config or its imports change.
-      if (typeof id === "string") System.delete(id);
+      if (typeof id === "string") {
+        System.delete(id);
+        registeredSystemIds.delete(id);
+        for (const [cacheKey, resolved] of Object.entries(resolutionCache)) {
+          if (resolved === id) {
+            delete resolutionCache[cacheKey];
+          }
+        }
+        const directPkgPath =
+          id === "package.json" || id.endsWith("/package.json")
+            ? id
+            : path.join(path.dirname(id), "package.json");
+        delete pkgJsonCache[directPkgPath];
+        for (const pkgPath of Object.keys(pkgJsonCache)) {
+          const pkgDir = path.dirname(pkgPath);
+          if (pkgDir && id.startsWith(`${pkgDir}/`)) {
+            delete pkgJsonCache[pkgPath];
+          }
+        }
+      }
       return Reflect.deleteProperty(cache, id);
     },
   },
 );
-
-const pkgJsonCache: Record<string, any> = {};
-const resolutionCache: Record<string, string> = {};
-const searchPathsCache: Record<string, string[]> = {};
 
 const RESOLUTION_EXTENSIONS = [
   "",
@@ -52,17 +83,64 @@ const resolveWithExtensions = (
   return null;
 };
 
+const createModuleNotFoundError = (
+  id: string,
+  issuer?: string,
+): ModuleNotFoundError => {
+  const requireStack = issuer ? [issuer] : [];
+  const message =
+    `Cannot find module '${id}'` +
+    (issuer ? `\nRequire stack:\n- ${issuer}` : "");
+  const error = new Error(message) as ModuleNotFoundError;
+  error.code = "MODULE_NOT_FOUND";
+  error.requireStack = requireStack;
+  return error;
+};
+
+const appendRequireStack = (error: unknown, moduleId: string): void => {
+  if (!(error instanceof Error)) return;
+  const candidate = error as Partial<ModuleNotFoundError>;
+  if (
+    candidate.code !== "MODULE_NOT_FOUND" ||
+    !Array.isArray(candidate.requireStack)
+  ) {
+    return;
+  }
+  if (candidate.requireStack[candidate.requireStack.length - 1] === moduleId) {
+    return;
+  }
+  candidate.requireStack.push(moduleId);
+  if (error.message.includes("\nRequire stack:")) {
+    error.message = `${error.message}\n- ${moduleId}`;
+  } else {
+    error.message = `${error.message}\nRequire stack:\n- ${moduleId}`;
+  }
+};
+
 const createRequire = (
-  filename: string,
+  filename: string | URL,
   importMaps: Record<string, string>,
   entrypoint: string,
 ) => {
-  const context = path.dirname(filename);
-  const req = (id: string) => loadModule(id, context, importMaps, entrypoint);
+  const issuer = normalizeFilename(filename);
+  const context = path.dirname(issuer);
+  const req = (id: string) =>
+    loadModule(id, context, importMaps, entrypoint, false, issuer);
   req.resolve = (id: string): string =>
-    loadModule(id, context, importMaps, entrypoint, true);
+    loadModule(id, context, importMaps, entrypoint, true, issuer);
   req.cache = installedModules;
   return req;
+};
+
+const stripShebang = (code: string): string =>
+  code.startsWith("#!") ? code.replace(/^#![^\r\n]*/, "") : code;
+
+const appendSourceUrl = (code: string, moduleId: string): string => {
+  if (/\/\/[#@]\s*sourceURL\s*=/u.test(code)) {
+    return code;
+  }
+  const safeId = moduleId.replace(/[\r\n]+/g, "");
+  return `${code}\n//# sourceURL=${safeId}`;
 };
 
 const executeModule = (
@@ -89,28 +167,36 @@ const executeModule = (
     installedModules[moduleId] = module;
   }
 
-  if (moduleId === entrypoint) {
-    moduleCode = "self.Buffer = require('buffer').Buffer;" + moduleCode;
-  }
-
-  if (!moduleId.endsWith(".json")) {
-    moduleCode = `// [Debug] Resolved: ${moduleId}\n` + moduleCode;
-  }
-
   try {
+    if (moduleId === entrypoint) {
+      (self as any).Buffer = moduleRequire("buffer").Buffer;
+    }
+
     if (moduleId.endsWith(".json")) {
-      finalExports = JSON.parse(moduleCode);
-      module.exports = finalExports;
+      try {
+        finalExports = JSON.parse(moduleCode);
+        module.exports = finalExports;
+      } catch (err) {
+        if (err instanceof SyntaxError) {
+          err.message = `${moduleId}: ${err.message}`;
+        }
+        throw err;
+      }
     } else {
-      new Function(
-        "require",
-        "exports",
-        "module",
-        "__filename",
-        "__dirname",
-        "process",
-        moduleCode,
-      )(
+      const normalizedCode = appendSourceUrl(
+        stripShebang(moduleCode),
+        moduleId,
+      );
+      const wrapped = `(function(require,exports,module,__filename,__dirname,process){${normalizedCode}\n})`;
+      const compiled = (0, eval)(wrapped) as (
+        require: typeof moduleRequire,
+        exports: any,
+        moduleObj: typeof module,
+        filename: string,
+        dirname: string,
+        proc: typeof nodePolyFills.process,
+      ) => void;
+      compiled(
         moduleRequire,
         module.exports,
         module,
@@ -121,14 +207,15 @@ const executeModule = (
       finalExports = module.exports;
     }
     module.loaded = true;
-  } catch (e: any) {
+  } catch (e: unknown) {
     delete installedModules[moduleId];
-    console.error(`Worker: Error executing module ${moduleId}:`, e);
-    throw new Error(`Failed to load dependency ${moduleId}: ${e.message}`);
+    appendRequireStack(e, moduleId);
+    throw e;
   }
 
   try {
     System.set(moduleId, { default: finalExports });
+    registeredSystemIds.add(moduleId);
   } catch {
     // ignore
   }
@@ -141,6 +228,7 @@ const loadModule = (
   importMaps: Record<string, string>,
   entrypoint: string,
   resolveOnly = false,
+  issuer?: string,
 ): any => {
   const cacheKey = `${context}:${id}`;
   if (resolutionCache[cacheKey]) {
@@ -180,22 +268,53 @@ const loadModule = (
       searchPathsCache[context] = searchPaths;
     }
 
-    for (const nodeModulesDir of searchPaths) {
-      const nodeModulesPath = path.join(nodeModulesDir, id);
-      const pkgPath = path.join(nodeModulesPath, "package.json");
+    const parsedSpecifier = parsePackageSpecifier(id);
 
-      // Check package.json main
-      let pkgMain;
+    for (const nodeModulesDir of searchPaths) {
+      const packageDir = parsedSpecifier
+        ? path.join(nodeModulesDir, parsedSpecifier.packageName)
+        : path.join(nodeModulesDir, id);
+      const pkgPath = path.join(packageDir, "package.json");
+
       if (!pkgJsonCache[pkgPath]) {
         const json = tryReadFile(pkgPath);
         if (json) {
           try {
-            pkgJsonCache[pkgPath] = JSON.parse(json);
+            const parsed = JSON.parse(json);
+            if (parsed && typeof parsed === "object") {
+              pkgJsonCache[pkgPath] = parsed;
+            }
           } catch {}
         }
       }
-      if (pkgJsonCache[pkgPath]?.main) {
-        pkgMain = path.resolve(nodeModulesPath, pkgJsonCache[pkgPath].main);
+
+      const pkgJson = pkgJsonCache[pkgPath];
+      let exportsBlocked = false;
+
+      if (pkgJson && "exports" in pkgJson && parsedSpecifier) {
+        const exportTarget = resolvePackageExports(
+          pkgJson.exports,
+          parsedSpecifier.subpath,
+        );
+        if (exportTarget === null) {
+          exportsBlocked = true;
+        } else if (typeof exportTarget === "string") {
+          const targetPath = path.resolve(packageDir, exportTarget);
+          const res = resolveWithExtensions(targetPath);
+          if (res) {
+            moduleCode = res.code;
+            moduleId = res.id;
+            break;
+          }
+        }
+      }
+
+      if (
+        !exportsBlocked &&
+        (!parsedSpecifier || parsedSpecifier.subpath === ".") &&
+        pkgJson?.main
+      ) {
+        const pkgMain = path.resolve(packageDir, pkgJson.main);
         const res = resolveWithExtensions(pkgMain);
         if (res) {
           moduleCode = res.code;
@@ -204,12 +323,14 @@ const loadModule = (
         }
       }
 
-      // Check direct file/directory
-      const res = resolveWithExtensions(nodeModulesPath);
-      if (res) {
-        moduleCode = res.code;
-        moduleId = res.id;
-        break;
+      if (!exportsBlocked) {
+        const nodeModulesPath = path.join(nodeModulesDir, id);
+        const res = resolveWithExtensions(nodeModulesPath);
+        if (res) {
+          moduleCode = res.code;
+          moduleId = res.id;
+          break;
+        }
       }
     }
   }
@@ -229,20 +350,24 @@ const loadModule = (
     return executeModule(moduleId, moduleCode, importMaps, entrypoint);
   }
 
-  const error = new Error(
+  console.debug?.(
     `Worker: Dependency ${id} (resolved: ${moduleId}) not found. Context: ${context}. ` +
-      `ImportMaps count: ${Object.keys(importMaps).length}. ` +
-      `CWD: ${nodePolyFills.process.cwd()}. ` +
-      `Sample ImportMaps keys: ${Object.keys(importMaps).slice(0, 5).join(", ")}`,
+      `ImportMaps count: ${Object.keys(importMaps).length}. CWD: ${nodePolyFills.process.cwd()}.`,
   );
-  console.error(error);
-  throw error;
+  throw createModuleNotFoundError(id, issuer);
 };
 
 export async function cjs(
   entrypoint: string,
   importMaps: Record<string, string>,
 ) {
+  for (const id of Object.keys(installedModules)) {
+    delete installedModules[id];
+  }
+  for (const id of registeredSystemIds) {
+    System.delete(id);
+  }
+  registeredSystemIds.clear();
   [pkgJsonCache, resolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });
@@ -275,12 +400,23 @@ export async function cjs(
     }
   };
 
-  // @ts-ignore
-  self.__systemjs_require__ = createRequire(entrypoint, importMaps, entrypoint);
+  const normalizedEntrypoint = normalizeFilename(entrypoint);
 
   // @ts-ignore
-  self.createRequire = (filename: string) =>
-    createRequire(filename, importMaps, entrypoint);
+  self.__systemjs_require__ = createRequire(
+    normalizedEntrypoint,
+    importMaps,
+    normalizedEntrypoint,
+  );
 
-  loadModule(entrypoint, path.dirname(entrypoint), importMaps, entrypoint);
+  // @ts-ignore
+  self.createRequire = (filename: string | URL) =>
+    createRequire(filename, importMaps, normalizedEntrypoint);
+
+  loadModule(
+    normalizedEntrypoint,
+    path.dirname(normalizedEntrypoint),
+    importMaps,
+    normalizedEntrypoint,
+  );
 }
