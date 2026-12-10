@@ -29,7 +29,9 @@ const testState = await vi.hoisted(async () => {
     readFileSync(filePath: string) {
       const content = files.get(filePath);
       if (content === undefined) {
-        const err = new Error(`ENOENT: ${filePath}`) as Error & { code: string };
+        const err = new Error(`ENOENT: ${filePath}`) as Error & {
+          code: string;
+        };
         err.code = "ENOENT";
         throw err;
       }
@@ -128,12 +130,55 @@ describe("webpackLoaders/cjs runtime fidelity", () => {
       "/project/loader.js",
     ]);
     expect(caught.message).toContain("Cannot find module 'non-existent-pkg'");
-    expect(caught.message).toContain("/project/tailwind.config.js");
-    expect(caught.message).toContain("/project/loader.js");
+    expect(caught.message).toContain("- /project/tailwind.config.js");
+    expect(caught.message).toContain("- /project/loader.js");
     expect(caught.message).not.toContain("Worker:");
     expect(caught.message).not.toContain("ImportMaps");
     expect(caught.message).not.toContain("CWD:");
     expect(caught.message).not.toContain("Failed to load dependency");
+  });
+
+  it("includes full requireStack when error is caught inside child module or thrown from exported callback", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `
+const child = require("./child.js");
+self.__testResult = {
+  caughtInsideChild: child.caughtStack,
+  deferred: child.loadLater(),
+};
+`,
+    );
+    testState.files.set(
+      "/project/child.js",
+      `
+let caughtStack;
+try {
+  require("missing-in-try");
+} catch (err) {
+  caughtStack = err.requireStack;
+}
+module.exports = {
+  caughtStack,
+  loadLater() {
+    try {
+      require("missing-later");
+    } catch (err) {
+      return { code: err.code, requireStack: err.requireStack };
+    }
+  },
+};
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    expect((globalThis as any).__testResult).toEqual({
+      caughtInsideChild: ["/project/child.js", "/project/loader.js"],
+      deferred: {
+        code: "MODULE_NOT_FOUND",
+        requireStack: ["/project/child.js", "/project/loader.js"],
+      },
+    });
   });
 
   it("supports optional dependencies caught by MODULE_NOT_FOUND", async () => {
@@ -155,10 +200,7 @@ self.__testResult = resolved;
   });
 
   it("preserves exact 1:1 line numbers and //# sourceURL for direct and shebang files", async () => {
-    testState.files.set(
-      "/project/entry.js",
-      `require("./line-check.js");`,
-    );
+    testState.files.set("/project/entry.js", `require("./line-check.js");`);
     testState.files.set(
       "/project/line-check.js",
       [
@@ -204,11 +246,26 @@ self.__testResult = resolved;
     expect(frame?.line).toBe(1);
   });
 
-  it("attaches file path to malformed JSON SyntaxError without wrapping", async () => {
+  it("retains moduleId when JavaScript fails to parse during evaluation", async () => {
+    testState.files.set("/project/entry.js", `require("./broken-syntax.js");`);
     testState.files.set(
-      "/project/entry.js",
-      `require("./broken.json");`,
+      "/project/broken-syntax.js",
+      `const broken = ;`,
     );
+
+    let caught: any;
+    try {
+      await cjs("/project/entry.js", {});
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(SyntaxError);
+    expect(caught.message).toMatch(/^\/project\/broken-syntax\.js:/);
+  });
+
+  it("attaches file path to malformed JSON SyntaxError without wrapping", async () => {
+    testState.files.set("/project/entry.js", `require("./broken.json");`);
     testState.files.set("/project/broken.json", `{ invalid json `);
 
     let caught: any;
@@ -222,58 +279,46 @@ self.__testResult = resolved;
     expect(caught.message).toMatch(/^\/project\/broken\.json:/);
   });
 
-  it("resolves exports-only packages, scoped subpaths, and blocks null exports", async () => {
+  it("preserves nested subpath package.json main and top-level exports: null fallback", async () => {
     testState.files.set(
-      "/project/node_modules/@scope/exports-pkg/package.json",
+      "/project/node_modules/styled-components/macro/package.json",
+      JSON.stringify({ main: "./dist/macro.cjs.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/styled-components/macro/dist/macro.cjs.js",
+      `module.exports = "macro-ok";`,
+    );
+    testState.files.set(
+      "/project/node_modules/null-exports-pkg/package.json",
       JSON.stringify({
-        name: "@scope/exports-pkg",
-        exports: {
-          ".": { require: "./dist/index.cjs" },
-          "./plugin": { require: "./dist/plugin.cjs" },
-          "./internal": null,
-        },
+        name: "null-exports-pkg",
+        exports: null,
+        main: "./entry.cjs",
       }),
     );
     testState.files.set(
-      "/project/node_modules/@scope/exports-pkg/dist/index.cjs",
-      `module.exports = "root-cjs";`,
-    );
-    testState.files.set(
-      "/project/node_modules/@scope/exports-pkg/dist/plugin.cjs",
-      `module.exports = "plugin-cjs";`,
-    );
-    testState.files.set(
-      "/project/node_modules/@scope/exports-pkg/internal.js",
-      `module.exports = "should-be-blocked";`,
+      "/project/node_modules/null-exports-pkg/entry.cjs",
+      `module.exports = "null-exports-ok";`,
     );
     testState.files.set(
       "/project/entry.js",
       `
-const req = self.createRequire(new URL("file:///project/entry.js"));
-const root = req("@scope/exports-pkg");
-const plugin = req("@scope/exports-pkg/plugin");
-const resolvedPlugin = req.resolve("@scope/exports-pkg/plugin");
-let blockedCode = null;
-try {
-  req("@scope/exports-pkg/internal");
-} catch (err) {
-  blockedCode = err.code;
-}
-self.__testResult = { root, plugin, resolvedPlugin, blockedCode };
+const req = self.createRequire(new URL("file:///project/sub%20dir/config.js"));
+self.__testResult = {
+  macro: require("styled-components/macro"),
+  nullExports: req("null-exports-pkg"),
+};
 `,
     );
 
     await cjs("/project/entry.js", {});
     expect((globalThis as any).__testResult).toEqual({
-      root: "root-cjs",
-      plugin: "plugin-cjs",
-      resolvedPlugin:
-        "/project/node_modules/@scope/exports-pkg/dist/plugin.cjs",
-      blockedCode: "MODULE_NOT_FOUND",
+      macro: "macro-ok",
+      nullExports: "null-exports-ok",
     });
   });
 
-  it("invalidates resolutionCache and pkgJsonCache when deleting require.cache", async () => {
+  it("invalidates resolutionCache aliases when deleting either entry or manifest cache", async () => {
     testState.files.set(
       "/project/node_modules/live-pkg/package.json",
       JSON.stringify({ name: "live-pkg", main: "./v1.js" }),
@@ -285,6 +330,10 @@ self.__testResult = { root, plugin, resolvedPlugin, blockedCode };
     testState.files.set(
       "/project/node_modules/live-pkg/v2.js",
       `module.exports = "v2";`,
+    );
+    testState.files.set(
+      "/project/node_modules/live-pkg/v3.js",
+      `module.exports = "v3";`,
     );
     testState.files.set(
       "/project/entry.js",
@@ -301,16 +350,25 @@ self.__testResult = { first, resolvedFirst };
       resolvedFirst: "/project/node_modules/live-pkg/v1.js",
     });
 
-    // Update package.json main and invalidate require.cache without calling cjs() reset
+    const req = (globalThis as any).__systemjs_require__;
+
+    // Evicting the loaded entry file clears alias + manifest cache.
     testState.files.set(
       "/project/node_modules/live-pkg/package.json",
       JSON.stringify({ name: "live-pkg", main: "./v2.js" }),
     );
-    const req = (globalThis as any).__systemjs_require__;
     delete req.cache["/project/node_modules/live-pkg/v1.js"];
-
     expect(req("live-pkg")).toBe("v2");
     expect(req.resolve("live-pkg")).toBe("/project/node_modules/live-pkg/v2.js");
+
+    // Evicting only the manifest (without deleting v2.js from cache) also invalidates the alias.
+    testState.files.set(
+      "/project/node_modules/live-pkg/package.json",
+      JSON.stringify({ name: "live-pkg", main: "./v3.js" }),
+    );
+    delete req.cache[req.resolve("live-pkg/package.json")];
+    expect(req("live-pkg")).toBe("v3");
+    expect(req.resolve("live-pkg")).toBe("/project/node_modules/live-pkg/v3.js");
   });
 
   it("does not negative-cache missing package.json within the same worker", async () => {
@@ -326,10 +384,7 @@ self.__testResult = { first, resolvedFirst };
 
     testState.files.set(
       "/project/node_modules/late-pkg/package.json",
-      JSON.stringify({
-        name: "late-pkg",
-        exports: { ".": { require: "./dist/index.cjs" } },
-      }),
+      JSON.stringify({ name: "late-pkg", main: "./dist/index.cjs" }),
     );
     testState.files.set(
       "/project/node_modules/late-pkg/dist/index.cjs",
