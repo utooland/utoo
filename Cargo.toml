@@ -172,6 +172,19 @@ lto           = false
 incremental   = true
 codegen-units = 256
 
+# Optimize the native npm binding for bundling throughput.
+[profile.pack-release]
+inherits      = "release"
+opt-level     = 3
+codegen-units = 1
+
+# These are part of the optional SWC plugin runtime shipped in the binding.
+[profile.pack-release.package.cranelift-codegen]
+opt-level = "s"
+
+[profile.pack-release.package.wasmtime]
+opt-level = "s"
+
 [profile.release-local]
 inherits        = "release"
 opt-level       = 1
