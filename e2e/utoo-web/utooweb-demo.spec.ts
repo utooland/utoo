@@ -352,6 +352,31 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       (await project.readFile("dist-standalone-a/stats.json", "utf8")).length >
       0;
 
+    const cachedA2 = project.build({
+      config: makeConfig("dist-standalone-a", false),
+    });
+    const concurrentB2 = project.build({
+      config: makeConfig("dist-standalone-b", true),
+    });
+    await cachedA2;
+    const devOverlappingA = await project.dev({
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "alt" }],
+        output: {
+          path: "dist-standalone-a",
+          publicPath: "/preview/dist-standalone-a",
+          clean: true,
+        },
+        nodePolyFill: true,
+      },
+    });
+    await devOverlappingA.close();
+    await concurrentB2;
+    await project.build({ config: makeConfig("dist-standalone-a", false) });
+    const hasRebuiltAStatsAfterDev =
+      (await project.readFile("dist-standalone-a/stats.json", "utf8")).length >
+      0;
+
     return {
       relativeSiblingError,
       absoluteSiblingError,
@@ -368,6 +393,7 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       hasStandaloneAStats,
       hasStandaloneBStats,
       hasRebuiltAStats,
+      hasRebuiltAStatsAfterDev,
     };
   });
 
@@ -400,6 +426,7 @@ test("output.clean and dev/build output isolation work against real OPFS", async
   expect(result.hasStandaloneAStats).toBe(true);
   expect(result.hasStandaloneBStats).toBe(true);
   expect(result.hasRebuiltAStats).toBe(true);
+  expect(result.hasRebuiltAStatsAfterDev).toBe(true);
 
   expect(consoleMessages.some((m) => /panic/i.test(m))).toBe(false);
   expect(pageErrors).toEqual([]);

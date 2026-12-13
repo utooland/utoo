@@ -920,6 +920,10 @@ pub async fn project_entrypoints_subscribe(
         stop_build_project()
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    } else {
+        stop_overlapping_build_project(&effective.output_paths)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
     if effective.output_clean {
