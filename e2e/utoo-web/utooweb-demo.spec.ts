@@ -130,3 +130,169 @@ test("builds and rebuilds the utooweb demo and previews dist/index.html", async 
   expect(fatalConsoleMessages).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test("output.clean enforces workspace boundary and restores unchanged assets across repeated builds", async ({
+  page,
+  context,
+}) => {
+  await context.addInitScript(() => {
+    localStorage.setItem("utoo-config", JSON.stringify({ registry: "npm" }));
+  });
+  await context.route(
+    /^https:\/\/registry\.npmmirror\.com\/.*\.tgz$/,
+    async (route) => {
+      const url = new URL(route.request().url());
+      url.host = "registry.npmjs.org";
+      await route.continue({ url: url.toString() });
+    },
+  );
+
+  const consoleMessages = collectConsoleMessages(page);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+  });
+
+  await page.goto("/");
+  await expect(page.getByTestId("utooweb-demo")).toBeVisible();
+
+  const installButton = page.getByTestId("install-dependencies-button");
+  await expect(installButton).toBeEnabled({ timeout: 5 * 60 * 1000 });
+
+  const installStartIndex = consoleMessages.length;
+  await installButton.click();
+  await waitForConsoleMessage(
+    consoleMessages,
+    INSTALL_DONE_PATTERN,
+    installStartIndex,
+    5 * 60 * 1000,
+  );
+  await expect(installButton).toBeEnabled({ timeout: 60 * 1000 });
+  await expect(page.getByTestId("build-project-button")).toBeEnabled();
+
+  const result = await page.evaluate(async () => {
+    const project = (window as any).project;
+    if (!project) {
+      throw new Error("window.project is not initialized");
+    }
+
+    const opfsRoot = await navigator.storage.getDirectory();
+    const otherWorkspace = await opfsRoot.getDirectoryHandle(
+      "other-workspace",
+      { create: true },
+    );
+    const sentinelHandle = await otherWorkspace.getFileHandle("sentinel.txt", {
+      create: true,
+    });
+    const writable = await sentinelHandle.createWritable();
+    await writable.write("do-not-delete");
+    await writable.close();
+
+    const captureBuildError = async (outputPath: string): Promise<string> => {
+      try {
+        await project.build({
+          config: {
+            entry: [{ import: "./src/index.tsx", name: "index" }],
+            output: { path: outputPath, clean: true },
+            nodePolyFill: true,
+            stats: true,
+          },
+        });
+        return "";
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    };
+
+    const relativeSiblingError = await captureBuildError("../other-workspace");
+    const absoluteSiblingError = await captureBuildError("/other-workspace");
+
+    const sentinelFile = await (
+      await otherWorkspace.getFileHandle("sentinel.txt")
+    ).getFile();
+    const otherWorkspaceSentinel = await sentinelFile.text();
+
+    try {
+      await opfsRoot.removeEntry("other-workspace", { recursive: true });
+    } catch {
+      // Ignore cleanup errors
+    }
+
+    const snapshotDir = async (
+      dirPath: string,
+    ): Promise<Array<{ path: string; bytes: number[] }>> => {
+      const files: Array<{ path: string; bytes: number[] }> = [];
+      const walk = async (currentDir: string) => {
+        const entries = await project.readdir(currentDir);
+        for (const entry of entries) {
+          const fullPath = `${currentDir}/${entry.name}`;
+          if (entry.isDirectory()) {
+            await walk(fullPath);
+          } else {
+            const raw = await project.readFile(fullPath);
+            files.push({
+              path: fullPath,
+              bytes: Array.from(raw),
+            });
+          }
+        }
+      };
+      await walk(dirPath);
+      files.sort((a, b) => a.path.localeCompare(b.path));
+      return files;
+    };
+
+    const cleanConfig = {
+      entry: [{ import: "./src/index.tsx", name: "index" }],
+      output: {
+        path: "dist-clean-check",
+        publicPath: "/preview/dist-clean-check",
+        clean: true,
+      },
+      nodePolyFill: true,
+      stats: true,
+    };
+
+    await project.build({ config: cleanConfig });
+    const snapshot1 = await snapshotDir("dist-clean-check");
+
+    await project.writeFile(
+      "dist-clean-check/stale-between-builds.txt",
+      "stale",
+    );
+    const staleBeforeRebuild = await project.readFile(
+      "dist-clean-check/stale-between-builds.txt",
+      "utf8",
+    );
+
+    await project.build({ config: cleanConfig });
+    const snapshot2 = await snapshotDir("dist-clean-check");
+
+    return {
+      relativeSiblingError,
+      absoluteSiblingError,
+      otherWorkspaceSentinel,
+      snapshot1,
+      snapshot2,
+      staleBeforeRebuild,
+    };
+  });
+
+  expect(result.relativeSiblingError).toMatch(/Refusing to clean/i);
+  expect(result.absoluteSiblingError).toMatch(/Refusing to clean/i);
+  expect(result.otherWorkspaceSentinel).toBe("do-not-delete");
+  expect(result.staleBeforeRebuild).toBe("stale");
+  expect(result.snapshot1.length).toBeGreaterThan(0);
+  expect(
+    result.snapshot1.some((f) => f.path === "dist-clean-check/stats.json"),
+  ).toBe(true);
+  expect(
+    result.snapshot2.some(
+      (f) => f.path === "dist-clean-check/stale-between-builds.txt",
+    ),
+  ).toBe(false);
+  expect(result.snapshot2).toEqual(result.snapshot1);
+
+  expect(consoleMessages.some((m) => /panic/i.test(m))).toBe(false);
+  expect(pageErrors).toEqual([]);
+});

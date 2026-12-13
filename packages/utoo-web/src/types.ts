@@ -108,7 +108,11 @@ export interface PackFile {
 export interface DepsOptions {
   registry?: string | null;
   concurrency?: number | null;
-  /** Optional in-memory `package.json` string; when provided, avoids reading or modifying disk `package.json`. */
+  /**
+   * Optional in-memory `package.json` string; when provided, `project.cwd` is used
+   * directly as the manifest base directory without reading or discovering disk manifests
+   * in parent directories.
+   */
   packageJson?: string | null;
 }
 
@@ -121,6 +125,11 @@ export interface InstallOptions {
 }
 
 export interface WatchOptionsConfig {
+  /**
+   * Individual path segment names (for example `".cache"`, `"dist"`, `"generated"`) to ignore
+   * in the file watcher; does not match nested multi-segment paths (such as `"src/generated"`)
+   * or glob patterns.
+   */
   ignored?: string[];
 }
 

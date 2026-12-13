@@ -671,4 +671,67 @@ try {
 
     expect([first, missing, restored]).toEqual([1, "fallback", 2]);
   });
+
+  it("preserves cached exports for workspace modules that only call require.resolve", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = { v: 1 };`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { path: require.resolve("./shared") };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./config.js");
+    const second = req("./config.js");
+    expect(first).toBe(second);
+    expect(first).toEqual({ path: "/project/shared.js" });
+
+    // Editing the resolved file's contents should not invalidate config.js.
+    testState.files.set("/project/shared.js", `module.exports = { v: 2 };`);
+    expect(req("./config.js")).toBe(first);
+
+    // Changing where require.resolve("./shared") points must invalidate config.js.
+    testState.files.delete("/project/shared.js");
+    testState.files.set(
+      "/project/shared/index.js",
+      `module.exports = { v: 3 };`,
+    );
+    const reResolved = req("./config.js");
+    expect(reResolved).not.toBe(first);
+    expect(reResolved).toEqual({ path: "/project/shared/index.js" });
+  });
+
+  it("marks cached reverse dependents dirty when deleting a workspace helper from require.cache", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper.js", `module.exports = { value: 1 };`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { value: require("./helper").value };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initial = req("./config.js");
+
+    delete req.cache["/project/helper.js"];
+    testState.files.set("/project/helper.js", `module.exports = { value: 2 };`);
+    const reloadedHelper = req("./helper.js");
+    const reloadedConfig = req("./config.js");
+
+    expect([
+      initial.value,
+      reloadedHelper.value,
+      reloadedConfig.value,
+    ]).toEqual([1, 2, 2]);
+    expect(req("./config.js")).toBe(reloadedConfig);
+  });
 });

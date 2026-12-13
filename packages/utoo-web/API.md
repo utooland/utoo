@@ -284,7 +284,7 @@ Resolves dependencies from the project's `package.json` and generates a lock fil
 
 * `registry` (string, optional): The npm registry URL to use for fetching package metadata. Defaults to `https://registry.npmmirror.com`. You can use any npm-compatible registry, including private registries.
 * `concurrency` (number, optional): Maximum number of concurrent network requests for fetching package metadata. Defaults to `20`.
-* `packageJson` (string, optional): An in-memory `package.json` JSON string to resolve dependencies from directly without reading or mutating the workspace `package.json` on disk.
+* `packageJson` (string, optional): An in-memory `package.json` JSON string to resolve dependencies from directly using `project.cwd` as the manifest base directory, without reading disk manifests or searching parent directories.
 
 **Returns:** `Promise<string>` - A JSON string representing the resolved dependency lock file, compatible with `package-lock.json` format.
 
@@ -325,9 +325,9 @@ Triggers the build process in the thread worker.
 
 **Options:**
 
-* `config` (`ConfigComplete`, optional): The bundler configuration object. When provided, the `utoopack.json` file is not read from disk. Use `config.output.clean: true` to empty the output directory before emitting files.
+* `config` (`ConfigComplete`, optional): The bundler configuration object. When provided, the `utoopack.json` file is not read from disk. Use `config.output.clean: true` to empty the output directory before emitting files (must resolve strictly inside the project root; root, ancestors, and sibling workspaces are rejected).
 * `cleanup` (boolean, optional): When `true`, resets the cached standalone build compiler instance before building (does not delete files in `output.path`; use `config.output.clean` for output directory cleanup). Defaults to `false`.
-* `watchOptions` (`{ ignored?: string[] }`, optional): Additional workspace-relative paths to ignore in the file watcher (defaults include `node_modules`, `.git`, and the normalized `output.path`).
+* `watchOptions` (`{ ignored?: string[] }`, optional): Additional individual path segment names to ignore in the file watcher (for example `".cache"`, `"dist"`, `"generated"`). Entries are matched by single path component, so nested paths like `"src/generated"` and glob patterns are not supported. Defaults include `"node_modules"`, `".git"`, and single-segment top-level output directory names.
 
 > **Coexistence with `dev()`**: `project.build()` can run while an active `project.dev()` session is running without interrupting HMR or file watching, provided `build()` targets a **different `output.path`** than the active `dev()` session. Attempting to `build()` into the same `output.path` while `dev()` is active throws an error.
 
@@ -359,9 +359,9 @@ Starts development mode with file watching and Hot Module Replacement (HMR). Unl
 
 **Options:**
 
-* `config` (`ConfigComplete`, optional): The bundler configuration object. When provided, the `utoopack.json` file is not read from disk.
+* `config` (`ConfigComplete`, optional): The bundler configuration object. When provided, the `utoopack.json` file is not read from disk. If `config.output.clean` is `true`, it must resolve strictly inside the project root.
 * `onUpdate` (function, optional): Callback when a build completes, receives the build result (including issues and diagnostics).
-* `watchOptions` (`{ ignored?: string[] }`, optional): Additional workspace-relative paths to ignore when watching files (always ignores `node_modules`, `.git`, and the normalized `output.path`).
+* `watchOptions` (`{ ignored?: string[] }`, optional): Additional individual path segment names to ignore when watching files (for example `".cache"`, `"dist"`, `"generated"`). Matched per path component; nested paths like `"src/generated"` and glob patterns are not supported. Always includes `"node_modules"`, `".git"`, and single-segment top-level output directory names.
 * `signal` (`AbortSignal`, optional): Aborting the signal automatically closes the returned `DevSession`.
 
 **Returns:** `Promise<DevSession>` - A session handle for the active dev loop (to apply bundler config changes, close the current session and call `project.dev()` again — the shared Worker/WASM runtime stays warm):

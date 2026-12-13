@@ -284,7 +284,7 @@ await currentProject.build();
 
 * `registry` (string, 可选): 用于获取包元数据的 npm registry URL。默认为 `https://registry.npmmirror.com`。你可以使用任何与 npm 兼容的 registry，包括私有 registry。
 * `concurrency` (number, 可选): 获取包元数据的最大并发网络请求数。默认为 `20`。
-* `packageJson` (string, 可选): 内存态的 `package.json` JSON 字符串；传入后将直接基于该内容解析依赖，不会读取或修改磁盘上的工作区 `package.json`。
+* `packageJson` (string, 可选): 内存态的 `package.json` JSON 字符串；传入后将直接以 `project.cwd` 作为清单基准目录解析依赖，不会读取或修改磁盘文件，也不会向上扫描父目录中的 `package.json`。
 
 **返回值：** `Promise<string>` - 表示解析后的依赖 lock 文件的 JSON 字符串，与 `package-lock.json` 格式兼容。
 
@@ -325,9 +325,9 @@ const lockFile = await project.deps({
 
 **选项:**
 
-* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。如需在输出前清空输出目录，请配置 `config.output.clean: true`。
+* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。如需在输出前清空输出目录，请配置 `config.output.clean: true`（仅允许清空严格位于项目根目录内部的子目录，根目录、祖先目录及兄弟工作区会被拒绝）。
 * `cleanup` (boolean, 可选): 当为 `true` 时，重置缓存的独立构建编译器实例（**不会**清空 `output.path` 目录内容；输出目录清理请使用 `config.output.clean`）。默认为 `false`。
-* `watchOptions` (`{ ignored?: string[] }`, 可选): 文件监听器额外忽略的工作区相对路径（默认已包含 `node_modules`、`.git` 及归一化后的 `output.path`）。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 文件监听器额外忽略的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持 `"src/generated"` 这类多层相对路径或 glob 通配符；默认已包含 `"node_modules"`、`".git"` 及顶层单段输出目录名。
 
 > **与 `dev()` 共存**：只要 `build()` 使用**不同于当前活跃 `dev()` 会话的 `output.path`**，即可在 `dev()` 实时预览不断流的情况下并发执行 `project.build()`；若两者指向同一 `output.path`，`build()` 会显式报错。
 
@@ -359,9 +359,9 @@ await project.build({ cleanup: true });
 
 **选项:**
 
-* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。
+* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件；若启用 `config.output.clean: true`，其路径必须严格位于项目根目录内部。
 * `onUpdate` (function, 可选): 当构建完成时的回调函数，接收构建结果（包含 issues 和 diagnostics）。
-* `watchOptions` (`{ ignored?: string[] }`, 可选): 额外忽略监听的工作区相对路径（默认始终忽略 `node_modules`、`.git` 及归一化后的 `output.path`）。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 额外忽略监听的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持多层相对路径（如 `"src/generated"`）或 glob；默认始终忽略 `"node_modules"`、`".git"` 及顶层单段输出目录名。
 * `signal` (`AbortSignal`, 可选): 传入后，当 signal 触发 abort 时会自动关闭返回的 `DevSession`。
 
 **返回值：** `Promise<DevSession>` - 活跃开发会话的句柄（若打包器顶层配置变更，直接关闭当前会话并重新调用 `project.dev()` 即可，共享 Worker/WASM 运行时保持复用）：

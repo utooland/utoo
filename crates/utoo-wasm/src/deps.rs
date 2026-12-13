@@ -12,7 +12,6 @@ use utoo_ruborist::progress::NoopReceiver;
 use utoo_ruborist::service::{
     build_deps, read_root_manifest, BuildDepsOptions, NoopStore, UnifiedRegistry,
 };
-use utoo_ruborist::workspace::WorkspaceDiscovery;
 
 use crate::fs::OpfsGlob;
 
@@ -44,12 +43,7 @@ pub async fn build_deps_from_file(
         Some(raw) => {
             let pkg: PackageJson =
                 serde_json::from_str(raw).context("Failed to parse provided packageJson string")?;
-            let discovery = WorkspaceDiscovery::new(OpfsGlob);
-            let root_path = discovery
-                .find_root_path(cwd)
-                .await
-                .unwrap_or_else(|_| cwd.to_path_buf());
-            (root_path, pkg)
+            (cwd.to_path_buf(), pkg)
         }
         None => read_root_manifest(cwd, OpfsGlob).await?,
     };

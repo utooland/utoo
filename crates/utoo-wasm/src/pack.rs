@@ -305,27 +305,38 @@ pub fn worker_created(worker_id: u32) {
     turbopack_node::worker_pool::web_worker::worker_created(worker_id);
 }
 
+fn normalize_opfs_path(path: &Path) -> PathBuf {
+    let mut normalized = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match normalized.last() {
+                Some(Component::RootDir) => {}
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                None
+                | Some(Component::CurDir)
+                | Some(Component::ParentDir)
+                | Some(Component::Prefix(_)) => normalized.push(component),
+            },
+            comp => normalized.push(comp),
+        }
+    }
+    if normalized.is_empty() {
+        PathBuf::from("/")
+    } else {
+        normalized.iter().collect()
+    }
+}
+
 fn normalize_lexical_path(base: &Path, target: &str) -> PathBuf {
     let joined = if target.starts_with('/') {
         PathBuf::from(target)
     } else {
         base.join(target)
     };
-    let mut normalized = PathBuf::new();
-    for component in joined.components() {
-        match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push("/"),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() {
-                    normalized.push("..");
-                }
-            }
-            Component::Normal(part) => normalized.push(part),
-        }
-    }
-    normalized
+    normalize_opfs_path(&joined)
 }
 
 fn paths_overlap(a: &Path, b: &Path) -> bool {
@@ -334,14 +345,12 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
 
 async fn resolve_project_root() -> Result<String> {
     let cwd = crate::pm::with_project(|p| p.cwd().to_string_lossy().to_string());
-    if cwd.starts_with('/') {
-        Ok(cwd)
+    let resolved = if cwd.starts_with('/') {
+        PathBuf::from(cwd)
     } else {
-        Ok(tokio_fs_ext::current_dir()?
-            .join(cwd)
-            .to_string_lossy()
-            .to_string())
-    }
+        tokio_fs_ext::current_dir()?.join(cwd)
+    };
+    Ok(normalize_opfs_path(&resolved).to_string_lossy().to_string())
 }
 
 struct EffectivePackConfig {
@@ -438,8 +447,13 @@ async fn load_effective_config(
     for out_path in &output_paths {
         if out_path != root_path {
             if let Ok(rel_output) = out_path.strip_prefix(root_path) {
-                let rel_str = rel_output.to_string_lossy();
-                push_ignored(&rel_str);
+                let mut components = rel_output.components();
+                if let (Some(Component::Normal(seg)), None) = (components.next(), components.next())
+                {
+                    if let Some(seg_str) = seg.to_str() {
+                        push_ignored(seg_str);
+                    }
+                }
             }
         }
     }
@@ -462,18 +476,30 @@ async fn load_effective_config(
     })
 }
 
-async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()> {
-    if output_path == Path::new("/")
-        || output_path == project_root
-        || project_root.starts_with(output_path)
-    {
+fn validate_clean_output_dir(project_root: &Path, output_path: &Path) -> Result<PathBuf> {
+    let normalized_root = normalize_opfs_path(project_root);
+    let normalized_output = normalize_opfs_path(output_path);
+    let is_strict_descendant = normalized_output != Path::new("/")
+        && normalized_output != normalized_root
+        && normalized_output
+            .strip_prefix(&normalized_root)
+            .is_ok_and(|rel| !rel.as_os_str().is_empty());
+
+    if !is_strict_descendant {
         anyhow::bail!(
-            "Refusing to clean unsafe output directory: {}",
-            output_path.display()
+            "Refusing to clean unsafe output directory outside project root ({}): {}",
+            normalized_root.display(),
+            normalized_output.display()
         );
     }
 
-    let read_dir = match tokio_fs_ext::read_dir(output_path).await {
+    Ok(normalized_output)
+}
+
+async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()> {
+    let normalized_output = validate_clean_output_dir(project_root, output_path)?;
+
+    let read_dir = match tokio_fs_ext::read_dir(&normalized_output).await {
         Ok(rd) => rd,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err.into()),
@@ -481,7 +507,7 @@ async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()>
 
     let entries = read_dir.collect::<std::io::Result<Vec<_>>>()?;
     for entry in entries {
-        let entry_path = output_path.join(entry.file_name());
+        let entry_path = normalized_output.join(entry.file_name());
         if entry.file_type()?.is_dir() {
             tokio_fs_ext::remove_dir_all(&entry_path).await?;
         } else {
@@ -640,12 +666,16 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
     }
 
     if effective.output_clean {
-        clean_output_dir(Path::new(&project_root), &effective.output_path)
-            .await
+        validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
     if active_dev.is_some() {
+        if effective.output_clean {
+            clean_output_dir(Path::new(&project_root), &effective.output_path)
+                .await
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        }
         // Coexistence mode: use an isolated ephemeral build container without a filesystem watcher
         // so the live dev session remains completely uninterrupted.
         let ephemeral_project = create_pack_project(project_root, &effective, false, false)
@@ -658,9 +688,15 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         return build_res;
     }
 
-    if options.cleanup {
+    if options.cleanup || effective.output_clean {
         tracing::info!("cleanup: disposing cached build compiler instance");
         stop_build_project()
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
+
+    if effective.output_clean {
+        clean_output_dir(Path::new(&project_root), &effective.output_path)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
@@ -706,18 +742,23 @@ pub async fn project_entrypoints_subscribe(
 ) -> Result<RootTask, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
+    let project_root = resolve_project_root()
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let effective = load_effective_config(&project_root, config, true, watch_ignored)
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    if effective.output_clean {
+        validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
+
     // Release any previous dev session or cached standalone build container before starting dev.
     stop_dev_project()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     stop_build_project()
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-
-    let project_root = resolve_project_root()
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    let effective = load_effective_config(&project_root, config, true, watch_ignored)
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
 
