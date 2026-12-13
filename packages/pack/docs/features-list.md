@@ -49,7 +49,7 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `minify` | ✅ | [Webpack `optimization.minimize`](https://webpack.js.org/configuration/optimization/#optimizationminimize) |  |
 |  | `treeShaking` | ✅ | [Webpack `tree-shaking` guide](https://webpack.js.org/guides/tree-shaking/#root) | ESM and CommonJS tree shaking |
 |  | `asyncGroups` | ✅ | [Group dynamic imports](../README.md#group-dynamic-imports) | Group literal dynamic imports by exact package specifier in browser builds |
-|  | `splitChunks` | 🟠 | [Pack configuration](../config_schema.json) | Turbopack heuristics for production browser builds: JS size/count thresholds and CSS `maxMergeChunkSize` |
+|  | `splitChunks` | 🟠 | [Pack configuration](../config_schema.json) | Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. Webpack CSS grouping requires `splitChunks.chunks` set to `"initial"` and a matching `cacheGroups.common`. |
 |  | `modularizeImports` | ✅ | [UmiJS `babel-plugin-import`](https://github.com/umijs/babel-plugin-import) |  |
 |  | `packageImports` | ✅ | [Next.js `optimizePackageImports`](https://nextjs.org/docs/app/api-reference/config/next-config-js/optimizePackageImports) | Configured packages are merged with the built-in optimization list |
 |  | `transpilePackages` | ✅ | [Next.js `transpilePackages`](https://nextjs.org/docs/app/api-reference/config/next-config-js/transpilePackages) |  |

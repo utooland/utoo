@@ -668,6 +668,19 @@ impl OptimizationConfig {
         Ok(ResolvedVc::cell(requests))
     }
 
+    pub(crate) fn client_css_chunking_algorithm(&self) -> Result<StyleGroupsAlgorithm> {
+        // Explicit native CSS grouping takes precedence over webpack compatibility.
+        if self.css_chunking.is_none()
+            && let Some(min_chunks) = self
+                .split_chunks
+                .as_ref()
+                .and_then(SplitChunksConfig::common_css_min_chunks)
+        {
+            return Ok(StyleGroupsAlgorithm::EntryCommon { min_chunks });
+        }
+        self.css_chunking_algorithm()
+    }
+
     pub fn css_chunking_algorithm(&self) -> Result<StyleGroupsAlgorithm> {
         let Some(config) = &self.css_chunking else {
             return Ok(StyleGroupsAlgorithm::Default);
@@ -1307,9 +1320,34 @@ pub fn default_max_merge_chunk_size() -> usize {
 
 #[turbo_tasks::value]
 #[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+#[serde(rename_all = "camelCase")]
 pub struct SplitChunksConfig {
     pub js: Option<JsSplitChunkConfig>,
     pub css: Option<SplitChunkConfig>,
+    // The webpack adapter forwards only the serializable initial common rule.
+    chunks: Option<RcStr>,
+    #[bincode(with = "turbo_bincode::serde_self_describing")]
+    cache_groups: Option<JsonValue>,
+}
+
+impl SplitChunksConfig {
+    fn common_css_min_chunks(&self) -> Option<usize> {
+        let common = self.cache_groups.as_ref()?.get("common")?;
+        // A group-level override alone is common in framework defaults.
+        if self.chunks.as_deref() != Some("initial")
+            || common
+                .get("chunks")
+                .is_some_and(|chunks| chunks != "initial")
+            || common.get("name")? != "common"
+            || ["test", "type", "layer"]
+                .iter()
+                .any(|key| common.get(key).is_some())
+        {
+            return None;
+        }
+        let count = usize::try_from(common.get("minChunks")?.as_u64()?).ok()?;
+        (count >= 2).then_some(count)
+    }
 }
 
 #[turbo_tasks::value]
@@ -2299,6 +2337,64 @@ mod tests {
                     .contains(message)
             );
         }
+    }
+
+    #[test]
+    fn group_only_initial_rule_preserves_default_css_grouping() {
+        let config: OptimizationConfig = serde_json::from_value(serde_json::json!({
+            "splitChunks": {
+                "chunks": "all",
+                "cacheGroups": {
+                    "common": { "name": "common", "chunks": "initial", "minChunks": 2 }
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
+    }
+
+    #[test]
+    fn only_browser_entries_inherit_the_webpack_common_rule() {
+        let mut config: OptimizationConfig = serde_json::from_value(serde_json::json!({
+            "splitChunks": {
+                "chunks": "initial",
+                "cacheGroups": { "common": { "name": "common", "minChunks": 4 } },
+                "css": {},
+                "js": { "maxMergeChunkSize": 30_000 }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::EntryCommon { min_chunks: 4 }
+        );
+        assert_eq!(
+            config.css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
+
+        config.css_chunking = Some(CssChunkingConfig::Mode(CssChunkingMode::Graph));
+        assert!(matches!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Graph { .. }
+        ));
+        config.css_chunking = Some(CssChunkingConfig::Mode(CssChunkingMode::Loose));
+        assert_eq!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
+
+        let native: OptimizationConfig = serde_json::from_value(serde_json::json!({
+            "splitChunks": { "css": {} }
+        }))
+        .unwrap();
+        assert_eq!(
+            native.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
     }
 
     #[test]
