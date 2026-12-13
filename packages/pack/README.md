@@ -273,6 +273,19 @@ async function run() {
 }
 ```
 
+Production browser builds reuse Webpack's `optimization.splitChunks.cacheGroups.common`
+only when `optimization.splitChunks.chunks` is `"initial"`. A group-level
+`chunks: "initial"` alone preserves the default CSS behavior. The group must
+be named `common`, have no module filter, select initial chunks and set or
+inherit `minChunks` of at least two. Styles used by enough entries
+go into one shared stylesheet. Each participating entry loads it before its
+remaining CSS. This can change cascade order and include styles used by other
+pages. Styles also used by async groups stay out of the shared stylesheet.
+
+Explicit `optimization.cssChunking` takes precedence. This mapping covers CSS
+grouping only. It does not apply Webpack's vendor or size rules, or use the
+native CSS merge size limit to split the two initial stylesheets.
+
 > [!NOTE]
 > Not all Webpack features and plugins are supported. Check the [Features List](./docs/features-list.md) for details on supported configuration options.
 

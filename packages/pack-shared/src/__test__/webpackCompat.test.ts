@@ -1,0 +1,90 @@
+import { describe, expect, it } from "vitest";
+import { compatOptionsFromWebpack } from "../webpackCompat";
+
+function convert(
+  splitChunks: unknown,
+  mode: "production" | "development" = "production",
+) {
+  return compatOptionsFromWebpack({
+    webpackMode: true,
+    mode,
+    optimization: { splitChunks },
+  }).config.optimization?.splitChunks;
+}
+
+describe("webpack initial common CSS", () => {
+  const common = { name: "common", minChunks: 3 };
+  const splitChunks = {
+    chunks: "initial",
+    cacheGroups: {
+      common: { ...common, reuseExistingChunk: true, priority: -15 },
+      defaultVendors: { name: "vendors", test: /node_modules/, minChunks: 3 },
+      default: { chunks: () => false },
+    },
+  };
+
+  it("keeps the existing common rule through native overrides", () => {
+    const converted = convert(splitChunks);
+    const merged = { ...converted, js: { maxMergeChunkSize: 30000 }, css: {} };
+    expect(JSON.parse(JSON.stringify(merged))).toEqual({
+      chunks: "initial",
+      cacheGroups: { common },
+      js: { maxMergeChunkSize: 30000 },
+      css: {},
+    });
+  });
+
+  it("does not activate for framework presets with an initial group only", () => {
+    const group = { name: "common", chunks: "initial", minChunks: 2 };
+    for (const preset of [group, { ...group, enforce: true }]) {
+      const cacheGroups = { common: preset };
+      expect(convert({ chunks: "all", cacheGroups })).toBeUndefined();
+      expect(convert({ cacheGroups })).toBeUndefined();
+    }
+  });
+
+  it("inherits minChunks within an initial split policy", () => {
+    expect(
+      convert({
+        chunks: "initial",
+        minChunks: 4,
+        cacheGroups: { common: { name: "common", chunks: "initial" } },
+      }),
+    ).toEqual({
+      chunks: "initial",
+      cacheGroups: { common: { name: "common", minChunks: 4 } },
+    });
+  });
+
+  it("leaves non-matching builds alone", () => {
+    expect(convert(splitChunks, "development")).toBeUndefined();
+    expect(
+      convert({
+        chunks: "initial",
+        minChunks: 3,
+        cacheGroups: {
+          common() {
+            return false;
+          },
+        },
+      }),
+    ).toBeUndefined();
+    expect(convert(false)).toBeUndefined();
+    expect(convert(undefined)).toBeUndefined();
+    for (const rule of [
+      false,
+      { ...common, chunks: "async" },
+      { ...common, chunks: () => true },
+      { ...common, test: /foo/ },
+      { ...common, type: "javascript/auto" },
+      { ...common, layer: "other" },
+      { ...common, name: () => "common" },
+      { ...common, minChunks: 0 },
+      { ...common, minChunks: 2.5 },
+    ]) {
+      expect(
+        convert({ chunks: "initial", cacheGroups: { common: rule } }),
+      ).toBeUndefined();
+    }
+  });
+});

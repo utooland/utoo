@@ -712,6 +712,44 @@ function compatSourceMaps(
   return !!webpackSourceMaps;
 }
 
+// Keep webpack rules out of the public native config. Frameworks merge the
+// converted options with native splitChunks.js/css before serializing them.
+type CompatSplitChunks = NonNullable<
+  ConfigComplete["optimization"]
+>["splitChunks"] & {
+  chunks: "initial";
+  cacheGroups: { common: { name: "common"; minChunks: number } };
+};
+
+function compatSplitChunks(
+  splitChunks: WebpackOptimization["splitChunks"],
+): CompatSplitChunks | undefined {
+  // Framework defaults can include an initial common group under "all".
+  // Opt into common-first CSS only for an initial split policy.
+  if (splitChunks?.chunks !== "initial") return;
+  const common = splitChunks.cacheGroups?.common;
+  if (
+    typeof common !== "object" ||
+    common === null ||
+    common.name !== "common" ||
+    (common.chunks !== undefined && common.chunks !== "initial") ||
+    common.test !== undefined ||
+    common.type !== undefined ||
+    common.layer !== undefined
+  ) {
+    return;
+  }
+  const minChunks = common.minChunks ?? splitChunks.minChunks;
+  if (!Number.isSafeInteger(minChunks) || minChunks < 2) return;
+
+  // Other groups can contain arbitrary predicates or RegExps. Passing those
+  // through JSON could silently turn a filtered group into a catch-all.
+  return {
+    chunks: "initial",
+    cacheGroups: { common: { name: "common", minChunks } },
+  };
+}
+
 function compatOptimization(
   webpackOptimization: WebpackOptimization | undefined,
   mode: ConfigComplete["mode"],
@@ -730,6 +768,10 @@ function compatOptimization(
   }
   const { moduleIds, minimize, concatenateModules, usedExports } =
     webpackOptimization;
+  const splitChunks =
+    mode === "production"
+      ? compatSplitChunks(webpackOptimization.splitChunks)
+      : undefined;
   const enableWebpackUsedExports =
     typeof usedExports === "undefined" ? undefined : usedExports !== false;
   return {
@@ -739,6 +781,7 @@ function compatOptimization(
         : moduleIds === "deterministic"
           ? "deterministic"
           : undefined,
+    ...(splitChunks && { splitChunks }),
     noMangling: webpackOptimization.mangleExports === false,
     minify: minimize,
     concatenateModules: concatenateModules ?? productionDefault,

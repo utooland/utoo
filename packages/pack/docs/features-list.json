@@ -292,7 +292,7 @@
           "featureLevel2": "`splitChunks`",
           "featureStatus": "🟠",
           "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Turbopack heuristics for production browser builds: JS size/count thresholds and CSS `maxMergeChunkSize`"
+          "remarks": "Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. Webpack CSS grouping requires `splitChunks.chunks` set to `\"initial\"` and a matching `cacheGroups.common`."
         },
         {
           "featureLevel2": "`modularizeImports`",
