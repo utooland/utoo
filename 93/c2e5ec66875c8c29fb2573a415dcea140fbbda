@@ -1,0 +1,21 @@
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  s_f6e1f5f5076a5b::t_a767021abfc43d 37,40-41,43,45-87,576,583-591,602-610,630-638,696,711
+packages/utoo-web/tests/cjs.test.ts
+  s_f6e1f5f5076a5b::t_35d7d5ba526011 863-895
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "93c2e5ec66875c8c29fb2573a415dcea140fbbda",
+  "prompts": {},
+  "sessions": {
+    "s_f6e1f5f5076a5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c9d3-ee80-73c1-bd13-acc8dce401eb",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}
