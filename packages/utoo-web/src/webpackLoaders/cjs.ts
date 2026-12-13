@@ -25,6 +25,7 @@ const workspaceFailedResolutions = new Map<
   string,
   Map<string, { context: string; id: string }>
 >();
+const activeWorkspaceExecStack: string[] = [];
 
 const isImmutableModule = (
   moduleId: string,
@@ -32,6 +33,19 @@ const isImmutableModule = (
 ): boolean =>
   moduleId.includes("node_modules") ||
   Object.prototype.hasOwnProperty.call(importMaps, moduleId);
+
+const resolveDependencyOwner = (
+  directParentId: string | undefined,
+  importMaps: Record<string, string>,
+): string | undefined => {
+  if (activeWorkspaceExecStack.length > 0) {
+    return activeWorkspaceExecStack[activeWorkspaceExecStack.length - 1];
+  }
+  if (directParentId && !isImmutableModule(directParentId, importMaps)) {
+    return directParentId;
+  }
+  return undefined;
+};
 
 const evictModuleCache = (id: string): void => {
   for (const depParent of collectReverseDependents([id])) {
@@ -436,6 +450,7 @@ const executeModule = (
   if (!immutable) {
     workspaceDirtyModules.delete(moduleId);
     workspaceModuleSources.set(moduleId, moduleCode);
+    activeWorkspaceExecStack.push(moduleId);
   }
 
   try {
@@ -492,6 +507,10 @@ const executeModule = (
   } catch (e: unknown) {
     delete installedModules[moduleId];
     throw e;
+  } finally {
+    if (!immutable) {
+      activeWorkspaceExecStack.pop();
+    }
   }
 
   if (immutable) {
@@ -513,18 +532,18 @@ const loadModule = (
   resolveOnly = false,
   requireChain: readonly string[] = [],
 ): any => {
-  const parentId = requireChain[0];
+  const ownerId = resolveDependencyOwner(requireChain[0], importMaps);
   const cacheKey = `${context}:${id}`;
   if (resolutionCache[cacheKey]) {
     const cachedId = resolutionCache[cacheKey];
     const cachedMod = installedModules[cachedId];
     if (cachedMod) {
       if (isImmutableModule(cachedId, importMaps) || !cachedMod.loaded) {
-        recordWorkspaceResolution(parentId, context, id, cachedId, importMaps);
+        recordWorkspaceResolution(ownerId, context, id, cachedId, importMaps);
         if (resolveOnly) {
           return cachedId;
         }
-        recordWorkspaceDependency(parentId, cachedId, importMaps);
+        recordWorkspaceDependency(ownerId, cachedId, importMaps);
         return cachedMod.exports;
       }
       const isPathRequest = id.startsWith(".") || id.startsWith("/");
@@ -536,11 +555,11 @@ const loadModule = (
         (!currentResolution || currentResolution.id !== cachedId);
       const stale = isWorkspaceModuleStale(cachedId);
       if (!resolutionChanged && !stale) {
-        recordWorkspaceResolution(parentId, context, id, cachedId, importMaps);
+        recordWorkspaceResolution(ownerId, context, id, cachedId, importMaps);
         if (resolveOnly) {
           return cachedId;
         }
-        recordWorkspaceDependency(parentId, cachedId, importMaps);
+        recordWorkspaceDependency(ownerId, cachedId, importMaps);
         return cachedMod.exports;
       }
       if (stale) {
@@ -561,11 +580,11 @@ const loadModule = (
       !resolvedInstalled.loaded ||
       !isWorkspaceModuleStale(resolvedId)
     ) {
-      recordWorkspaceResolution(parentId, context, id, resolvedId, importMaps);
+      recordWorkspaceResolution(ownerId, context, id, resolvedId, importMaps);
       if (resolveOnly) {
         return resolvedId;
       }
-      recordWorkspaceDependency(parentId, resolvedId, importMaps);
+      recordWorkspaceDependency(ownerId, resolvedId, importMaps);
       return resolvedInstalled.exports;
     }
     evictStaleWorkspaceTree(resolvedId);
@@ -624,11 +643,11 @@ const loadModule = (
     }
 
     resolutionCache[`${context}:${id}`] = moduleId;
-    recordWorkspaceResolution(parentId, context, id, moduleId, importMaps);
+    recordWorkspaceResolution(ownerId, context, id, moduleId, importMaps);
     if (resolveOnly) {
       return moduleId;
     }
-    recordWorkspaceDependency(parentId, moduleId, importMaps);
+    recordWorkspaceDependency(ownerId, moduleId, importMaps);
     if (shouldReuse) return existing.exports;
 
     return executeModule(
@@ -640,11 +659,11 @@ const loadModule = (
     );
   }
 
-  if (parentId && !isImmutableModule(parentId, importMaps)) {
-    let failed = workspaceFailedResolutions.get(parentId);
+  if (ownerId && !isImmutableModule(ownerId, importMaps)) {
+    let failed = workspaceFailedResolutions.get(ownerId);
     if (!failed) {
       failed = new Map();
-      workspaceFailedResolutions.set(parentId, failed);
+      workspaceFailedResolutions.set(ownerId, failed);
     }
     failed.set(cacheKey, { context, id });
   }
@@ -672,6 +691,7 @@ export async function cjs(
   workspaceResolvedDeps.clear();
   workspaceDirtyModules.clear();
   workspaceFailedResolutions.clear();
+  activeWorkspaceExecStack.length = 0;
   [pkgJsonCache, resolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });

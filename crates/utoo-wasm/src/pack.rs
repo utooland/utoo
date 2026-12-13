@@ -18,7 +18,10 @@ use std::{
     ops::Deref,
     path::{Component, Path, PathBuf},
     str::FromStr,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use tokio::{sync::mpsc::unbounded_channel, time::Instant};
@@ -50,6 +53,31 @@ unsafe extern "C" {
 /// cleanly while a live `dev()` session remains active.
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 static GLOBAL_BUILD_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReservationKind {
+    Build,
+    DevStarting,
+}
+
+struct OutputReservation {
+    id: u64,
+    kind: ReservationKind,
+    paths: Vec<PathBuf>,
+}
+
+static NEXT_RESERVATION_ID: AtomicU64 = AtomicU64::new(1);
+static IN_FLIGHT_OUTPUTS: RwLock<Vec<OutputReservation>> = RwLock::new(Vec::new());
+
+struct OutputReservationGuard {
+    id: u64,
+}
+
+impl Drop for OutputReservationGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT_OUTPUTS.write().retain(|r| r.id != self.id);
+    }
+}
 
 /// A root task handle that keeps the turbo-tasks subscription alive.
 /// This must be held by JS to keep the subscription active.
@@ -343,6 +371,70 @@ fn normalize_lexical_path(base: &Path, target: &str) -> PathBuf {
 
 fn paths_overlap(a: &Path, b: &Path) -> bool {
     a == b || a.starts_with(b) || b.starts_with(a)
+}
+
+fn has_overlapping_paths(a: &[PathBuf], b: &[PathBuf]) -> bool {
+    a.iter().any(|pa| b.iter().any(|pb| paths_overlap(pa, pb)))
+}
+
+fn reserve_output_paths(
+    kind: ReservationKind,
+    output_paths: &[PathBuf],
+    check_active_dev: bool,
+) -> Result<(OutputReservationGuard, bool)> {
+    // Always acquire IN_FLIGHT_OUTPUTS before GLOBAL_DEV_PROJECT to prevent lock-order inversions.
+    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+    let active_dev = GLOBAL_DEV_PROJECT.read();
+
+    for res in in_flight.iter() {
+        if has_overlapping_paths(&res.paths, output_paths) {
+            match (kind, res.kind) {
+                (ReservationKind::DevStarting, ReservationKind::Build) => {
+                    anyhow::bail!(
+                        "Cannot start dev() into an output.path or server.output.path overlapping with an in-flight build(). Wait for build() to finish or use non-overlapping output paths."
+                    );
+                }
+                (ReservationKind::DevStarting, ReservationKind::DevStarting) => {
+                    anyhow::bail!(
+                        "Cannot start dev() while another dev() startup is already targeting an overlapping output.path or server.output.path."
+                    );
+                }
+                (ReservationKind::Build, ReservationKind::Build) => {
+                    anyhow::bail!(
+                        "Cannot run concurrent build() operations into overlapping output.path or server.output.path directories."
+                    );
+                }
+                (ReservationKind::Build, ReservationKind::DevStarting) => {
+                    anyhow::bail!(
+                        "Cannot run build() into an output.path or server.output.path overlapping with a starting dev() session. Use non-overlapping client and server output paths for build() or close the dev session first."
+                    );
+                }
+            }
+        }
+    }
+
+    if check_active_dev {
+        if let Some(dev_project) = active_dev.as_ref() {
+            if has_overlapping_paths(&dev_project.output_paths, output_paths) {
+                anyhow::bail!(
+                    "Cannot run build() into an output.path or server.output.path equal to or overlapping with an active dev() session. Use non-overlapping client and server output paths for build() or close the dev session first."
+                );
+            }
+        }
+    }
+
+    let dev_active_or_starting = active_dev.is_some()
+        || in_flight
+            .iter()
+            .any(|r| r.kind == ReservationKind::DevStarting);
+    let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
+    in_flight.push(OutputReservation {
+        id,
+        kind,
+        paths: output_paths.to_vec(),
+    });
+
+    Ok((OutputReservationGuard { id }, dev_active_or_starting))
 }
 
 async fn resolve_project_root() -> Result<String> {
@@ -652,27 +744,16 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
     .await
     .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
 
-    let active_dev = GLOBAL_DEV_PROJECT.read().as_ref().cloned();
-    if let Some(dev_project) = &active_dev {
-        let has_overlap = dev_project.output_paths.iter().any(|dev_out| {
-            effective
-                .output_paths
-                .iter()
-                .any(|build_out| paths_overlap(dev_out, build_out))
-        });
-        if has_overlap {
-            return Err(JsError::new(
-                "Cannot run build() into an output.path or server.output.path equal to or overlapping with an active dev() session. Use non-overlapping client and server output paths for build() or close the dev session first.",
-            ));
-        }
-    }
-
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
-    if active_dev.is_some() {
+    let (_reservation, dev_active_or_starting) =
+        reserve_output_paths(ReservationKind::Build, &effective.output_paths, true)
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    if dev_active_or_starting {
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path)
                 .await
@@ -756,13 +837,25 @@ pub async fn project_entrypoints_subscribe(
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
-    // Release any previous dev session or cached standalone build container before starting dev.
+    // Reserve target outputs before stopping any active session so an overlapping in-flight
+    // build() is rejected without tearing down a healthy existing dev() session.
+    let (dev_reservation, _) =
+        reserve_output_paths(ReservationKind::DevStarting, &effective.output_paths, false)
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    // Release any previous dev session (and idle standalone build container when no build is in flight).
     stop_dev_project()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    stop_build_project()
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let has_in_flight_build = IN_FLIGHT_OUTPUTS
+        .read()
+        .iter()
+        .any(|r| r.kind == ReservationKind::Build);
+    if !has_in_flight_build {
+        stop_build_project()
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
 
     if effective.output_clean {
         clean_output_dir(Path::new(&project_root), &effective.output_path)
@@ -773,7 +866,11 @@ pub async fn project_entrypoints_subscribe(
     let pack_project = create_pack_project(project_root, &effective, true, true)
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    *GLOBAL_DEV_PROJECT.write() = Some(pack_project.clone());
+    {
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        *GLOBAL_DEV_PROJECT.write() = Some(pack_project.clone());
+        in_flight.retain(|r| r.id != dev_reservation.id);
+    }
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;

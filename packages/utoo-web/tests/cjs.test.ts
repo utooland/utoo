@@ -793,4 +793,71 @@ try {
 
     expect(req("./config")).toBe("installed-plugin");
   });
+
+  it("tracks workspace dependencies loaded through an immutable node_modules helper", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/package.json",
+      JSON.stringify({ name: "proxy-loader", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/index.js",
+      `module.exports = (p) => require(p);`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = { v: 1 };`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("proxy-loader")("/project/shared");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toEqual({ v: 1 });
+
+    testState.files.set("/project/shared.js", `module.exports = { v: 2 };`);
+    const refreshed = req("./config");
+    expect(refreshed).toEqual({ v: 2 });
+    expect(req("./config")).toBe(refreshed);
+  });
+
+  it("attributes workspace dependencies to the active config when sharing a cached node_modules helper", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/package.json",
+      JSON.stringify({ name: "proxy-loader", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/index.js",
+      `module.exports = (p) => require(p);`,
+    );
+    testState.files.set("/project/sharedA.js", `module.exports = { a: 1 };`);
+    testState.files.set("/project/sharedB.js", `module.exports = { b: 10 };`);
+    testState.files.set(
+      "/project/configA.js",
+      `module.exports = require("proxy-loader")("/project/sharedA");`,
+    );
+    testState.files.set(
+      "/project/configB.js",
+      `module.exports = require("proxy-loader")("/project/sharedB");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initialA = req("./configA");
+    const initialB = req("./configB");
+    expect(initialA).toEqual({ a: 1 });
+    expect(initialB).toEqual({ b: 10 });
+
+    testState.files.set("/project/sharedB.js", `module.exports = { b: 20 };`);
+    expect(req("./configB")).toEqual({ b: 20 });
+    expect(req("./configA")).toBe(initialA);
+  });
 });
