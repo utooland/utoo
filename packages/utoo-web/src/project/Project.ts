@@ -129,7 +129,7 @@ export class Project implements ProjectEndpoint {
   private hmrServer?: HmrServer;
 
   private remote: comlink.Remote<
-    Omit<ProjectEndpoint, "dev" | "stopDev"> & {
+    Omit<ProjectEndpoint, "dev"> & {
       mount: (
         opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">,
       ) => Promise<void>;
@@ -140,11 +140,6 @@ export class Project implements ProjectEndpoint {
         watchOptions?: WatchOptionsConfig,
       ) => Promise<{ sessionId: number } | undefined>;
       stopDev: (sessionId?: number) => Promise<void>;
-      updateDevConfig: (
-        sessionId: number,
-        config?: ConfigComplete,
-        watchOptions?: WatchOptionsConfig,
-      ) => Promise<void>;
     }
   >;
 
@@ -451,37 +446,11 @@ export class Project implements ProjectEndpoint {
         }
         await this.hmrSubscribe(identifier, callback);
       },
-      updateConfig: async (
-        config: ConfigComplete,
-        updateOptions?: { watchOptions?: WatchOptionsConfig },
-      ) => {
-        this.#throwIfDisposed();
-        if (closed) {
-          throw new Error("DevSession is closed");
-        }
-        await this.#raceDisposal(
-          this.remote.updateDevConfig(
-            remoteSessionId!,
-            config,
-            updateOptions?.watchOptions,
-          ),
-        );
-      },
       close: closeSession,
       [Symbol.asyncDispose]: closeSession,
     };
 
     return session;
-  }
-
-  public async stopDev(): Promise<void> {
-    if (this.#activeDevSession) {
-      await this.#activeDevSession.close();
-      return;
-    }
-    if (!this.#disposed) {
-      await this.#raceDisposal(this.remote.stopDev());
-    }
   }
 
   public async hmrSubscribe(

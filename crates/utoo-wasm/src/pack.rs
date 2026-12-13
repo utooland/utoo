@@ -6,7 +6,7 @@ use pack_api::{
         EntrypointsWithIssues,
     },
     hmr::{hmr_update_with_issues_operation, HmrUpdateWithIssues},
-    project::{PartialProjectOptions, ProjectContainer, ProjectOptions, WatchOptions},
+    project::{ProjectContainer, ProjectOptions, WatchOptions},
     turbo_tasks::UtooTurboTasks,
     utils::StyledStringSerialize,
 };
@@ -526,39 +526,6 @@ async fn create_pack_project(
     Ok(Arc::new(pack_context))
 }
 
-async fn update_project_container(
-    existing: &PackProject,
-    effective: &EffectivePackConfig,
-    watch_enable: bool,
-) -> Result<()> {
-    let turbo_tasks = existing.turbo_tasks.clone();
-    let container = existing.container;
-    let partial = PartialProjectOptions {
-        root_path: None,
-        project_path: None,
-        config: Some(effective.config_json.clone().into()),
-        process_env: None,
-        watch: Some(WatchOptions {
-            enable: watch_enable,
-            ignored: effective.watch_ignored.clone(),
-            ..Default::default()
-        }),
-        build_id: None,
-        pack_path: None,
-    };
-    let update_task = runtime().spawn(async move {
-        turbo_tasks
-            .run(async move { container.update(partial).await })
-            .await?;
-        Ok::<(), anyhow::Error>(())
-    });
-    let _operation = OperationGuard::track_tokio(&update_task);
-    update_task
-        .await
-        .context("Failed to run container update task")??;
-    Ok(())
-}
-
 async fn run_entrypoints_build(
     pack_project: Arc<PackProject>,
 ) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
@@ -675,21 +642,15 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         {
             existing
         }
-        Some(existing) => {
-            update_project_container(&existing, &effective, true)
+        Some(_) => {
+            stop_build_project()
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-
-            let updated = Arc::new(PackProject {
-                turbo_tasks: existing.turbo_tasks.clone(),
-                container: existing.container,
-                dev: false,
-                output_path: effective.output_path,
-                config_json: effective.config_json,
-                watch_ignored: effective.watch_ignored,
-            });
-            *GLOBAL_BUILD_PROJECT.write() = Some(updated.clone());
-            updated
+            let created = create_pack_project(project_root, &effective, false, true)
+                .await
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            *GLOBAL_BUILD_PROJECT.write() = Some(created.clone());
+            created
         }
         None => {
             let created = create_pack_project(project_root, &effective, false, true)
@@ -701,42 +662,6 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
     };
 
     run_entrypoints_build(pack_project).await
-}
-
-/// Update bundler configuration and/or watcher ignore patterns for an active dev session.
-pub async fn update_dev_config(
-    config: Option<String>,
-    watch_ignored: Option<Vec<String>>,
-) -> std::result::Result<(), wasm_bindgen::JsError> {
-    use wasm_bindgen::JsError;
-
-    let existing = GLOBAL_DEV_PROJECT
-        .read()
-        .as_ref()
-        .cloned()
-        .ok_or_else(|| JsError::new("No active dev session to update"))?;
-
-    let project_root = resolve_project_root()
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    let effective = load_effective_config(&project_root, config, true, watch_ignored)
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-
-    update_project_container(&existing, &effective, true)
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-
-    let updated = Arc::new(PackProject {
-        turbo_tasks: existing.turbo_tasks.clone(),
-        container: existing.container,
-        dev: true,
-        output_path: effective.output_path,
-        config_json: effective.config_json,
-        watch_ignored: effective.watch_ignored,
-    });
-    *GLOBAL_DEV_PROJECT.write() = Some(updated);
-    Ok(())
 }
 
 /// Subscribe to entrypoints changes.

@@ -144,10 +144,6 @@ export interface DevSession {
     identifier: string,
     callback: (update: unknown) => void,
   ): Promise<void>;
-  updateConfig(
-    config: ConfigComplete,
-    options?: { watchOptions?: WatchOptionsConfig },
-  ): Promise<void>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -160,8 +156,6 @@ export interface ProjectEndpoint {
   dev: (
     options?: DevOptions,
   ) => Promise<DevSession> | Promise<void> | void;
-  /** Stop the active dev session without disposing the worker runtime. */
-  stopDev?: () => Promise<void>;
   /**
    * Subscribe to HMR events for a specific identifier.
    * Returns a Promise that resolves when the subscription is set up.

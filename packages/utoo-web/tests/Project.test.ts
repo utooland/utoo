@@ -11,11 +11,6 @@ class MockWorker extends EventTarget {
     watchOptions: unknown;
   }> = [];
   static stopDevCalls: Array<number | undefined> = [];
-  static updateDevConfigCalls: Array<{
-    sessionId: number;
-    config: unknown;
-    watchOptions: unknown;
-  }> = [];
   static buildCalls: Array<{ options: unknown }> = [];
   static depsCalls: Array<unknown> = [];
   static buildImpl: (options: unknown) => Promise<unknown> = () =>
@@ -58,17 +53,6 @@ class MockWorker extends EventTarget {
           stopDev: async (sessionId?: number) => {
             MockWorker.stopDevCalls.push(sessionId);
           },
-          updateDevConfig: async (
-            sessionId: number,
-            config: unknown,
-            watchOptions: unknown,
-          ) => {
-            MockWorker.updateDevConfigCalls.push({
-              sessionId,
-              config,
-              watchOptions,
-            });
-          },
           hmrSubscribe: async () => {},
           dispose: () => MockWorker.dispose(),
         },
@@ -97,7 +81,6 @@ beforeEach(() => {
   MockWorker.dispose = async () => {};
   MockWorker.devCalls = [];
   MockWorker.stopDevCalls = [];
-  MockWorker.updateDevConfigCalls = [];
   MockWorker.buildCalls = [];
   MockWorker.depsCalls = [];
   MockWorker.buildImpl = () => new Promise<void>(() => {});
@@ -198,31 +181,32 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
     expect(second.closed).toBe(false);
     expect(MockWorker.stopDevCalls).toEqual([1]);
 
-    await project.stopDev();
+    await second.close();
     expect(second.closed).toBe(true);
     expect(MockWorker.stopDevCalls).toEqual([1, 2]);
   });
 
-  it("forwards session.updateConfig and rejects after session close", async () => {
+  it("reuses the same worker when restarting dev() with new config after closing a session", async () => {
     project = createProject();
-    const session = await project.dev();
+    const first = await project.dev({
+      config: { output: { path: "dist-v1" } } as any,
+    });
+    await first.close();
 
-    await session.updateConfig(
-      { output: { path: "live-dist" } } as any,
-      { watchOptions: { ignored: [".cache"] } },
-    );
-    expect(MockWorker.updateDevConfigCalls).toEqual([
-      {
-        sessionId: 1,
-        config: { output: { path: "live-dist" } },
-        watchOptions: { ignored: [".cache"] },
-      },
+    const second = await project.dev({
+      config: { output: { path: "dist-v2" } } as any,
+      watchOptions: { ignored: [".cache"] },
+    });
+
+    expect(first.closed).toBe(true);
+    expect(second.closed).toBe(false);
+    expect(MockWorker.instances).toHaveLength(1);
+    expect(MockWorker.instances[0].terminateCalls).toBe(0);
+    expect(MockWorker.stopDevCalls).toEqual([1]);
+    expect(MockWorker.devCalls.map((call) => call.config)).toEqual([
+      { output: { path: "dist-v1" } },
+      { output: { path: "dist-v2" } },
     ]);
-
-    await session.close();
-    await expect(
-      session.updateConfig({ output: { path: "live-dist" } } as any),
-    ).rejects.toThrow("DevSession is closed");
   });
 
   it("closes the DevSession when AbortSignal aborts", async () => {

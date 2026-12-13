@@ -364,11 +364,10 @@ await project.build({ cleanup: true });
 * `watchOptions` (`{ ignored?: string[] }`, 可选): 额外忽略监听的工作区相对路径（默认始终忽略 `node_modules`、`.git` 及归一化后的 `output.path`）。
 * `signal` (`AbortSignal`, 可选): 传入后，当 signal 触发 abort 时会自动关闭返回的 `DevSession`。
 
-**返回值：** `Promise<DevSession>` - 活跃开发会话的句柄：
+**返回值：** `Promise<DevSession>` - 活跃开发会话的句柄（若打包器顶层配置变更，直接关闭当前会话并重新调用 `project.dev()` 即可，共享 Worker/WASM 运行时保持复用）：
 * `session.closed`: 会话是否已关闭。
 * `session.connectHmrIframe(iframe, origin?)`: 将预览 iframe 连接到当前会话的 `HmrServer`。
 * `session.hmrSubscribe(identifier, callback)`: 订阅指定资源的 HMR 更新。
-* `session.updateConfig(config, options?)`: 在不销毁 Worker 的前提下热更新 dev 配置（及可选的 `watchOptions`）。
 * `session.close()` / `session[Symbol.asyncDispose]()`: 幂等停止当前 dev 监听并释放对应 root tasks，不销毁底层 Worker 运行时。
 
 **示例:**
@@ -391,19 +390,9 @@ const session = await project.dev({
   },
 });
 
-// 无需重启 Worker 原地更新配置
-await session.updateConfig({
-  entry: [{ import: "./src/index.tsx", name: "main" }],
-  output: { path: "dist-dev" },
-});
-
-// 优雅停止当前 dev 会话
+// 优雅停止当前 dev 会话（保留 Worker/WASM 运行时）
 await session.close();
 ```
-
-#### `project.stopDev()`
-
-停止当前活跃的 `dev()` 会话（若存在）并释放对应 root tasks，同时保留共享的 Worker/WASM 运行时。等价于调用当前活跃 `DevSession` 的 `close()`。
 
 #### `project.updateInfoSubscribe(aggregationMs, callback)`
 

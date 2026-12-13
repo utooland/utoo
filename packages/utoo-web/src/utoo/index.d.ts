@@ -123,10 +123,6 @@ export class Project {
      */
     static stopDev(): Promise<void>;
     /**
-     * Update bundler config and/or watcher ignore rules for the active dev session.
-     */
-    static updateDevConfig(config: any, watch_ignored?: string[] | null): Promise<void>;
-    /**
      * Create a tar.gz archive and return bytes (no file I/O)
      */
     static gzip(files: any): Promise<Uint8Array>;

@@ -165,17 +165,6 @@ class InternalEndpoint implements ProjectEndpoint {
     await ProjectInternal.stopDev();
   }
 
-  async updateDevConfig(
-    sessionId: number,
-    config?: ConfigComplete,
-    watchOptions?: WatchOptionsConfig,
-  ): Promise<void> {
-    if (this.activeDevSessionId !== sessionId) {
-      throw new Error("DevSession is closed");
-    }
-    await ProjectInternal.updateDevConfig(config, watchOptions?.ignored);
-  }
-
   async readFile(path: string, encoding?: "utf8") {
     await this.wasmInit!;
     let ret;

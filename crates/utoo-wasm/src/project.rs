@@ -147,23 +147,6 @@ impl Project {
         pack::stop_dev_project().await.map_err(to_js_error)
     }
 
-    /// Update bundler config and/or watcher ignore rules for the active dev session.
-    #[cfg(feature = "utoopack")]
-    #[wasm_bindgen(js_name = updateDevConfig)]
-    pub async fn update_dev_config(
-        config: JsValue,
-        watch_ignored: Option<Vec<String>>,
-    ) -> Result<(), JsError> {
-        let config_str = if config.is_undefined() || config.is_null() {
-            None
-        } else {
-            let json_str = js_sys::JSON::stringify(&config)
-                .map_err(|e| JsError::new(&format!("invalid config: {e:?}")))?;
-            Some(json_str.as_string().unwrap_or_default())
-        };
-        pack::update_dev_config(config_str, watch_ignored).await
-    }
-
     /// Subscribe to HMR events for a specific identifier.
     /// Returns a RootTask that must be held by JS to keep the subscription active.
     #[cfg(feature = "utoopack")]

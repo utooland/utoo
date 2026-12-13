@@ -364,11 +364,10 @@ Starts development mode with file watching and Hot Module Replacement (HMR). Unl
 * `watchOptions` (`{ ignored?: string[] }`, optional): Additional workspace-relative paths to ignore when watching files (always ignores `node_modules`, `.git`, and the normalized `output.path`).
 * `signal` (`AbortSignal`, optional): Aborting the signal automatically closes the returned `DevSession`.
 
-**Returns:** `Promise<DevSession>` - A session handle for the active dev loop:
+**Returns:** `Promise<DevSession>` - A session handle for the active dev loop (to apply bundler config changes, close the current session and call `project.dev()` again — the shared Worker/WASM runtime stays warm):
 * `session.closed`: Boolean indicating whether the session has been closed.
 * `session.connectHmrIframe(iframe, origin?)`: Connects a preview iframe to this session's `HmrServer`.
 * `session.hmrSubscribe(identifier, callback)`: Subscribes to HMR update messages for a specific resource.
-* `session.updateConfig(config, options?)`: Updates the dev bundler configuration (and optional `watchOptions`) in place without recreating the worker.
 * `session.close()` / `session[Symbol.asyncDispose]()`: Stops file watching and disposes the dev root tasks idempotently without tearing down the worker runtime.
 
 **Example:**
@@ -391,19 +390,9 @@ const session = await project.dev({
   },
 });
 
-// Update config without restarting worker
-await session.updateConfig({
-  entry: [{ import: "./src/index.tsx", name: "main" }],
-  output: { path: "dist-dev" },
-});
-
-// Stop dev mode cleanly
+// Stop dev mode cleanly (keeps Worker/WASM alive)
 await session.close();
 ```
-
-#### `project.stopDev()`
-
-Stops the active dev session (if any) and releases its root tasks without terminating the shared Worker/WASM runtime. Equivalent to calling `session.close()` on the active `DevSession`.
 
 #### `project.updateInfoSubscribe(aggregationMs, callback)`
 
