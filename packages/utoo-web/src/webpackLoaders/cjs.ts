@@ -23,6 +23,7 @@ const workspaceCachedIds = new Set<string>();
 const workspaceResolutionCache = new Map<string, string>();
 const workspaceObservations = new Map<string, () => boolean>();
 let workspaceCheckDepth = 0;
+let workspaceEpoch = 0;
 
 const isImmutableModule = (
   moduleId: string,
@@ -32,6 +33,7 @@ const isImmutableModule = (
   Object.prototype.hasOwnProperty.call(importMaps, moduleId);
 
 const invalidateWorkspaceGeneration = (): void => {
+  workspaceEpoch += 1;
   for (const id of [...workspaceCachedIds]) {
     if (installedModulesStore[id] && !installedModulesStore[id].loaded) {
       continue;
@@ -320,6 +322,7 @@ const executeModule = (
     loaded: false,
   };
   const immutable = isImmutableModule(moduleId, importMaps);
+  const startEpoch = workspaceEpoch;
   installedModules[moduleId] = module;
   if (!immutable) {
     workspaceCachedIds.add(moduleId);
@@ -380,8 +383,16 @@ const executeModule = (
     }
     module.loaded = true;
     if (!immutable) {
-      workspaceCachedIds.add(moduleId);
-      recordWorkspaceSourceObservation(moduleId, moduleCode);
+      if (workspaceEpoch !== startEpoch) {
+        // Eviction happened mid-evaluation and dropped child observations; do not
+        // promote this partially observed module into the newer epoch cache.
+        delete installedModulesStore[moduleId];
+        workspaceCachedIds.delete(moduleId);
+        workspaceObservations.delete(`src:${moduleId}`);
+      } else {
+        workspaceCachedIds.add(moduleId);
+        recordWorkspaceSourceObservation(moduleId, moduleCode);
+      }
     }
   } catch (e: unknown) {
     delete installedModulesStore[moduleId];
@@ -530,6 +541,7 @@ export async function cjs(
   workspaceResolutionCache.clear();
   workspaceObservations.clear();
   workspaceCheckDepth = 0;
+  workspaceEpoch = 0;
   [pkgJsonCache, immutableResolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });

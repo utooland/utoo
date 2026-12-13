@@ -933,4 +933,29 @@ module.exports = () => {
     ]).toEqual([1, 2, 2]);
     expect(req("./config")).toBe(reloadedConfig);
   });
+
+  it("does not cache workspace configs whose generation was invalidated mid-evaluation", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `
+const value = require("./shared");
+delete require.cache[require.resolve("./shared")];
+module.exports = value;
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initial = req("./config");
+    testState.files.set("/project/shared.js", `module.exports = 2;`);
+    const updated = req("./config");
+
+    expect([initial, updated]).toEqual([1, 2]);
+  });
 });

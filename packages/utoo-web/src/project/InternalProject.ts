@@ -1,5 +1,4 @@
 import { type ConfigComplete, type UpdateMessage } from "@utoo/pack-shared";
-import * as comlink from "comlink";
 import {
   BuildCallOptions,
   DepsOptions,
@@ -18,41 +17,19 @@ import initWasm, {
   Fs,
   initLogFilter,
   Project as ProjectInternal,
-  RootTask,
 } from "../utoo";
 import {
   disposeLoaderWorkerPool,
   runLoaderWorkerPool,
 } from "../webpackLoaders/loaderWorkerPool";
+import { DevTaskTracker } from "./devTaskTracker";
 
 class InternalEndpoint implements ProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
   options?: Omit<ProjectOptions, "workerUrl" | "serviceWorker">;
   loaderWorkerPoolInitialized = false;
 
-  // Keep root task alive for the subscription to work
-  private rootTask?: RootTask;
-  // Keep HMR root tasks alive (keyed by identifier)
-  private hmrRootTasks: Map<string, RootTask> = new Map();
-  private devSessionId = 0;
-  private activeDevSessionId: number | null = null;
-  private devUpdateCallback?: (result: any) => void;
-
-  private freeDevTasks(): void {
-    this.rootTask?.free();
-    this.rootTask = undefined;
-
-    for (const rootTask of this.hmrRootTasks.values()) {
-      rootTask.free();
-    }
-    this.hmrRootTasks.clear();
-
-    const callback = this.devUpdateCallback as
-      | (((result: any) => void) & { [comlink.releaseProxy]?: () => void })
-      | undefined;
-    this.devUpdateCallback = undefined;
-    callback?.[comlink.releaseProxy]?.();
-  }
+  private devTasks = new DevTaskTracker();
 
   // This should be called only once
   async mount(opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">) {
@@ -114,8 +91,7 @@ class InternalEndpoint implements ProjectEndpoint {
   }
 
   async dispose() {
-    this.activeDevSessionId = null;
-    this.freeDevTasks();
+    this.devTasks.stopSession();
 
     disposeLoaderWorkerPool();
     this.loaderWorkerPoolInitialized = false;
@@ -131,7 +107,7 @@ class InternalEndpoint implements ProjectEndpoint {
     watchOptions?: WatchOptionsConfig,
   ): Promise<{ sessionId: number }> {
     await this.wasmInit!;
-    this.freeDevTasks();
+    const generation = this.devTasks.beginDev();
 
     if (this.options?.loaderWorkerUrl && !this.loaderWorkerPoolInitialized) {
       runLoaderWorkerPool(
@@ -142,26 +118,21 @@ class InternalEndpoint implements ProjectEndpoint {
       this.loaderWorkerPoolInitialized = true;
     }
 
-    this.devUpdateCallback = onUpdate;
-    this.rootTask = await ProjectInternal.entrypointsSubscribe(
+    const rootTask = await ProjectInternal.entrypointsSubscribe(
       config,
       (result: any) => {
         onUpdate?.(result);
       },
       watchOptions?.ignored,
     );
-
-    const sessionId = ++this.devSessionId;
-    this.activeDevSessionId = sessionId;
+    const sessionId = this.devTasks.commitDev(generation, rootTask, onUpdate);
     return { sessionId };
   }
 
   async stopDev(sessionId?: number): Promise<void> {
-    if (sessionId !== undefined && this.activeDevSessionId !== sessionId) {
+    if (!this.devTasks.stopSession(sessionId)) {
       return;
     }
-    this.activeDevSessionId = null;
-    this.freeDevTasks();
     await ProjectInternal.stopDev();
   }
 
@@ -263,8 +234,13 @@ class InternalEndpoint implements ProjectEndpoint {
   }
 
   async hmrSubscribe(identifier: string, callback: (update: unknown) => void) {
+    await this.wasmInit!;
+    const captured = this.devTasks.captureHmrSubscription();
+    if (!captured) {
+      return;
+    }
     const rootTask = await ProjectInternal.hmrEvents(identifier, callback);
-    this.hmrRootTasks.set(identifier, rootTask);
+    this.devTasks.commitHmrSubscription(captured, identifier, rootTask);
   }
 
   updateInfoSubscribe(
