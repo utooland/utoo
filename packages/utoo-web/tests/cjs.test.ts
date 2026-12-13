@@ -640,4 +640,35 @@ try {
 
     expect([first, broken, recovered]).toEqual([1, "fallback", 2]);
   });
+
+  it("recovers caught missing workspace helper resolutions once the helper file is restored", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `
+try {
+  module.exports = require("./helper");
+} catch {
+  module.exports = "fallback";
+}
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./config");
+
+    testState.files.delete("/project/helper.js");
+    const missing = req("./config");
+
+    testState.files.set("/project/helper.js", `module.exports = 2;`);
+    const restored = req("./config");
+
+    expect([first, missing, restored]).toEqual([1, "fallback", 2]);
+  });
 });

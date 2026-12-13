@@ -71,6 +71,7 @@ pub struct PackProject {
     pub container: ResolvedVc<ProjectContainer>,
     pub dev: bool,
     pub output_path: PathBuf,
+    pub output_paths: Vec<PathBuf>,
     pub config_json: String,
     pub watch_ignored: Vec<RcStr>,
 }
@@ -346,6 +347,7 @@ async fn resolve_project_root() -> Result<String> {
 struct EffectivePackConfig {
     config_json: String,
     output_path: PathBuf,
+    output_paths: Vec<PathBuf>,
     output_clean: bool,
     watch_ignored: Vec<RcStr>,
 }
@@ -407,6 +409,20 @@ async fn load_effective_config(
 
     let root_path = Path::new(project_root);
     let output_path = normalize_lexical_path(root_path, raw_output_path);
+    let raw_server_output_path = config
+        .get("server")
+        .and_then(|s| s.get("output"))
+        .and_then(|o| o.get("path"))
+        .and_then(|p| p.as_str());
+    let server_output_path = match raw_server_output_path {
+        Some(server_path) => normalize_lexical_path(root_path, server_path),
+        None => normalize_lexical_path(&output_path, "server"),
+    };
+    let output_paths = if server_output_path == output_path {
+        vec![output_path.clone()]
+    } else {
+        vec![output_path.clone(), server_output_path.clone()]
+    };
 
     let mut seen = HashSet::<String>::new();
     let mut watch_ignored = Vec::<RcStr>::new();
@@ -419,10 +435,12 @@ async fn load_effective_config(
 
     push_ignored("node_modules");
     push_ignored(".git");
-    if output_path != root_path {
-        if let Ok(rel_output) = output_path.strip_prefix(root_path) {
-            let rel_str = rel_output.to_string_lossy();
-            push_ignored(&rel_str);
+    for out_path in &output_paths {
+        if out_path != root_path {
+            if let Ok(rel_output) = out_path.strip_prefix(root_path) {
+                let rel_str = rel_output.to_string_lossy();
+                push_ignored(&rel_str);
+            }
         }
     }
     for entry in config_ignored {
@@ -438,6 +456,7 @@ async fn load_effective_config(
     Ok(EffectivePackConfig {
         config_json,
         output_path,
+        output_paths,
         output_clean,
         watch_ignored,
     })
@@ -483,6 +502,7 @@ async fn create_pack_project(
     let config_json = effective.config_json.clone();
     let watch_ignored = effective.watch_ignored.clone();
     let output_path = effective.output_path.clone();
+    let output_paths = effective.output_paths.clone();
 
     let options = ProjectOptions {
         root_path: project_path.clone(),
@@ -518,6 +538,7 @@ async fn create_pack_project(
             container,
             dev,
             output_path,
+            output_paths,
             config_json,
             watch_ignored,
         })
@@ -605,9 +626,15 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
 
     let active_dev = GLOBAL_DEV_PROJECT.read().as_ref().cloned();
     if let Some(dev_project) = &active_dev {
-        if paths_overlap(&dev_project.output_path, &effective.output_path) {
+        let has_overlap = dev_project.output_paths.iter().any(|dev_out| {
+            effective
+                .output_paths
+                .iter()
+                .any(|build_out| paths_overlap(dev_out, build_out))
+        });
+        if has_overlap {
             return Err(JsError::new(
-                "Cannot run build() into an output.path equal to or overlapping with an active dev() session. Use a non-overlapping output.path for build() or close the dev session first.",
+                "Cannot run build() into an output.path or server.output.path equal to or overlapping with an active dev() session. Use non-overlapping client and server output paths for build() or close the dev session first.",
             ));
         }
     }

@@ -16,6 +16,10 @@ const searchPathsCache: Record<string, string[]> = {};
 const registeredSystemIds = new Set<string>();
 const workspaceModuleSources = new Map<string, string>();
 const workspaceModuleDeps = new Map<string, Set<string>>();
+const workspaceFailedResolutions = new Map<
+  string,
+  Map<string, { context: string; id: string }>
+>();
 
 const isImmutableModule = (
   moduleId: string,
@@ -29,6 +33,7 @@ const evictModuleCache = (id: string): void => {
   registeredSystemIds.delete(id);
   workspaceModuleSources.delete(id);
   workspaceModuleDeps.delete(id);
+  workspaceFailedResolutions.delete(id);
 
   const isManifest = id === "package.json" || id.endsWith("/package.json");
   const manifestDir = isManifest ? path.dirname(id) : null;
@@ -212,6 +217,21 @@ const isWorkspaceModuleStale = (
   if (deps) {
     for (const depId of deps) {
       if (isWorkspaceModuleStale(depId, visited)) {
+        return true;
+      }
+    }
+  }
+
+  const failedResolutions = workspaceFailedResolutions.get(moduleId);
+  if (failedResolutions) {
+    for (const {
+      context: reqContext,
+      id: reqId,
+    } of failedResolutions.values()) {
+      const candidate = reqId.startsWith(".")
+        ? path.join(reqContext, reqId)
+        : reqId;
+      if (resolveWithExtensions(candidate, reqId.endsWith(".js")) !== null) {
         return true;
       }
     }
@@ -523,6 +543,19 @@ const loadModule = (
     );
   }
 
+  if (
+    parentId &&
+    !isImmutableModule(parentId, importMaps) &&
+    (id.startsWith("/") || id.startsWith("."))
+  ) {
+    let failed = workspaceFailedResolutions.get(parentId);
+    if (!failed) {
+      failed = new Map();
+      workspaceFailedResolutions.set(parentId, failed);
+    }
+    failed.set(cacheKey, { context, id });
+  }
+
   console.debug?.(
     `Worker: Dependency ${id} (resolved: ${moduleId}) not found. Context: ${context}. ` +
       `ImportMaps count: ${Object.keys(importMaps).length}. CWD: ${nodePolyFills.process.cwd()}.`,
@@ -543,6 +576,7 @@ export async function cjs(
   registeredSystemIds.clear();
   workspaceModuleSources.clear();
   workspaceModuleDeps.clear();
+  workspaceFailedResolutions.clear();
   [pkgJsonCache, resolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });
