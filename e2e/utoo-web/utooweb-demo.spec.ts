@@ -131,7 +131,7 @@ test("builds and rebuilds the utooweb demo and previews dist/index.html", async 
   expect(pageErrors).toEqual([]);
 });
 
-test("output.clean enforces workspace boundary and restores unchanged assets across repeated builds", async ({
+test("output.clean and dev/build output isolation work against real OPFS", async ({
   page,
   context,
 }) => {
@@ -188,15 +188,24 @@ test("output.clean enforces workspace boundary and restores unchanged assets acr
     await writable.write("do-not-delete");
     await writable.close();
 
-    const captureBuildError = async (outputPath: string): Promise<string> => {
+    const makeConfig = (outputPath: string, clean = false) => ({
+      entry: [{ import: "./src/index.tsx", name: "index" }],
+      output: {
+        path: outputPath,
+        publicPath: `/preview/${outputPath.replace(/\\/g, "/")}`,
+        ...(clean ? { clean: true } : {}),
+      },
+      nodePolyFill: true,
+      stats: true,
+    });
+
+    const captureBuildError = async (
+      outputPath: string,
+      clean = true,
+    ): Promise<string> => {
       try {
         await project.build({
-          config: {
-            entry: [{ import: "./src/index.tsx", name: "index" }],
-            output: { path: outputPath, clean: true },
-            nodePolyFill: true,
-            stats: true,
-          },
+          config: makeConfig(outputPath, clean),
         });
         return "";
       } catch (err) {
@@ -268,6 +277,44 @@ test("output.clean enforces workspace boundary and restores unchanged assets acr
     await project.build({ config: cleanConfig });
     const snapshot2 = await snapshotDir("dist-clean-check");
 
+    const devSession = await project.dev({
+      config: makeConfig("dist-dev"),
+    });
+    const activeDevOverlapError = await captureBuildError("dist-dev", false);
+    const backslashOverlapError = await captureBuildError(
+      "dist-dev\\sub",
+      false,
+    );
+
+    const releaseConfig = makeConfig("dist-release", true);
+    const inFlightBuild = project.build({ config: releaseConfig });
+    const concurrentBuildError = await captureBuildError("dist-release", true);
+
+    let restartDevIntoInFlightBuildError = "";
+    try {
+      const conflictingDev = await project.dev({ config: releaseConfig });
+      await conflictingDev.close();
+    } catch (err) {
+      restartDevIntoInFlightBuildError =
+        err instanceof Error ? err.message : String(err);
+    }
+
+    await inFlightBuild;
+    const releaseStats = await project.readFile(
+      "dist-release/stats.json",
+      "utf8",
+    );
+    const hasReleaseStats = releaseStats.length > 0;
+
+    const devAfterBuild = await project.dev({
+      config: makeConfig("dist-release"),
+    });
+    const devAfterBuildSucceeded = !devAfterBuild.closed;
+    await devAfterBuild.close();
+    if (!devSession.closed) {
+      await devSession.close();
+    }
+
     return {
       relativeSiblingError,
       absoluteSiblingError,
@@ -275,6 +322,12 @@ test("output.clean enforces workspace boundary and restores unchanged assets acr
       snapshot1,
       snapshot2,
       staleBeforeRebuild,
+      activeDevOverlapError,
+      backslashOverlapError,
+      concurrentBuildError,
+      restartDevIntoInFlightBuildError,
+      hasReleaseStats,
+      devAfterBuildSucceeded,
     };
   });
 
@@ -292,6 +345,18 @@ test("output.clean enforces workspace boundary and restores unchanged assets acr
     ),
   ).toBe(false);
   expect(result.snapshot2).toEqual(result.snapshot1);
+  expect(result.activeDevOverlapError).toMatch(
+    /overlapping with an active dev\(\) session/i,
+  );
+  expect(result.backslashOverlapError).toMatch(
+    /overlapping with an active dev\(\) session/i,
+  );
+  expect(result.concurrentBuildError).toMatch(/concurrent build\(\)/i);
+  expect(result.restartDevIntoInFlightBuildError).toMatch(
+    /overlapping with an in-flight build\(\)/i,
+  );
+  expect(result.hasReleaseStats).toBe(true);
+  expect(result.devAfterBuildSucceeded).toBe(true);
 
   expect(consoleMessages.some((m) => /panic/i.test(m))).toBe(false);
   expect(pageErrors).toEqual([]);
