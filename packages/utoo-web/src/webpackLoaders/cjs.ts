@@ -14,10 +14,24 @@ const pkgJsonCache: Record<string, any> = {};
 const resolutionCache: Record<string, string> = {};
 const searchPathsCache: Record<string, string[]> = {};
 const registeredSystemIds = new Set<string>();
+const workspaceModuleSources = new Map<string, string>();
+const workspaceModuleDeps = new Map<string, Set<string>>();
+
+const isImmutableModule = (
+  moduleId: string,
+  importMaps: Record<string, string>,
+): boolean =>
+  moduleId.includes("node_modules") ||
+  Object.prototype.hasOwnProperty.call(importMaps, moduleId);
 
 const evictModuleCache = (id: string): void => {
   System.delete(id);
   registeredSystemIds.delete(id);
+  workspaceModuleSources.delete(id);
+  workspaceModuleDeps.delete(id);
+  for (const deps of workspaceModuleDeps.values()) {
+    deps.delete(id);
+  }
 
   const isManifest = id === "package.json" || id.endsWith("/package.json");
   const manifestDir = isManifest ? path.dirname(id) : null;
@@ -159,6 +173,84 @@ const appendSourceUrl = (code: string, moduleId: string): string => {
   return `${code}\n//# sourceURL=${safeId}`;
 };
 
+const recordWorkspaceDependency = (
+  parentId: string | undefined,
+  childId: string,
+  importMaps: Record<string, string>,
+): void => {
+  if (!parentId || parentId === childId || isImmutableModule(childId, importMaps)) {
+    return;
+  }
+  let deps = workspaceModuleDeps.get(parentId);
+  if (!deps) {
+    deps = new Set<string>();
+    workspaceModuleDeps.set(parentId, deps);
+  }
+  deps.add(childId);
+};
+
+const isWorkspaceModuleStale = (
+  moduleId: string,
+  visited = new Set<string>(),
+): boolean => {
+  if (visited.has(moduleId)) {
+    return false;
+  }
+  visited.add(moduleId);
+
+  const cachedSource = workspaceModuleSources.get(moduleId);
+  if (cachedSource === undefined) {
+    return true;
+  }
+  const currentSource = tryReadFile(moduleId);
+  if (currentSource === null || currentSource !== cachedSource) {
+    return true;
+  }
+
+  const deps = workspaceModuleDeps.get(moduleId);
+  if (deps) {
+    for (const depId of deps) {
+      if (isWorkspaceModuleStale(depId, visited)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const evictStaleWorkspaceTree = (rootId: string): void => {
+  const reachable = new Set<string>();
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (reachable.has(current)) {
+      continue;
+    }
+    reachable.add(current);
+    const deps = workspaceModuleDeps.get(current);
+    if (deps) {
+      for (const depId of deps) {
+        if (!reachable.has(depId)) {
+          stack.push(depId);
+        }
+      }
+    }
+  }
+
+  // Evaluate staleness across the full subgraph before evicting any node so
+  // dependency edges remain intact while checking transitive dependents.
+  const toEvict = [...reachable].filter((id) => isWorkspaceModuleStale(id));
+  for (const id of toEvict) {
+    delete installedModules[id];
+  }
+};
+
+export const clearWorkspaceModuleCache = (): void => {
+  for (const id of [...workspaceModuleSources.keys()]) {
+    delete installedModules[id];
+  }
+};
+
 const executeModule = (
   moduleId: string,
   moduleCode: string,
@@ -185,8 +277,10 @@ const executeModule = (
     require: moduleRequire,
     loaded: false,
   };
-  if (moduleId.includes("node_modules") || moduleId in importMaps) {
-    installedModules[moduleId] = module;
+  const immutable = isImmutableModule(moduleId, importMaps);
+  installedModules[moduleId] = module;
+  if (!immutable) {
+    workspaceModuleSources.set(moduleId, moduleCode);
   }
 
   try {
@@ -245,11 +339,13 @@ const executeModule = (
     throw e;
   }
 
-  try {
-    System.set(moduleId, { default: finalExports });
-    registeredSystemIds.add(moduleId);
-  } catch {
-    // ignore
+  if (immutable) {
+    try {
+      System.set(moduleId, { default: finalExports });
+      registeredSystemIds.add(moduleId);
+    } catch {
+      // ignore
+    }
   }
   return finalExports;
 };
@@ -262,18 +358,43 @@ const loadModule = (
   resolveOnly = false,
   requireChain: readonly string[] = [],
 ): any => {
+  const parentId = requireChain[0];
   const cacheKey = `${context}:${id}`;
   if (resolutionCache[cacheKey]) {
     const cachedId = resolutionCache[cacheKey];
-    if (installedModules[cachedId]) {
-      return resolveOnly ? cachedId : installedModules[cachedId].exports;
+    const cachedMod = installedModules[cachedId];
+    if (cachedMod) {
+      if (isImmutableModule(cachedId, importMaps) || !cachedMod.loaded) {
+        recordWorkspaceDependency(parentId, cachedId, importMaps);
+        return resolveOnly ? cachedId : cachedMod.exports;
+      }
+      if (!isWorkspaceModuleStale(cachedId)) {
+        recordWorkspaceDependency(parentId, cachedId, importMaps);
+        return resolveOnly ? cachedId : cachedMod.exports;
+      }
+      evictStaleWorkspaceTree(cachedId);
+      delete resolutionCache[cacheKey];
     }
   }
 
   // 1. Resolve
   let resolvedId = id.startsWith(".") ? path.join(context, id) : id;
 
-  // 2. Check Cache (SystemJS)
+  // 1b. Check live installedModules for workspace/immutable modules before SystemJS
+  const resolvedInstalled = installedModules[resolvedId];
+  if (resolvedInstalled) {
+    if (
+      isImmutableModule(resolvedId, importMaps) ||
+      !resolvedInstalled.loaded ||
+      !isWorkspaceModuleStale(resolvedId)
+    ) {
+      recordWorkspaceDependency(parentId, resolvedId, importMaps);
+      return resolveOnly ? resolvedId : resolvedInstalled.exports;
+    }
+    evictStaleWorkspaceTree(resolvedId);
+  }
+
+  // 2. Check Cache (SystemJS) - immutable modules / external SystemJS registrations only
   const resolvedDef = System.get(resolvedId);
   const sysDef = resolvedDef || (id !== resolvedId && System.get(id));
   if (sysDef) {
@@ -350,6 +471,7 @@ const loadModule = (
 
   if (moduleCode) {
     resolutionCache[`${context}:${id}`] = moduleId;
+    recordWorkspaceDependency(parentId, moduleId, importMaps);
     if (resolveOnly) return moduleId;
     return executeModule(
       moduleId,
@@ -378,6 +500,8 @@ export async function cjs(
     System.delete(id);
   }
   registeredSystemIds.clear();
+  workspaceModuleSources.clear();
+  workspaceModuleDeps.clear();
   [pkgJsonCache, resolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });

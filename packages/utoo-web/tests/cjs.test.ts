@@ -95,6 +95,8 @@ beforeEach(() => {
   testState.resetFiles();
   (globalThis as Record<string, unknown>).self = globalThis;
   delete (globalThis as Record<string, unknown>).__testResult;
+  delete (globalThis as Record<string, unknown>).__sharedExecCount;
+  delete (globalThis as Record<string, unknown>).__counterRuns;
   delete (globalThis as Record<string, unknown>).__systemjs_require__;
   delete (globalThis as Record<string, unknown>).createRequire;
   vi.spyOn(console, "debug").mockImplementation(() => {});
@@ -392,5 +394,168 @@ self.__testResult = { first, resolvedFirst };
     );
 
     expect(req("late-pkg")).toBe("installed-after-miss");
+  });
+
+  it("re-evaluates workspace config and dynamically required helper after disk update", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/tailwind.config.js",
+      `
+const target = "./theme.js";
+module.exports = require(target);
+`,
+    );
+    testState.files.set(
+      "/project/theme.js",
+      `module.exports = { color: "red", version: 1 };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./tailwind.config.js")).toEqual({ color: "red", version: 1 });
+
+    // Mutate only the dynamically required helper; both theme.js and tailwind.config.js must refresh.
+    testState.files.set(
+      "/project/theme.js",
+      `module.exports = { color: "blue", version: 2 };`,
+    );
+    expect(req("./tailwind.config.js")).toEqual({ color: "blue", version: 2 });
+  });
+
+  it("reuses cached exports when workspace modules are unchanged", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/shared.js",
+      `
+globalThis.__sharedExecCount = (globalThis.__sharedExecCount || 0) + 1;
+module.exports = { count: globalThis.__sharedExecCount };
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./shared.js");
+    const second = req("./shared.js");
+    expect(first).toBe(second);
+    expect(first).toEqual({ count: 1 });
+  });
+
+  it("handles circular dependencies between workspace modules without stack overflow", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/a.js",
+      `
+exports.done = false;
+const b = require("./b.js");
+exports.bWasDone = b.done;
+exports.done = true;
+`,
+    );
+    testState.files.set(
+      "/project/b.js",
+      `
+exports.done = false;
+const a = require("./a.js");
+exports.aWasDone = a.done;
+exports.done = true;
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./a.js")).toEqual({
+      done: true,
+      bWasDone: true,
+    });
+    expect(req("./b.js")).toEqual({
+      done: true,
+      aWasDone: false,
+    });
+  });
+
+  it("re-resolves cleanly when a workspace file is deleted and replaced by an index file", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/theme.js",
+      `module.exports = "single-file";`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./theme")).toBe("single-file");
+    expect(req.resolve("./theme")).toBe("/project/theme.js");
+
+    testState.files.delete("/project/theme.js");
+    testState.files.set(
+      "/project/theme/index.js",
+      `module.exports = "dir-index";`,
+    );
+
+    expect(req("./theme")).toBe("dir-index");
+    expect(req.resolve("./theme")).toBe("/project/theme/index.js");
+  });
+
+  it("exposes workspace modules in require.cache and honors explicit cache deletion", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/counter.js",
+      `
+globalThis.__counterRuns = (globalThis.__counterRuns || 0) + 1;
+module.exports = globalThis.__counterRuns;
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./counter.js")).toBe(1);
+    expect(Object.keys(req.cache)).toContain("/project/counter.js");
+
+    delete req.cache["/project/counter.js"];
+    expect(req("./counter.js")).toBe(2);
+  });
+
+  it("keeps node_modules cached even if underlying file content changes without cache deletion", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/stable-pkg/package.json",
+      JSON.stringify({ name: "stable-pkg", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/stable-pkg/index.js",
+      `module.exports = "v1";`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("stable-pkg")).toBe("v1");
+    testState.files.set(
+      "/project/node_modules/stable-pkg/index.js",
+      `module.exports = "v2";`,
+    );
+    expect(req("stable-pkg")).toBe("v1");
   });
 });
