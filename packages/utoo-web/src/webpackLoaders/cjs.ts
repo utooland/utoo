@@ -34,17 +34,58 @@ const isImmutableModule = (
   moduleId.includes("node_modules") ||
   Object.prototype.hasOwnProperty.call(importMaps, moduleId);
 
-const resolveDependencyOwner = (
+const getDependencyOwners = (
   directParentId: string | undefined,
   importMaps: Record<string, string>,
-): string | undefined => {
+): string[] => {
+  const owners: string[] = [];
   if (activeWorkspaceExecStack.length > 0) {
-    return activeWorkspaceExecStack[activeWorkspaceExecStack.length - 1];
+    owners.push(activeWorkspaceExecStack[activeWorkspaceExecStack.length - 1]);
   }
-  if (directParentId && !isImmutableModule(directParentId, importMaps)) {
-    return directParentId;
+  if (
+    directParentId &&
+    !isImmutableModule(directParentId, importMaps) &&
+    !owners.includes(directParentId)
+  ) {
+    owners.push(directParentId);
   }
-  return undefined;
+  return owners;
+};
+
+const recordModuleAccess = (
+  owners: readonly string[],
+  context: string,
+  id: string,
+  targetId: string,
+  resolveOnly: boolean,
+  importMaps: Record<string, string>,
+): void => {
+  for (const ownerId of owners) {
+    recordWorkspaceResolution(ownerId, context, id, targetId, importMaps);
+    if (!resolveOnly) {
+      recordWorkspaceDependency(ownerId, targetId, importMaps);
+    }
+  }
+};
+
+const recordFailedResolution = (
+  owners: readonly string[],
+  cacheKey: string,
+  context: string,
+  id: string,
+  importMaps: Record<string, string>,
+): void => {
+  for (const ownerId of owners) {
+    if (isImmutableModule(ownerId, importMaps)) {
+      continue;
+    }
+    let failed = workspaceFailedResolutions.get(ownerId);
+    if (!failed) {
+      failed = new Map();
+      workspaceFailedResolutions.set(ownerId, failed);
+    }
+    failed.set(cacheKey, { context, id });
+  }
 };
 
 const evictModuleCache = (id: string): void => {
@@ -532,19 +573,22 @@ const loadModule = (
   resolveOnly = false,
   requireChain: readonly string[] = [],
 ): any => {
-  const ownerId = resolveDependencyOwner(requireChain[0], importMaps);
+  const owners = getDependencyOwners(requireChain[0], importMaps);
   const cacheKey = `${context}:${id}`;
   if (resolutionCache[cacheKey]) {
     const cachedId = resolutionCache[cacheKey];
     const cachedMod = installedModules[cachedId];
     if (cachedMod) {
       if (isImmutableModule(cachedId, importMaps) || !cachedMod.loaded) {
-        recordWorkspaceResolution(ownerId, context, id, cachedId, importMaps);
-        if (resolveOnly) {
-          return cachedId;
-        }
-        recordWorkspaceDependency(ownerId, cachedId, importMaps);
-        return cachedMod.exports;
+        recordModuleAccess(
+          owners,
+          context,
+          id,
+          cachedId,
+          resolveOnly,
+          importMaps,
+        );
+        return resolveOnly ? cachedId : cachedMod.exports;
       }
       const isPathRequest = id.startsWith(".") || id.startsWith("/");
       const currentResolution = isPathRequest
@@ -555,12 +599,15 @@ const loadModule = (
         (!currentResolution || currentResolution.id !== cachedId);
       const stale = isWorkspaceModuleStale(cachedId);
       if (!resolutionChanged && !stale) {
-        recordWorkspaceResolution(ownerId, context, id, cachedId, importMaps);
-        if (resolveOnly) {
-          return cachedId;
-        }
-        recordWorkspaceDependency(ownerId, cachedId, importMaps);
-        return cachedMod.exports;
+        recordModuleAccess(
+          owners,
+          context,
+          id,
+          cachedId,
+          resolveOnly,
+          importMaps,
+        );
+        return resolveOnly ? cachedId : cachedMod.exports;
       }
       if (stale) {
         evictStaleWorkspaceTree(cachedId);
@@ -580,12 +627,15 @@ const loadModule = (
       !resolvedInstalled.loaded ||
       !isWorkspaceModuleStale(resolvedId)
     ) {
-      recordWorkspaceResolution(ownerId, context, id, resolvedId, importMaps);
-      if (resolveOnly) {
-        return resolvedId;
-      }
-      recordWorkspaceDependency(ownerId, resolvedId, importMaps);
-      return resolvedInstalled.exports;
+      recordModuleAccess(
+        owners,
+        context,
+        id,
+        resolvedId,
+        resolveOnly,
+        importMaps,
+      );
+      return resolveOnly ? resolvedId : resolvedInstalled.exports;
     }
     evictStaleWorkspaceTree(resolvedId);
   }
@@ -643,11 +693,10 @@ const loadModule = (
     }
 
     resolutionCache[`${context}:${id}`] = moduleId;
-    recordWorkspaceResolution(ownerId, context, id, moduleId, importMaps);
+    recordModuleAccess(owners, context, id, moduleId, resolveOnly, importMaps);
     if (resolveOnly) {
       return moduleId;
     }
-    recordWorkspaceDependency(ownerId, moduleId, importMaps);
     if (shouldReuse) return existing.exports;
 
     return executeModule(
@@ -659,14 +708,7 @@ const loadModule = (
     );
   }
 
-  if (ownerId && !isImmutableModule(ownerId, importMaps)) {
-    let failed = workspaceFailedResolutions.get(ownerId);
-    if (!failed) {
-      failed = new Map();
-      workspaceFailedResolutions.set(ownerId, failed);
-    }
-    failed.set(cacheKey, { context, id });
-  }
+  recordFailedResolution(owners, cacheKey, context, id, importMaps);
 
   console.debug?.(
     `Worker: Dependency ${id} (resolved: ${moduleId}) not found. Context: ${context}. ` +

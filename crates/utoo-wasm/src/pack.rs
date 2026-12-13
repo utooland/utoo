@@ -377,11 +377,17 @@ fn has_overlapping_paths(a: &[PathBuf], b: &[PathBuf]) -> bool {
     a.iter().any(|pa| b.iter().any(|pb| paths_overlap(pa, pb)))
 }
 
+struct ReservationOutcome {
+    guard: OutputReservationGuard,
+    dev_active_or_starting: bool,
+    other_build_in_flight: bool,
+}
+
 fn reserve_output_paths(
     kind: ReservationKind,
     output_paths: &[PathBuf],
     check_active_dev: bool,
-) -> Result<(OutputReservationGuard, bool)> {
+) -> Result<ReservationOutcome> {
     // Always acquire IN_FLIGHT_OUTPUTS before GLOBAL_DEV_PROJECT to prevent lock-order inversions.
     let mut in_flight = IN_FLIGHT_OUTPUTS.write();
     let active_dev = GLOBAL_DEV_PROJECT.read();
@@ -427,6 +433,7 @@ fn reserve_output_paths(
         || in_flight
             .iter()
             .any(|r| r.kind == ReservationKind::DevStarting);
+    let other_build_in_flight = in_flight.iter().any(|r| r.kind == ReservationKind::Build);
     let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
     in_flight.push(OutputReservation {
         id,
@@ -434,7 +441,11 @@ fn reserve_output_paths(
         paths: output_paths.to_vec(),
     });
 
-    Ok((OutputReservationGuard { id }, dev_active_or_starting))
+    Ok(ReservationOutcome {
+        guard: OutputReservationGuard { id },
+        dev_active_or_starting,
+        other_build_in_flight,
+    })
 }
 
 async fn resolve_project_root() -> Result<String> {
@@ -749,18 +760,18 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
-    let (_reservation, dev_active_or_starting) =
-        reserve_output_paths(ReservationKind::Build, &effective.output_paths, true)
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let reservation = reserve_output_paths(ReservationKind::Build, &effective.output_paths, true)
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let _reservation_guard = reservation.guard;
 
-    if dev_active_or_starting {
+    if reservation.dev_active_or_starting || reservation.other_build_in_flight {
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path)
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
         }
-        // Coexistence mode: use an isolated ephemeral build container without a filesystem watcher
-        // so the live dev session remains completely uninterrupted.
+        // Coexistence / concurrent-build mode: use an isolated ephemeral container without a
+        // filesystem watcher so the live dev session or cached standalone compiler stays intact.
         let ephemeral_project = create_pack_project(project_root, &effective, false, false)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
@@ -839,9 +850,10 @@ pub async fn project_entrypoints_subscribe(
 
     // Reserve target outputs before stopping any active session so an overlapping in-flight
     // build() is rejected without tearing down a healthy existing dev() session.
-    let (dev_reservation, _) =
+    let dev_reservation =
         reserve_output_paths(ReservationKind::DevStarting, &effective.output_paths, false)
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?
+            .guard;
 
     // Release any previous dev session (and idle standalone build container when no build is in flight).
     stop_dev_project()

@@ -315,6 +315,17 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       await devSession.close();
     }
 
+    await Promise.all([
+      project.build({ config: makeConfig("dist-standalone-a", true) }),
+      project.build({ config: makeConfig("dist-standalone-b", true) }),
+    ]);
+    const hasStandaloneAStats =
+      (await project.readFile("dist-standalone-a/stats.json", "utf8")).length >
+      0;
+    const hasStandaloneBStats =
+      (await project.readFile("dist-standalone-b/stats.json", "utf8")).length >
+      0;
+
     return {
       relativeSiblingError,
       absoluteSiblingError,
@@ -328,6 +339,8 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       restartDevIntoInFlightBuildError,
       hasReleaseStats,
       devAfterBuildSucceeded,
+      hasStandaloneAStats,
+      hasStandaloneBStats,
     };
   });
 
@@ -357,6 +370,8 @@ test("output.clean and dev/build output isolation work against real OPFS", async
   );
   expect(result.hasReleaseStats).toBe(true);
   expect(result.devAfterBuildSucceeded).toBe(true);
+  expect(result.hasStandaloneAStats).toBe(true);
+  expect(result.hasStandaloneBStats).toBe(true);
 
   expect(consoleMessages.some((m) => /panic/i.test(m))).toBe(false);
   expect(pageErrors).toEqual([]);

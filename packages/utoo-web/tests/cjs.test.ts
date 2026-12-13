@@ -860,4 +860,37 @@ try {
     expect(req("./configB")).toEqual({ b: 20 });
     expect(req("./configA")).toBe(initialA);
   });
+
+  it("evicts mutable workspace helper closures when their lazily required workspace dependency changes", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/proxy.js",
+      `
+let cached;
+module.exports = () => {
+  if (cached === undefined) {
+    cached = require("./shared");
+  }
+  return cached;
+};
+`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("./proxy")();`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initial = req("./config");
+    testState.files.set("/project/shared.js", `module.exports = 2;`);
+    const refreshed = req("./config");
+
+    expect([initial, refreshed]).toEqual([1, 2]);
+  });
 });
