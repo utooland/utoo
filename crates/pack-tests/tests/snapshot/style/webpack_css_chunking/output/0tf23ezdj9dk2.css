@@ -1,0 +1,14 @@
+/* [project]/style/webpack_css_chunking/input/rare-ab.css [client] (css) */
+.rare-ab {
+  color: red;
+}
+
+/* [project]/style/webpack_css_chunking/input/mixed.css [client] (css) */
+.mixed {
+  color: green;
+}
+
+/* [project]/style/webpack_css_chunking/input/only-b.css [client] (css) */
+.only-b {
+  color: red;
+}
