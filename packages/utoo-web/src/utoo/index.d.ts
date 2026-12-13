@@ -11,8 +11,10 @@ export class BuildOptions {
     [Symbol.dispose](): void;
     constructor();
     config: any;
+    watchIgnored?: string[] | null;
     /**
-     * When true, drops the existing global project and creates a fresh instance.
+     * When true, drops the cached build compiler instance before building.
+     * Does not clean output files; use `config.output.clean` for that.
      */
     cleanup: boolean;
 }
@@ -115,7 +117,15 @@ export class Project {
      * This will watch for file changes and automatically rebuild.
      * Returns a RootTask that must be held by JS to keep the subscription active.
      */
-    static entrypointsSubscribe(config: any, callback: Function): Promise<RootTask>;
+    static entrypointsSubscribe(config: any, callback: Function, watch_ignored?: string[] | null): Promise<RootTask>;
+    /**
+     * Stop the active dev session without disposing the worker runtime.
+     */
+    static stopDev(): Promise<void>;
+    /**
+     * Update bundler config and/or watcher ignore rules for the active dev session.
+     */
+    static updateDevConfig(config: any, watch_ignored?: string[] | null): Promise<void>;
     /**
      * Create a tar.gz archive and return bytes (no file I/O)
      */

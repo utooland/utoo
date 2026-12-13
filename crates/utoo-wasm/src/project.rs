@@ -126,6 +126,7 @@ impl Project {
     pub async fn entrypoints_subscribe(
         config: JsValue,
         callback: js_sys::Function,
+        watch_ignored: Option<Vec<String>>,
     ) -> Result<RootTask, JsError> {
         let config_str = if config.is_undefined() || config.is_null() {
             None
@@ -134,7 +135,32 @@ impl Project {
                 .map_err(|e| JsError::new(&format!("invalid config: {e:?}")))?;
             Some(json_str.as_string().unwrap_or_default())
         };
-        pack::project_entrypoints_subscribe(config_str, callback).await
+        pack::project_entrypoints_subscribe(config_str, watch_ignored, callback).await
+    }
+
+    /// Stop the active dev session and release its watch/root tasks without tearing
+    /// down the worker runtime.
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = stopDev)]
+    pub async fn stop_dev() -> Result<(), JsError> {
+        pack::stop_dev_project().await.map_err(to_js_error)
+    }
+
+    /// Update bundler config and/or watcher ignore rules for the active dev session.
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = updateDevConfig)]
+    pub async fn update_dev_config(
+        config: JsValue,
+        watch_ignored: Option<Vec<String>>,
+    ) -> Result<(), JsError> {
+        let config_str = if config.is_undefined() || config.is_null() {
+            None
+        } else {
+            let json_str = js_sys::JSON::stringify(&config)
+                .map_err(|e| JsError::new(&format!("invalid config: {e:?}")))?;
+            Some(json_str.as_string().unwrap_or_default())
+        };
+        pack::update_dev_config(config_str, watch_ignored).await
     }
 
     /// Subscribe to HMR events for a specific identifier.

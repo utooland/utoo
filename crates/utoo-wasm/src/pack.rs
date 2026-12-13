@@ -6,14 +6,21 @@ use pack_api::{
         EntrypointsWithIssues,
     },
     hmr::{hmr_update_with_issues_operation, HmrUpdateWithIssues},
-    project::{ProjectContainer, ProjectOptions, WatchOptions},
+    project::{PartialProjectOptions, ProjectContainer, ProjectOptions, WatchOptions},
     turbo_tasks::UtooTurboTasks,
     utils::StyledStringSerialize,
 };
 use parking_lot::RwLock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
-use std::{ops::Deref, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    ops::Deref,
+    path::{Component, Path, PathBuf},
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{sync::mpsc::unbounded_channel, time::Instant};
 use turbo_rcstr::{rcstr, RcStr};
 use turbo_tasks::TaskId;
@@ -39,8 +46,10 @@ unsafe extern "C" {
     pub fn __wasm_call_ctors();
 }
 
-/// Global pack project instance
-static GLOBAL_PACK_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
+/// Global dev and build pack project instances are isolated so `build()` can run
+/// cleanly while a live `dev()` session remains active.
+static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
+static GLOBAL_BUILD_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 
 /// A root task handle that keeps the turbo-tasks subscription alive.
 /// This must be held by JS to keep the subscription active.
@@ -61,6 +70,9 @@ pub struct PackProject {
     pub turbo_tasks: UtooTurboTasks,
     pub container: ResolvedVc<ProjectContainer>,
     pub dev: bool,
+    pub output_path: PathBuf,
+    pub config_json: String,
+    pub watch_ignored: Vec<RcStr>,
 }
 
 /// Options for the build operation, exposed to JS with auto-generated typings.
@@ -70,7 +82,10 @@ pub struct BuildOptions {
     /// Optional bundler config (the content of `utoopack.json`).
     /// When provided, the config file is not read from disk.
     config: Option<JsValue>,
-    /// When true, drops the existing global project and creates a fresh instance.
+    /// Optional watcher ignore patterns (`watchOptions.ignored`).
+    watch_ignored: Option<Vec<String>>,
+    /// When true, drops the cached build compiler instance before building.
+    /// Does not clean output files; use `config.output.clean` for that.
     #[wasm_bindgen]
     pub cleanup: bool,
 }
@@ -94,6 +109,16 @@ impl BuildOptions {
         } else {
             self.config = Some(val);
         }
+    }
+
+    #[wasm_bindgen(getter, js_name = watchIgnored)]
+    pub fn watch_ignored(&self) -> Option<Vec<String>> {
+        self.watch_ignored.clone()
+    }
+
+    #[wasm_bindgen(setter, js_name = watchIgnored)]
+    pub fn set_watch_ignored(&mut self, val: Option<Vec<String>>) {
+        self.watch_ignored = val;
     }
 }
 
@@ -120,11 +145,7 @@ pub fn create_turbo_tasks() -> Result<UtooTurboTasks> {
     )))
 }
 
-pub async fn dispose_pack_project() -> Result<()> {
-    let Some(project) = GLOBAL_PACK_PROJECT.write().take() else {
-        return Ok(());
-    };
-
+async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
     // `stop_and_wait` performs synchronous parallel cleanup that expects a current Tokio handle.
     // Keep both shutdown and the final `PackProject` drop off the browser's local executor.
     runtime()
@@ -134,6 +155,26 @@ pub async fn dispose_pack_project() -> Result<()> {
         .await
         .context("failed to dispose pack project")?;
 
+    Ok(())
+}
+
+pub async fn stop_dev_project() -> Result<()> {
+    let Some(dev_project) = GLOBAL_DEV_PROJECT.write().take() else {
+        return Ok(());
+    };
+    shutdown_pack_project(dev_project).await
+}
+
+async fn stop_build_project() -> Result<()> {
+    let Some(build_project) = GLOBAL_BUILD_PROJECT.write().take() else {
+        return Ok(());
+    };
+    shutdown_pack_project(build_project).await
+}
+
+pub async fn dispose_pack_project() -> Result<()> {
+    stop_dev_project().await?;
+    stop_build_project().await?;
     Ok(())
 }
 
@@ -263,36 +304,58 @@ pub fn worker_created(worker_id: u32) {
     turbopack_node::worker_pool::web_worker::worker_created(worker_id);
 }
 
-/// Initialize or reinitialize the pack project with the given dev mode.
-///
-/// If `config` is `Some`, it is used directly as the bundler configuration
-/// (the JSON content that would normally come from `utoopack.json`).
-/// If `None`, the function reads `utoopack.json` from the project root,
-/// falling back to an empty `{}` when the file does not exist.
-pub async fn init_pack_project(config: Option<String>, dev: bool) -> Result<()> {
-    // Only reinitialize if the mode (build vs dev) has changed
-    if let Some(project) = &*GLOBAL_PACK_PROJECT.read() {
-        if project.dev == dev {
-            return Ok(());
+fn normalize_lexical_path(base: &Path, target: &str) -> PathBuf {
+    let joined = if target.starts_with('/') {
+        PathBuf::from(target)
+    } else {
+        base.join(target)
+    };
+    let mut normalized = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push("/"),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push("..");
+                }
+            }
+            Component::Normal(part) => normalized.push(part),
         }
     }
+    normalized
+}
 
-    dispose_pack_project().await?;
-
+async fn resolve_project_root() -> Result<String> {
     let cwd = crate::pm::with_project(|p| p.cwd().to_string_lossy().to_string());
-    let project_root = if cwd.starts_with('/') {
-        cwd
+    if cwd.starts_with('/') {
+        Ok(cwd)
     } else {
-        tokio_fs_ext::current_dir()?
+        Ok(tokio_fs_ext::current_dir()?
             .join(cwd)
             .to_string_lossy()
-            .to_string()
-    };
+            .to_string())
+    }
+}
 
+struct EffectivePackConfig {
+    config_json: String,
+    output_path: PathBuf,
+    output_clean: bool,
+    watch_ignored: Vec<RcStr>,
+}
+
+async fn load_effective_config(
+    project_root: &str,
+    config: Option<String>,
+    dev: bool,
+    extra_watch_ignored: Option<Vec<String>>,
+) -> Result<EffectivePackConfig> {
     let mut config: Value = if let Some(cfg) = config {
         serde_json::from_str(&cfg).context("Invalid JSON configuration provided")?
     } else {
-        let config_path = PathBuf::from(&project_root).join("utoopack.json");
+        let config_path = PathBuf::from(project_root).join("utoopack.json");
         if tokio_fs_ext::metadata(&config_path).await.is_ok() {
             let config_str = Fs::read_to_string(&config_path.to_string_lossy())
                 .await
@@ -304,6 +367,21 @@ pub async fn init_pack_project(config: Option<String>, dev: bool) -> Result<()> 
         }
     };
 
+    // Extract optional watchOptions before serializing to pack-core `Config`
+    // (which enforces `deny_unknown_fields`).
+    let mut config_ignored: Vec<String> = Vec::new();
+    if let Some(obj) = config.as_object_mut() {
+        if let Some(watch_opts) = obj.remove("watchOptions") {
+            if let Some(ignored_arr) = watch_opts.get("ignored").and_then(|v| v.as_array()) {
+                for item in ignored_arr {
+                    if let Some(s) = item.as_str() {
+                        config_ignored.push(s.to_string());
+                    }
+                }
+            }
+        }
+    }
+
     // Inject mode and HMR settings
     config["mode"] = json!(if dev { "development" } else { "production" });
     if dev {
@@ -313,15 +391,103 @@ pub async fn init_pack_project(config: Option<String>, dev: bool) -> Result<()> 
         config["devServer"]["hot"] = json!(true);
     }
 
+    let output_obj = config.get("output");
+    let raw_output_path = output_obj
+        .and_then(|o| o.get("path"))
+        .and_then(|p| p.as_str())
+        .unwrap_or("dist");
+    let output_clean = output_obj
+        .and_then(|o| o.get("clean"))
+        .and_then(|c| c.as_bool())
+        .unwrap_or(false);
+
+    let root_path = Path::new(project_root);
+    let output_path = normalize_lexical_path(root_path, raw_output_path);
+
+    let mut seen = HashSet::<String>::new();
+    let mut watch_ignored = Vec::<RcStr>::new();
+    let mut push_ignored = |entry: &str| {
+        let trimmed = entry.trim().trim_start_matches("./").trim_end_matches('/');
+        if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+            watch_ignored.push(RcStr::from(trimmed.to_string()));
+        }
+    };
+
+    push_ignored("node_modules");
+    push_ignored(".git");
+    if output_path != root_path {
+        if let Ok(rel_output) = output_path.strip_prefix(root_path) {
+            let rel_str = rel_output.to_string_lossy();
+            push_ignored(&rel_str);
+        }
+    }
+    for entry in config_ignored {
+        push_ignored(&entry);
+    }
+    if let Some(extra) = extra_watch_ignored {
+        for entry in extra {
+            push_ignored(&entry);
+        }
+    }
+
+    let config_json = serde_json::to_string(&config)?;
+    Ok(EffectivePackConfig {
+        config_json,
+        output_path,
+        output_clean,
+        watch_ignored,
+    })
+}
+
+async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()> {
+    if output_path == Path::new("/")
+        || output_path == project_root
+        || project_root.starts_with(output_path)
+    {
+        anyhow::bail!(
+            "Refusing to clean unsafe output directory: {}",
+            output_path.display()
+        );
+    }
+
+    let read_dir = match tokio_fs_ext::read_dir(output_path).await {
+        Ok(rd) => rd,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+
+    let entries = read_dir.collect::<std::io::Result<Vec<_>>>()?;
+    for entry in entries {
+        let entry_path = output_path.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            tokio_fs_ext::remove_dir_all(&entry_path).await?;
+        } else {
+            tokio_fs_ext::remove_file(&entry_path).await?;
+        }
+    }
+
+    Ok(())
+}
+
+async fn create_pack_project(
+    project_root: String,
+    effective: &EffectivePackConfig,
+    dev: bool,
+    watch_enable: bool,
+) -> Result<Arc<PackProject>> {
     let project_path: RcStr = project_root.into();
+    let config_json = effective.config_json.clone();
+    let watch_ignored = effective.watch_ignored.clone();
+    let output_path = effective.output_path.clone();
+
     let options = ProjectOptions {
         root_path: project_path.clone(),
         project_path: project_path.clone(),
-        config: serde_json::to_string(&config)?.into(),
-        build_id: project_path.clone(),
+        config: config_json.clone().into(),
+        build_id: project_path,
         watch: WatchOptions {
-            enable: true,
-            ignored: vec![],
+            enable: watch_enable,
+            ignored: watch_ignored.clone(),
             ..Default::default()
         },
         dev,
@@ -347,6 +513,9 @@ pub async fn init_pack_project(config: Option<String>, dev: bool) -> Result<()> 
             turbo_tasks,
             container,
             dev,
+            output_path,
+            config_json,
+            watch_ignored,
         })
     });
     let _operation = OperationGuard::track_tokio(&init_task);
@@ -354,36 +523,52 @@ pub async fn init_pack_project(config: Option<String>, dev: bool) -> Result<()> 
         .await
         .context("fail to initialize pack project")??;
 
-    *GLOBAL_PACK_PROJECT.write() = Some(Arc::new(pack_context));
+    Ok(Arc::new(pack_context))
+}
+
+async fn update_project_container(
+    existing: &PackProject,
+    effective: &EffectivePackConfig,
+    watch_enable: bool,
+) -> Result<()> {
+    let turbo_tasks = existing.turbo_tasks.clone();
+    let container = existing.container;
+    let partial = PartialProjectOptions {
+        root_path: None,
+        project_path: None,
+        config: Some(effective.config_json.clone().into()),
+        process_env: None,
+        watch: Some(WatchOptions {
+            enable: watch_enable,
+            ignored: effective.watch_ignored.clone(),
+            ..Default::default()
+        }),
+        build_id: None,
+        pack_path: None,
+    };
+    let update_task = runtime().spawn(async move {
+        turbo_tasks
+            .run(async move { container.update(partial).await })
+            .await?;
+        Ok::<(), anyhow::Error>(())
+    });
+    let _operation = OperationGuard::track_tokio(&update_task);
+    update_task
+        .await
+        .context("Failed to run container update task")??;
     Ok(())
 }
 
-/// Build operation.
-pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
+async fn run_entrypoints_build(
+    pack_project: Arc<PackProject>,
+) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
-
-    if options.cleanup {
-        tracing::info!("cleanup: disposing existing pack project");
-        dispose_pack_project()
-            .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    }
-
-    init_pack_project(options.config_string(), false)
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-
-    let pack_project = GLOBAL_PACK_PROJECT
-        .read()
-        .as_ref()
-        .cloned()
-        .ok_or_else(|| JsError::new("pack project not initialized"))?;
 
     let build_task = runtime().spawn(async move {
         let start = Instant::now();
         let turbo_tasks = pack_project.turbo_tasks.clone();
         let container = pack_project.container;
-        let (entrypoints, issues) = turbo_tasks
+        let (_entrypoints, issues) = turbo_tasks
             .run(async move {
                 let entrypoints_with_issues_op =
                     get_all_written_entrypoints_with_issues_operation(container);
@@ -431,26 +616,165 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         )
 }
 
+/// Build operation.
+pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
+    use wasm_bindgen::JsError;
+
+    let project_root = resolve_project_root()
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let effective = load_effective_config(
+        &project_root,
+        options.config_string(),
+        false,
+        options.watch_ignored.clone(),
+    )
+    .await
+    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    let active_dev = GLOBAL_DEV_PROJECT.read().as_ref().cloned();
+    if let Some(dev_project) = &active_dev {
+        if dev_project.output_path == effective.output_path {
+            return Err(JsError::new(
+                "Cannot run build() into the same output.path as an active dev() session. Use a distinct output.path for build() or close the dev session first.",
+            ));
+        }
+    }
+
+    if effective.output_clean {
+        clean_output_dir(Path::new(&project_root), &effective.output_path)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
+
+    if active_dev.is_some() {
+        // Coexistence mode: use an isolated ephemeral build container without a filesystem watcher
+        // so the live dev session remains completely uninterrupted.
+        let ephemeral_project = create_pack_project(project_root, &effective, false, false)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        let build_res = run_entrypoints_build(ephemeral_project.clone()).await;
+        if let Err(err) = shutdown_pack_project(ephemeral_project).await {
+            tracing::warn!("Failed to shut down ephemeral build container: {:?}", err);
+        }
+        return build_res;
+    }
+
+    if options.cleanup {
+        tracing::info!("cleanup: disposing cached build compiler instance");
+        stop_build_project()
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
+
+    let existing_build = GLOBAL_BUILD_PROJECT.read().as_ref().cloned();
+    let pack_project = match existing_build {
+        Some(existing)
+            if existing.config_json == effective.config_json
+                && existing.watch_ignored == effective.watch_ignored =>
+        {
+            existing
+        }
+        Some(existing) => {
+            update_project_container(&existing, &effective, true)
+                .await
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+            let updated = Arc::new(PackProject {
+                turbo_tasks: existing.turbo_tasks.clone(),
+                container: existing.container,
+                dev: false,
+                output_path: effective.output_path,
+                config_json: effective.config_json,
+                watch_ignored: effective.watch_ignored,
+            });
+            *GLOBAL_BUILD_PROJECT.write() = Some(updated.clone());
+            updated
+        }
+        None => {
+            let created = create_pack_project(project_root, &effective, false, true)
+                .await
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            *GLOBAL_BUILD_PROJECT.write() = Some(created.clone());
+            created
+        }
+    };
+
+    run_entrypoints_build(pack_project).await
+}
+
+/// Update bundler configuration and/or watcher ignore patterns for an active dev session.
+pub async fn update_dev_config(
+    config: Option<String>,
+    watch_ignored: Option<Vec<String>>,
+) -> std::result::Result<(), wasm_bindgen::JsError> {
+    use wasm_bindgen::JsError;
+
+    let existing = GLOBAL_DEV_PROJECT
+        .read()
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| JsError::new("No active dev session to update"))?;
+
+    let project_root = resolve_project_root()
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let effective = load_effective_config(&project_root, config, true, watch_ignored)
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    update_project_container(&existing, &effective, true)
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    let updated = Arc::new(PackProject {
+        turbo_tasks: existing.turbo_tasks.clone(),
+        container: existing.container,
+        dev: true,
+        output_path: effective.output_path,
+        config_json: effective.config_json,
+        watch_ignored: effective.watch_ignored,
+    });
+    *GLOBAL_DEV_PROJECT.write() = Some(updated);
+    Ok(())
+}
+
 /// Subscribe to entrypoints changes.
 /// This will watch for file changes and automatically rebuild, calling the callback with results.
 /// Should be used for dev mode instead of manually calling build after file saves.
 /// Returns a RootTask that must be held by JS to keep the subscription active.
 pub async fn project_entrypoints_subscribe(
     config: Option<String>,
+    watch_ignored: Option<Vec<String>>,
     callback: js_sys::Function,
 ) -> Result<RootTask, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
-    // First initialize the project in dev mode
-    init_pack_project(config, true)
+    // Release any previous dev session or cached standalone build container before starting dev.
+    stop_dev_project()
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    stop_build_project()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
 
-    let pack_project = GLOBAL_PACK_PROJECT
-        .read()
-        .as_ref()
-        .cloned()
-        .ok_or_else(|| JsError::new("pack project not initialized"))?;
+    let project_root = resolve_project_root()
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let effective = load_effective_config(&project_root, config, true, watch_ignored)
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    if effective.output_clean {
+        clean_output_dir(Path::new(&project_root), &effective.output_path)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
+
+    let pack_project = create_pack_project(project_root, &effective, true, true)
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    *GLOBAL_DEV_PROJECT.write() = Some(pack_project.clone());
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
@@ -521,7 +845,12 @@ pub async fn project_entrypoints_subscribe(
 /// Should be called after receiving entrypoints from entrypointsSubscribe callback.
 pub fn project_write_all_to_disk(callback: js_sys::Function) {
     wasm_bindgen_futures::spawn_local(async move {
-        let pack_project = match GLOBAL_PACK_PROJECT.read().as_ref().cloned() {
+        let pack_project = match GLOBAL_DEV_PROJECT
+            .read()
+            .as_ref()
+            .cloned()
+            .or_else(|| GLOBAL_BUILD_PROJECT.read().as_ref().cloned())
+        {
             Some(p) => p,
             None => {
                 tracing::warn!("writeAllToDisk: pack project not initialized");
@@ -591,11 +920,11 @@ pub async fn project_hmr_events(
 
     let identifier: RcStr = identifier.into();
 
-    let pack_project = GLOBAL_PACK_PROJECT
+    let pack_project = GLOBAL_DEV_PROJECT
         .read()
         .as_ref()
         .cloned()
-        .ok_or_else(|| JsError::new("pack project not initialized"))?;
+        .ok_or_else(|| JsError::new("dev pack project not initialized"))?;
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
@@ -711,7 +1040,12 @@ pub async fn project_hmr_events(
 /// The callback receives { updateType: "start" | "end", value?: { duration: number, tasks: number } }
 pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) {
     wasm_bindgen_futures::spawn_local(async move {
-        let pack_project = match GLOBAL_PACK_PROJECT.read().as_ref().cloned() {
+        let pack_project = match GLOBAL_DEV_PROJECT
+            .read()
+            .as_ref()
+            .cloned()
+            .or_else(|| GLOBAL_BUILD_PROJECT.read().as_ref().cloned())
+        {
             Some(p) => p,
             None => {
                 tracing::warn!("updateInfoSubscribe: pack project not initialized");
@@ -722,15 +1056,31 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
         let turbo_tasks = pack_project.turbo_tasks.clone();
 
         loop {
+            let still_active = GLOBAL_DEV_PROJECT
+                .read()
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks))
+                || GLOBAL_BUILD_PROJECT
+                    .read()
+                    .as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks));
+            if !still_active {
+                break;
+            }
+
             // Wait for update info
             let turbo_tasks_clone = turbo_tasks.clone();
-            let update_info = runtime()
+            let update_info = match runtime()
                 .spawn(async move {
                     turbo_tasks_clone
                         .aggregated_update_info(Duration::ZERO, Duration::ZERO)
                         .await
                 })
-                .await;
+                .await
+            {
+                Ok(info) => info,
+                Err(_) => break,
+            };
 
             // Emit start event
             let start_json = serde_json::json!({
@@ -745,8 +1095,8 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
 
             // Get or wait for update info
             let update_info = match update_info {
-                Ok(Some(info)) => info,
-                _ => {
+                Some(info) => info,
+                None => {
                     let turbo_tasks_clone = turbo_tasks.clone();
                     let aggregation_ms = aggregation_ms;
                     match runtime()
@@ -762,7 +1112,7 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
                         Ok(info) => info,
                         Err(e) => {
                             tracing::error!("updateInfoSubscribe wait error: {:?}", e);
-                            continue;
+                            break;
                         }
                     }
                 }
