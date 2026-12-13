@@ -178,7 +178,11 @@ const recordWorkspaceDependency = (
   childId: string,
   importMaps: Record<string, string>,
 ): void => {
-  if (!parentId || parentId === childId || isImmutableModule(childId, importMaps)) {
+  if (
+    !parentId ||
+    parentId === childId ||
+    isImmutableModule(childId, importMaps)
+  ) {
     return;
   }
   let deps = workspaceModuleDeps.get(parentId);
@@ -218,6 +222,27 @@ const isWorkspaceModuleStale = (
   return false;
 };
 
+const collectReverseDependents = (seeds: Iterable<string>): Set<string> => {
+  const result = new Set<string>();
+  const stack: string[] = [];
+  for (const seed of seeds) {
+    if (!result.has(seed)) {
+      result.add(seed);
+      stack.push(seed);
+    }
+  }
+  while (stack.length > 0) {
+    const target = stack.pop()!;
+    for (const [parentId, deps] of workspaceModuleDeps.entries()) {
+      if (deps.has(target) && !result.has(parentId)) {
+        result.add(parentId);
+        stack.push(parentId);
+      }
+    }
+  }
+  return result;
+};
+
 const evictStaleWorkspaceTree = (rootId: string): void => {
   const reachable = new Set<string>();
   const stack = [rootId];
@@ -237,9 +262,10 @@ const evictStaleWorkspaceTree = (rootId: string): void => {
     }
   }
 
-  // Evaluate staleness across the full subgraph before evicting any node so
-  // dependency edges remain intact while checking transitive dependents.
-  const toEvict = [...reachable].filter((id) => isWorkspaceModuleStale(id));
+  // Evaluate staleness and expand to all cached reverse dependents (e.g. sibling
+  // configs sharing the modified helper) before evicting any entries.
+  const staleSeeds = [...reachable].filter((id) => isWorkspaceModuleStale(id));
+  const toEvict = collectReverseDependents(staleSeeds);
   for (const id of toEvict) {
     delete installedModules[id];
   }
@@ -470,9 +496,22 @@ const loadModule = (
   }
 
   if (moduleCode) {
+    const existing = installedModules[moduleId];
+    const shouldReuse =
+      existing &&
+      (isImmutableModule(moduleId, importMaps) ||
+        !existing.loaded ||
+        !isWorkspaceModuleStale(moduleId));
+
+    if (existing && !shouldReuse) {
+      evictStaleWorkspaceTree(moduleId);
+    }
+
     resolutionCache[`${context}:${id}`] = moduleId;
     recordWorkspaceDependency(parentId, moduleId, importMaps);
     if (resolveOnly) return moduleId;
+    if (shouldReuse) return existing.exports;
+
     return executeModule(
       moduleId,
       moduleCode,

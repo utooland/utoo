@@ -327,6 +327,10 @@ fn normalize_lexical_path(base: &Path, target: &str) -> PathBuf {
     normalized
 }
 
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a == b || a.starts_with(b) || b.starts_with(a)
+}
+
 async fn resolve_project_root() -> Result<String> {
     let cwd = crate::pm::with_project(|p| p.cwd().to_string_lossy().to_string());
     if cwd.starts_with('/') {
@@ -601,9 +605,9 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
 
     let active_dev = GLOBAL_DEV_PROJECT.read().as_ref().cloned();
     if let Some(dev_project) = &active_dev {
-        if dev_project.output_path == effective.output_path {
+        if paths_overlap(&dev_project.output_path, &effective.output_path) {
             return Err(JsError::new(
-                "Cannot run build() into the same output.path as an active dev() session. Use a distinct output.path for build() or close the dev session first.",
+                "Cannot run build() into an output.path equal to or overlapping with an active dev() session. Use a non-overlapping output.path for build() or close the dev session first.",
             ));
         }
     }

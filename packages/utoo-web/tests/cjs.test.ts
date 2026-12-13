@@ -558,4 +558,52 @@ module.exports = globalThis.__counterRuns;
     );
     expect(req("stable-pkg")).toBe("v1");
   });
+
+  it("invalidates all sibling configs sharing a modified workspace helper", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/configA.js",
+      `module.exports = require("./shared");`,
+    );
+    testState.files.set(
+      "/project/configB.js",
+      `module.exports = require("./shared");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect([req("./configA"), req("./configB")]).toEqual([1, 1]);
+
+    testState.files.set("/project/shared.js", `module.exports = 2;`);
+    expect([req("./configA"), req("./configB")]).toEqual([2, 2]);
+  });
+
+  it("checks staleness using the final resolved extension filename on resolution-cache misses", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { version: 1 };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toEqual({ version: 1 });
+
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { version: 2 };`,
+    );
+
+    const subReq = (globalThis as any).createRequire("/project/sub/issuer.js");
+    expect(subReq("../config")).toEqual({ version: 2 });
+  });
 });

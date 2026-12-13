@@ -332,6 +332,7 @@ export class Project implements ProjectEndpoint {
 
     let closed = false;
     let remoteSessionId: number | undefined;
+    let startPromise: Promise<{ sessionId: number } | undefined> | undefined;
     let closePromise: Promise<void> | undefined;
     let removeAbortListener: (() => void) | undefined;
 
@@ -357,28 +358,36 @@ export class Project implements ProjectEndpoint {
       hmrServer.close();
     };
 
-    const closeSession = async (): Promise<void> => {
+    const closeSession = (): Promise<void> => {
       if (closePromise) {
         return closePromise;
       }
-      const hadSession = remoteSessionId !== undefined;
-      const targetId = remoteSessionId;
       markClosedLocally();
       if (this.#activeDevSession === controller) {
         this.#activeDevSession = undefined;
       }
-      if (!hadSession || this.#disposed) {
-        closePromise = Promise.resolve();
-        return closePromise;
-      }
-      closePromise = this.#raceDisposal(this.remote.stopDev(targetId)).catch(
-        (err) => {
+      closePromise = (async () => {
+        let targetId = remoteSessionId;
+        if (targetId === undefined && startPromise) {
+          try {
+            const started = await startPromise;
+            targetId = started?.sessionId ?? 0;
+          } catch {
+            return;
+          }
+        }
+        if (targetId === undefined || this.#disposed) {
+          return;
+        }
+        try {
+          await this.#raceDisposal(this.remote.stopDev(targetId));
+        } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") {
             return;
           }
           throw err;
-        },
-      );
+        }
+      })();
       return closePromise;
     };
 
@@ -409,12 +418,17 @@ export class Project implements ProjectEndpoint {
       : undefined;
 
     try {
-      const started = await this.#raceDisposal(
-        this.remote.dev(options?.config, onUpdateCallback, options?.watchOptions),
+      startPromise = this.#raceDisposal(
+        this.remote.dev(
+          options?.config,
+          onUpdateCallback,
+          options?.watchOptions,
+        ),
       );
+      const started = await startPromise;
       remoteSessionId = started?.sessionId ?? 0;
 
-      if (options?.signal?.aborted && !closed) {
+      if (options?.signal?.aborted || closed) {
         await closeSession();
         throw createAbortError();
       }

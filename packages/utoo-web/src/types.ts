@@ -139,7 +139,10 @@ export interface BuildCallOptions {
 
 export interface DevSession {
   readonly closed: boolean;
-  connectHmrIframe(iframe: HTMLIFrameElement, origin?: string): HmrClient | null;
+  connectHmrIframe(
+    iframe: HTMLIFrameElement,
+    origin?: string,
+  ): HmrClient | null;
   hmrSubscribe(
     identifier: string,
     callback: (update: unknown) => void,
@@ -153,9 +156,7 @@ export interface ProjectEndpoint {
   install: (packageLock: string, options?: InstallOptions) => Promise<void>;
   build: (options?: BuildCallOptions) => Promise<BuildOutput>;
   /** Start dev mode with file watching. onUpdate is called on each rebuild. */
-  dev: (
-    options?: DevOptions,
-  ) => Promise<DevSession> | Promise<void> | void;
+  dev: (options?: DevOptions) => Promise<DevSession> | Promise<void> | void;
   /**
    * Subscribe to HMR events for a specific identifier.
    * Returns a Promise that resolves when the subscription is set up.

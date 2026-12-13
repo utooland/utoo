@@ -15,6 +15,11 @@ class MockWorker extends EventTarget {
   static depsCalls: Array<unknown> = [];
   static buildImpl: (options: unknown) => Promise<unknown> = () =>
     new Promise<void>(() => {});
+  static devImpl?: (
+    config: unknown,
+    onUpdate: unknown,
+    watchOptions: unknown,
+  ) => Promise<{ sessionId: number }>;
   static nextSessionId = 0;
 
   readonly messages: unknown[] = [];
@@ -48,6 +53,9 @@ class MockWorker extends EventTarget {
             watchOptions: unknown,
           ) => {
             MockWorker.devCalls.push({ config, onUpdate, watchOptions });
+            if (MockWorker.devImpl) {
+              return MockWorker.devImpl(config, onUpdate, watchOptions);
+            }
             return { sessionId: ++MockWorker.nextSessionId };
           },
           stopDev: async (sessionId?: number) => {
@@ -84,6 +92,7 @@ beforeEach(() => {
   MockWorker.buildCalls = [];
   MockWorker.depsCalls = [];
   MockWorker.buildImpl = () => new Promise<void>(() => {});
+  MockWorker.devImpl = undefined;
   MockWorker.nextSessionId = 0;
   vi.stubGlobal("Worker", MockWorker);
   vi.stubGlobal("window", new EventTarget());
@@ -217,6 +226,24 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
     controller.abort();
     await vi.waitFor(() => expect(MockWorker.stopDevCalls).toEqual([1]));
     expect(session.closed).toBe(true);
+  });
+
+  it("stops the remote dev session and rejects when AbortSignal aborts during startup", async () => {
+    let resolveStart!: (value: { sessionId: number }) => void;
+    MockWorker.devImpl = () =>
+      new Promise<{ sessionId: number }>((resolve) => {
+        resolveStart = resolve;
+      });
+    project = createProject();
+    const controller = new AbortController();
+    const pendingDev = project.dev({ signal: controller.signal });
+
+    await vi.waitFor(() => expect(resolveStart).toBeDefined());
+    controller.abort();
+    resolveStart({ sessionId: 42 });
+
+    await expect(pendingDev).rejects.toMatchObject({ name: "AbortError" });
+    expect(MockWorker.stopDevCalls).toEqual([42]);
   });
 
   it("allows build() with watchOptions while a DevSession remains active", async () => {
