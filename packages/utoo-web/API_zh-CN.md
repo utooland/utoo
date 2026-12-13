@@ -284,6 +284,7 @@ await currentProject.build();
 
 * `registry` (string, 可选): 用于获取包元数据的 npm registry URL。默认为 `https://registry.npmmirror.com`。你可以使用任何与 npm 兼容的 registry，包括私有 registry。
 * `concurrency` (number, 可选): 获取包元数据的最大并发网络请求数。默认为 `20`。
+* `packageJson` (string, 可选): 内存态的 `package.json` JSON 字符串；传入后将直接基于该内容解析依赖，不会读取或修改磁盘上的工作区 `package.json`。
 
 **返回值：** `Promise<string>` - 表示解析后的依赖 lock 文件的 JSON 字符串，与 `package-lock.json` 格式兼容。
 
@@ -324,8 +325,11 @@ const lockFile = await project.deps({
 
 **选项:**
 
-* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。完整类型定义参见 `@utoo/pack-shared`。
-* `cleanup` (boolean, 可选): 当为 `true` 时，会销毁现有的全局项目实例并创建新实例，丢弃所有缓存的 turbo-tasks 状态。默认为 `false`。
+* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。如需在输出前清空输出目录，请配置 `config.output.clean: true`。
+* `cleanup` (boolean, 可选): 当为 `true` 时，重置缓存的独立构建编译器实例（**不会**清空 `output.path` 目录内容；输出目录清理请使用 `config.output.clean`）。默认为 `false`。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 文件监听器额外忽略的工作区相对路径（默认已包含 `node_modules`、`.git` 及归一化后的 `output.path`）。
+
+> **与 `dev()` 共存**：只要 `build()` 使用**不同于当前活跃 `dev()` 会话的 `output.path`**，即可在 `dev()` 实时预览不断流的情况下并发执行 `project.build()`；若两者指向同一 `output.path`，`build()` 会显式报错。
 
 * 返回: `Promise<BuildOutput>` - Promise 会在构建完成时解析，返回包含 issues 和 diagnostics 的构建输出。
 
@@ -351,34 +355,55 @@ await project.build({ cleanup: true });
 
 #### `project.dev(options?)`
 
-启动开发模式，支持文件监听和热模块替换（HMR）。与 `build()` 不同，`dev()` 会持续监听文件变化并自动触发增量构建。
+启动开发模式，支持文件监听和热模块替换（HMR）。与 `build()` 不同，`dev()` 会持续监听文件变化并自动触发增量构建。当配置了 `config.output.clean: true` 时，仅在首次冷启动时清理输出目录，增量 HMR 更新不会清空目录。
 
 **选项:**
 
 * `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。
 * `onUpdate` (function, 可选): 当构建完成时的回调函数，接收构建结果（包含 issues 和 diagnostics）。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 额外忽略监听的工作区相对路径（默认始终忽略 `node_modules`、`.git` 及归一化后的 `output.path`）。
+* `signal` (`AbortSignal`, 可选): 传入后，当 signal 触发 abort 时会自动关闭返回的 `DevSession`。
+
+**返回值：** `Promise<DevSession>` - 活跃开发会话的句柄：
+* `session.closed`: 会话是否已关闭。
+* `session.connectHmrIframe(iframe, origin?)`: 将预览 iframe 连接到当前会话的 `HmrServer`。
+* `session.hmrSubscribe(identifier, callback)`: 订阅指定资源的 HMR 更新。
+* `session.updateConfig(config, options?)`: 在不销毁 Worker 的前提下热更新 dev 配置（及可选的 `watchOptions`）。
+* `session.close()` / `session[Symbol.asyncDispose]()`: 幂等停止当前 dev 监听并释放对应 root tasks，不销毁底层 Worker 运行时。
 
 **示例:**
 
 ```typescript
-// 带回调的开发模式
-project.dev({
+const controller = new AbortController();
+
+// 启动开发会话并获取 DevSession 句柄
+const session = await project.dev({
+  config: {
+    entry: [{ import: "./src/index.tsx", name: "main" }],
+    output: { path: "dist-dev", clean: true },
+  },
+  watchOptions: {
+    ignored: [".cache"],
+  },
+  signal: controller.signal,
   onUpdate: (result) => {
     console.log('构建完成', result.issues);
   },
 });
 
-// 带内联配置的开发模式
-project.dev({
-  config: {
-    entry: [{ import: "./src/index.tsx", name: "main" }],
-    output: { path: "dist" },
-  },
-  onUpdate: (result) => {
-    console.log('构建完成', result.issues);
-  },
+// 无需重启 Worker 原地更新配置
+await session.updateConfig({
+  entry: [{ import: "./src/index.tsx", name: "main" }],
+  output: { path: "dist-dev" },
 });
+
+// 优雅停止当前 dev 会话
+await session.close();
 ```
+
+#### `project.stopDev()`
+
+停止当前活跃的 `dev()` 会话（若存在）并释放对应 root tasks，同时保留共享的 Worker/WASM 运行时。等价于调用当前活跃 `DevSession` 的 `close()`。
 
 #### `project.updateInfoSubscribe(aggregationMs, callback)`
 

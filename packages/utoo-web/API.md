@@ -284,6 +284,7 @@ Resolves dependencies from the project's `package.json` and generates a lock fil
 
 * `registry` (string, optional): The npm registry URL to use for fetching package metadata. Defaults to `https://registry.npmmirror.com`. You can use any npm-compatible registry, including private registries.
 * `concurrency` (number, optional): Maximum number of concurrent network requests for fetching package metadata. Defaults to `20`.
+* `packageJson` (string, optional): An in-memory `package.json` JSON string to resolve dependencies from directly without reading or mutating the workspace `package.json` on disk.
 
 **Returns:** `Promise<string>` - A JSON string representing the resolved dependency lock file, compatible with `package-lock.json` format.
 
@@ -324,8 +325,11 @@ Triggers the build process in the thread worker.
 
 **Options:**
 
-* `config` (`ConfigComplete`, optional): The bundler configuration object. When provided, the `utoopack.json` file is not read from disk. See `@utoo/pack-shared` for the full type definition.
-* `cleanup` (boolean, optional): When `true`, drops the existing global project and creates a fresh instance, discarding all cached turbo-tasks state. Defaults to `false`.
+* `config` (`ConfigComplete`, optional): The bundler configuration object. When provided, the `utoopack.json` file is not read from disk. Use `config.output.clean: true` to empty the output directory before emitting files.
+* `cleanup` (boolean, optional): When `true`, resets the cached standalone build compiler instance before building (does not delete files in `output.path`; use `config.output.clean` for output directory cleanup). Defaults to `false`.
+* `watchOptions` (`{ ignored?: string[] }`, optional): Additional workspace-relative paths to ignore in the file watcher (defaults include `node_modules`, `.git`, and the normalized `output.path`).
+
+> **Coexistence with `dev()`**: `project.build()` can run while an active `project.dev()` session is running without interrupting HMR or file watching, provided `build()` targets a **different `output.path`** than the active `dev()` session. Attempting to `build()` into the same `output.path` while `dev()` is active throws an error.
 
 * Returns: `Promise<BuildOutput>` - The promise resolves with the build output including issues and diagnostics.
 
@@ -351,34 +355,55 @@ await project.build({ cleanup: true });
 
 #### `project.dev(options?)`
 
-Starts development mode with file watching and Hot Module Replacement (HMR). Unlike `build()`, `dev()` continuously watches for file changes and automatically triggers incremental builds.
+Starts development mode with file watching and Hot Module Replacement (HMR). Unlike `build()`, `dev()` continuously watches for file changes and automatically triggers incremental builds. If `config.output.clean` is `true`, the output directory is cleaned once on initial dev startup (not on incremental HMR updates).
 
 **Options:**
 
 * `config` (`ConfigComplete`, optional): The bundler configuration object. When provided, the `utoopack.json` file is not read from disk.
 * `onUpdate` (function, optional): Callback when a build completes, receives the build result (including issues and diagnostics).
+* `watchOptions` (`{ ignored?: string[] }`, optional): Additional workspace-relative paths to ignore when watching files (always ignores `node_modules`, `.git`, and the normalized `output.path`).
+* `signal` (`AbortSignal`, optional): Aborting the signal automatically closes the returned `DevSession`.
+
+**Returns:** `Promise<DevSession>` - A session handle for the active dev loop:
+* `session.closed`: Boolean indicating whether the session has been closed.
+* `session.connectHmrIframe(iframe, origin?)`: Connects a preview iframe to this session's `HmrServer`.
+* `session.hmrSubscribe(identifier, callback)`: Subscribes to HMR update messages for a specific resource.
+* `session.updateConfig(config, options?)`: Updates the dev bundler configuration (and optional `watchOptions`) in place without recreating the worker.
+* `session.close()` / `session[Symbol.asyncDispose]()`: Stops file watching and disposes the dev root tasks idempotently without tearing down the worker runtime.
 
 **Example:**
 
 ```typescript
-// Dev mode with callback
-project.dev({
+const controller = new AbortController();
+
+// Dev mode with DevSession handle
+const session = await project.dev({
+  config: {
+    entry: [{ import: "./src/index.tsx", name: "main" }],
+    output: { path: "dist-dev", clean: true },
+  },
+  watchOptions: {
+    ignored: [".cache"],
+  },
+  signal: controller.signal,
   onUpdate: (result) => {
     console.log('Build completed', result.issues);
   },
 });
 
-// Dev mode with inline config
-project.dev({
-  config: {
-    entry: [{ import: "./src/index.tsx", name: "main" }],
-    output: { path: "dist" },
-  },
-  onUpdate: (result) => {
-    console.log('Build completed', result.issues);
-  },
+// Update config without restarting worker
+await session.updateConfig({
+  entry: [{ import: "./src/index.tsx", name: "main" }],
+  output: { path: "dist-dev" },
 });
+
+// Stop dev mode cleanly
+await session.close();
 ```
+
+#### `project.stopDev()`
+
+Stops the active dev session (if any) and releases its root tasks without terminating the shared Worker/WASM runtime. Equivalent to calling `session.close()` on the active `DevSession`.
 
 #### `project.updateInfoSubscribe(aggregationMs, callback)`
 
