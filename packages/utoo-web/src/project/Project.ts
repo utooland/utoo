@@ -8,8 +8,11 @@ import { HmrClient, HmrServer } from "../hmr";
 import { WorkerMessageType } from "../message";
 import { installServiceWorker } from "../serviceWorker/install";
 import {
+  BuildCallOptions,
   BuildOutput,
   DepsOptions,
+  DevOptions,
+  DevSession,
   Dirent,
   InstallOptions,
   PackFile,
@@ -19,6 +22,7 @@ import {
   RawStats,
   ServiceWorkerOptions,
   Stats,
+  WatchOptionsConfig,
 } from "../types";
 import { createWorkerFromDataUri } from "../workers/inline";
 import { checkCompatibility } from "./checkCompatibility";
@@ -112,6 +116,11 @@ export class Project implements ProjectEndpoint {
 
   #disposePromise?: Promise<void>;
 
+  #activeDevSession?: {
+    markClosedLocally: () => void;
+    close: () => Promise<void>;
+  };
+
   public readonly cwd: string;
 
   public readonly serviceWorkerOptions?: ServiceWorkerOptions;
@@ -120,11 +129,22 @@ export class Project implements ProjectEndpoint {
   private hmrServer?: HmrServer;
 
   private remote: comlink.Remote<
-    ProjectEndpoint & {
+    Omit<ProjectEndpoint, "dev" | "stopDev"> & {
       mount: (
         opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">,
       ) => Promise<void>;
       dispose: () => Promise<void>;
+      dev: (
+        config?: ConfigComplete,
+        onUpdate?: (result: BuildOutput) => void,
+        watchOptions?: WatchOptionsConfig,
+      ) => Promise<{ sessionId: number } | undefined>;
+      stopDev: (sessionId?: number) => Promise<void>;
+      updateDevConfig: (
+        sessionId: number,
+        config?: ConfigComplete,
+        watchOptions?: WatchOptionsConfig,
+      ) => Promise<void>;
     }
   >;
 
@@ -213,6 +233,8 @@ export class Project implements ProjectEndpoint {
 
     this.#disposed = true;
     this.#disposeController.abort();
+    this.#activeDevSession?.markClosedLocally();
+    this.#activeDevSession = undefined;
     this.hmrServer?.close();
     this.hmrServer = undefined;
   }
@@ -290,45 +312,176 @@ export class Project implements ProjectEndpoint {
     return await this.#call(() => this.remote.install(packageLock, options));
   }
 
-  public async build(options?: {
-    config?: ConfigComplete;
-    cleanup?: boolean;
-  }): Promise<BuildOutput> {
+  public async build(options?: BuildCallOptions): Promise<BuildOutput> {
     const res = await this.#call(() => this.remote.build(options));
     handleIssues(res.issues, false, false);
     return res;
   }
 
-  public async dev(options?: {
-    config?: ConfigComplete;
-    onUpdate?: (result: BuildOutput) => void;
-  }): Promise<void> {
+  public async dev(options?: DevOptions): Promise<DevSession> {
+    if (options?.signal?.aborted) {
+      throw createAbortError();
+    }
+
     await this.#raceDisposal(this.#mount);
     this.#throwIfDisposed();
 
-    // Create HmrServer lazily on first dev() call
-    if (!this.hmrServer) {
-      this.hmrServer = new HmrServer({
-        onSubscribe: async (path, client) => {
-          await this.hmrSubscribe(path, (update) => {
-            this.hmrServer!.sendUpdate(path, update as any);
-          });
-        },
-      });
+    if (options?.signal?.aborted) {
+      throw createAbortError();
     }
 
-    // Pass config and onUpdate as separate top-level args for Comlink serialization
-    await this.#raceDisposal(
-      (this.remote.dev as any)(
-        options?.config,
-        options?.onUpdate
-          ? comlink.proxy((result: BuildOutput) => {
-              handleIssues(result.issues, false, false);
-              options.onUpdate!(result);
-            })
-          : undefined,
-      ),
-    );
+    if (this.#activeDevSession) {
+      await this.#activeDevSession.close();
+      this.#throwIfDisposed();
+    }
+
+    let closed = false;
+    let remoteSessionId: number | undefined;
+    let closePromise: Promise<void> | undefined;
+    let removeAbortListener: (() => void) | undefined;
+
+    const hmrServer = new HmrServer({
+      onSubscribe: async (path) => {
+        await this.hmrSubscribe(path, (update) => {
+          hmrServer.sendUpdate(path, update as any);
+        });
+      },
+    });
+    this.hmrServer = hmrServer;
+
+    const markClosedLocally = () => {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      removeAbortListener?.();
+      removeAbortListener = undefined;
+      if (this.hmrServer === hmrServer) {
+        this.hmrServer = undefined;
+      }
+      hmrServer.close();
+    };
+
+    const closeSession = async (): Promise<void> => {
+      if (closePromise) {
+        return closePromise;
+      }
+      const hadSession = remoteSessionId !== undefined;
+      const targetId = remoteSessionId;
+      markClosedLocally();
+      if (this.#activeDevSession === controller) {
+        this.#activeDevSession = undefined;
+      }
+      if (!hadSession || this.#disposed) {
+        closePromise = Promise.resolve();
+        return closePromise;
+      }
+      closePromise = this.#raceDisposal(this.remote.stopDev(targetId)).catch(
+        (err) => {
+          if (err instanceof DOMException && err.name === "AbortError") {
+            return;
+          }
+          throw err;
+        },
+      );
+      return closePromise;
+    };
+
+    const controller = {
+      markClosedLocally,
+      close: closeSession,
+    };
+    this.#activeDevSession = controller;
+
+    if (options?.signal) {
+      const onAbort = () => {
+        void closeSession();
+      };
+      options.signal.addEventListener("abort", onAbort, { once: true });
+      removeAbortListener = () => {
+        options.signal?.removeEventListener("abort", onAbort);
+      };
+    }
+
+    const onUpdateCallback = options?.onUpdate
+      ? comlink.proxy((result: BuildOutput) => {
+          if (closed) {
+            return;
+          }
+          handleIssues(result.issues, false, false);
+          options.onUpdate!(result);
+        })
+      : undefined;
+
+    try {
+      const started = await this.#raceDisposal(
+        this.remote.dev(options?.config, onUpdateCallback, options?.watchOptions),
+      );
+      remoteSessionId = started?.sessionId ?? 0;
+
+      if (options?.signal?.aborted && !closed) {
+        await closeSession();
+        throw createAbortError();
+      }
+    } catch (error) {
+      markClosedLocally();
+      if (this.#activeDevSession === controller) {
+        this.#activeDevSession = undefined;
+      }
+      throw error;
+    }
+
+    const session: DevSession = {
+      get closed() {
+        return closed;
+      },
+      connectHmrIframe: (iframe: HTMLIFrameElement, origin?: string) => {
+        this.#throwIfDisposed();
+        if (closed) {
+          return null;
+        }
+        return hmrServer.connectIframe(iframe, origin);
+      },
+      hmrSubscribe: async (
+        identifier: string,
+        callback: (update: unknown) => void,
+      ) => {
+        if (closed) {
+          throw new Error("DevSession is closed");
+        }
+        await this.hmrSubscribe(identifier, callback);
+      },
+      updateConfig: async (
+        config: ConfigComplete,
+        updateOptions?: { watchOptions?: WatchOptionsConfig },
+      ) => {
+        this.#throwIfDisposed();
+        if (closed) {
+          throw new Error("DevSession is closed");
+        }
+        await this.#raceDisposal(
+          this.remote.updateDevConfig(
+            remoteSessionId!,
+            config,
+            updateOptions?.watchOptions,
+          ),
+        );
+      },
+      close: closeSession,
+      [Symbol.asyncDispose]: closeSession,
+    };
+
+    return session;
+  }
+
+  public async stopDev(): Promise<void> {
+    if (this.#activeDevSession) {
+      await this.#activeDevSession.close();
+      return;
+    }
+    if (!this.#disposed) {
+      await this.#raceDisposal(this.remote.stopDev());
+    }
   }
 
   public async hmrSubscribe(

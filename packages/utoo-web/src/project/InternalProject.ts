@@ -1,5 +1,7 @@
 import { type ConfigComplete, type UpdateMessage } from "@utoo/pack-shared";
+import * as comlink from "comlink";
 import {
+  BuildCallOptions,
   DepsOptions,
   InstallOptions,
   PackFile,
@@ -8,6 +10,7 @@ import {
   RawDirent,
   RawStats,
   Stats,
+  WatchOptionsConfig,
 } from "../types";
 import initWasm, {
   BuildOptions,
@@ -31,6 +34,25 @@ class InternalEndpoint implements ProjectEndpoint {
   private rootTask?: RootTask;
   // Keep HMR root tasks alive (keyed by identifier)
   private hmrRootTasks: Map<string, RootTask> = new Map();
+  private devSessionId = 0;
+  private activeDevSessionId: number | null = null;
+  private devUpdateCallback?: (result: any) => void;
+
+  private freeDevTasks(): void {
+    this.rootTask?.free();
+    this.rootTask = undefined;
+
+    for (const rootTask of this.hmrRootTasks.values()) {
+      rootTask.free();
+    }
+    this.hmrRootTasks.clear();
+
+    const callback = this.devUpdateCallback as
+      | (((result: any) => void) & { [comlink.releaseProxy]?: () => void })
+      | undefined;
+    this.devUpdateCallback = undefined;
+    callback?.[comlink.releaseProxy]?.();
+  }
 
   // This should be called only once
   async mount(opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">) {
@@ -68,7 +90,7 @@ class InternalEndpoint implements ProjectEndpoint {
     return;
   }
 
-  async build(options?: { config?: ConfigComplete; cleanup?: boolean }) {
+  async build(options?: BuildCallOptions) {
     await this.wasmInit!;
 
     if (this.options?.loaderWorkerUrl && !this.loaderWorkerPoolInitialized) {
@@ -85,17 +107,15 @@ class InternalEndpoint implements ProjectEndpoint {
     if (options?.config) {
       buildOptions.config = options.config;
     }
+    if (options?.watchOptions?.ignored) {
+      buildOptions.watchIgnored = options.watchOptions.ignored;
+    }
     return await ProjectInternal.build(buildOptions);
   }
 
   async dispose() {
-    this.rootTask?.free();
-    this.rootTask = undefined;
-
-    for (const rootTask of this.hmrRootTasks.values()) {
-      rootTask.free();
-    }
-    this.hmrRootTasks.clear();
+    this.activeDevSessionId = null;
+    this.freeDevTasks();
 
     disposeLoaderWorkerPool();
     this.loaderWorkerPoolInitialized = false;
@@ -104,8 +124,15 @@ class InternalEndpoint implements ProjectEndpoint {
     await ProjectInternal.dispose();
   }
 
-  // @ts-expect-error - Comlink delivers (config, onUpdate) as separate args, not as options object
-  async dev(config?: ConfigComplete, onUpdate?: (result: any) => void) {
+  // @ts-expect-error - Comlink delivers (config, onUpdate, watchOptions) as separate args, not as options object
+  async dev(
+    config?: ConfigComplete,
+    onUpdate?: (result: any) => void,
+    watchOptions?: WatchOptionsConfig,
+  ): Promise<{ sessionId: number }> {
+    await this.wasmInit!;
+    this.freeDevTasks();
+
     if (this.options?.loaderWorkerUrl && !this.loaderWorkerPoolInitialized) {
       runLoaderWorkerPool(
         this.options.cwd,
@@ -115,12 +142,38 @@ class InternalEndpoint implements ProjectEndpoint {
       this.loaderWorkerPoolInitialized = true;
     }
 
+    this.devUpdateCallback = onUpdate;
     this.rootTask = await ProjectInternal.entrypointsSubscribe(
       config,
       (result: any) => {
         onUpdate?.(result);
       },
+      watchOptions?.ignored,
     );
+
+    const sessionId = ++this.devSessionId;
+    this.activeDevSessionId = sessionId;
+    return { sessionId };
+  }
+
+  async stopDev(sessionId?: number): Promise<void> {
+    if (sessionId !== undefined && this.activeDevSessionId !== sessionId) {
+      return;
+    }
+    this.activeDevSessionId = null;
+    this.freeDevTasks();
+    await ProjectInternal.stopDev();
+  }
+
+  async updateDevConfig(
+    sessionId: number,
+    config?: ConfigComplete,
+    watchOptions?: WatchOptionsConfig,
+  ): Promise<void> {
+    if (this.activeDevSessionId !== sessionId) {
+      throw new Error("DevSession is closed");
+    }
+    await ProjectInternal.updateDevConfig(config, watchOptions?.ignored);
   }
 
   async readFile(path: string, encoding?: "utf8") {
