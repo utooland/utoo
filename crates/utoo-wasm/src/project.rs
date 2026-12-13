@@ -75,8 +75,9 @@ impl Project {
     pub async fn deps(
         registry: Option<String>,
         concurrency: Option<usize>,
+        package_json: Option<String>,
     ) -> Result<String, String> {
-        pm::deps(registry.as_deref(), concurrency)
+        pm::deps(registry.as_deref(), concurrency, package_json.as_deref())
             .await
             .map_err(|e| format!("{:#?}", e))
     }

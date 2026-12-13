@@ -107,6 +107,8 @@ export interface PackFile {
 export interface DepsOptions {
   registry?: string | null;
   concurrency?: number | null;
+  /** Optional in-memory `package.json` string; when provided, avoids reading or modifying disk `package.json`. */
+  packageJson?: string | null;
 }
 
 export type OmitType = "dev" | "optional";

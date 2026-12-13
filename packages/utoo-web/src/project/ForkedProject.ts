@@ -21,6 +21,7 @@ export class ForkedProject implements ProjectEndpoint {
     return await this.endpoint.deps({
       registry: options?.registry ?? undefined,
       concurrency: options?.concurrency ?? undefined,
+      packageJson: options?.packageJson ?? undefined,
     });
   }
 

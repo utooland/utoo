@@ -4,13 +4,15 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use utoo_ruborist::builder::PeerDeps;
 use utoo_ruborist::lock::PackageLock;
+use utoo_ruborist::manifest::PackageJson;
 use utoo_ruborist::progress::NoopReceiver;
 use utoo_ruborist::service::{
     build_deps, read_root_manifest, BuildDepsOptions, NoopStore, UnifiedRegistry,
 };
+use utoo_ruborist::workspace::WorkspaceDiscovery;
 
 use crate::fs::OpfsGlob;
 
@@ -20,7 +22,8 @@ const DEFAULT_REGISTRY: &str = "https://registry.npmmirror.com";
 /// Default concurrency for browser environment.
 const DEFAULT_CONCURRENCY: usize = 20;
 
-/// Build dependency lock from package.json in the given directory.
+/// Build dependency lock from package.json in the given directory (or an explicit
+/// in-memory `package_json` manifest string).
 ///
 /// Uses ruborist's unified API. Persistence is opt-in: the browser build
 /// uses [`NoopStore`] (no manifest cache), so every cold resolve hits the
@@ -30,13 +33,26 @@ const DEFAULT_CONCURRENCY: usize = 20;
 /// * `cwd` - Current working directory containing package.json
 /// * `registry_url` - Optional registry URL (defaults to npmmirror)
 /// * `concurrency` - Optional concurrency limit (defaults to 20)
+/// * `package_json` - Optional in-memory `package.json` JSON string (bypasses reading disk)
 pub async fn build_deps_from_file(
     cwd: &std::path::Path,
     registry_url: Option<&str>,
     concurrency: Option<usize>,
+    package_json: Option<&str>,
 ) -> Result<PackageLock> {
-    // Resolve the workspace root + read its manifest from OPFS, then resolve.
-    let (root_path, pkg) = read_root_manifest(cwd, OpfsGlob).await?;
+    let (root_path, pkg) = match package_json {
+        Some(raw) => {
+            let pkg: PackageJson =
+                serde_json::from_str(raw).context("Failed to parse provided packageJson string")?;
+            let discovery = WorkspaceDiscovery::new(OpfsGlob);
+            let root_path = discovery
+                .find_root_path(cwd)
+                .await
+                .unwrap_or_else(|_| cwd.to_path_buf());
+            (root_path, pkg)
+        }
+        None => read_root_manifest(cwd, OpfsGlob).await?,
+    };
     // Browser builds have no private-registry auth (no env/config token source),
     // so the registry is constructed without a token.
     let options = BuildDepsOptions {

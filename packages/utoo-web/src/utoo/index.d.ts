@@ -107,7 +107,7 @@ export class Project {
     /**
      * Generate package-lock.json by resolving dependencies.
      */
-    static deps(registry?: string | null, concurrency?: number | null): Promise<string>;
+    static deps(registry?: string | null, concurrency?: number | null, package_json?: string | null): Promise<string>;
     /**
      * Cancel active install/build work and release project-owned state.
      */

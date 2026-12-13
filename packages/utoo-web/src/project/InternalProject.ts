@@ -57,7 +57,8 @@ class InternalEndpoint implements ProjectEndpoint {
     // Ensure we pass undefined (not null) for missing values
     const registry = options?.registry ?? undefined;
     const concurrency = options?.concurrency ?? undefined;
-    return await ProjectInternal.deps(registry, concurrency);
+    const packageJson = options?.packageJson ?? undefined;
+    return await ProjectInternal.deps(registry, concurrency, packageJson);
   }
 
   async install(packageLock: string, options?: InstallOptions) {
