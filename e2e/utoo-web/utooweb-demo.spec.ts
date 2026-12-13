@@ -377,6 +377,21 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       (await project.readFile("dist-standalone-a/stats.json", "utf8")).length >
       0;
 
+    const disposeAbortController = new AbortController();
+    await project.dev({
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "dispose" }],
+        output: {
+          path: "dist-dispose-check",
+          publicPath: "/preview/dist-dispose-check",
+        },
+        nodePolyFill: true,
+      },
+      signal: disposeAbortController.signal,
+    });
+    disposeAbortController.abort();
+    await project.dispose();
+
     return {
       relativeSiblingError,
       absoluteSiblingError,
@@ -428,6 +443,9 @@ test("output.clean and dev/build output isolation work against real OPFS", async
   expect(result.hasRebuiltAStats).toBe(true);
   expect(result.hasRebuiltAStatsAfterDev).toBe(true);
 
+  expect(
+    consoleMessages.some((m) => /Rust project disposal exceeded/i.test(m)),
+  ).toBe(false);
   expect(consoleMessages.some((m) => /panic/i.test(m))).toBe(false);
   expect(pageErrors).toEqual([]);
 });

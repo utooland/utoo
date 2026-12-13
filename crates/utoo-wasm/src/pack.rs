@@ -67,8 +67,12 @@ struct OutputReservation {
     paths: Vec<PathBuf>,
 }
 
+type ShutdownCompletion = tokio::sync::watch::Receiver<Option<std::result::Result<(), String>>>;
+
 static NEXT_RESERVATION_ID: AtomicU64 = AtomicU64::new(1);
 static IN_FLIGHT_OUTPUTS: RwLock<Vec<OutputReservation>> = RwLock::new(Vec::new());
+static NEXT_SHUTDOWN_ID: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_SHUTDOWNS: RwLock<Vec<(u64, ShutdownCompletion)>> = RwLock::new(Vec::new());
 
 struct OutputReservationGuard {
     id: u64,
@@ -175,17 +179,50 @@ pub fn create_turbo_tasks() -> Result<UtooTurboTasks> {
     )))
 }
 
-async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
-    // `stop_and_wait` performs synchronous parallel cleanup that expects a current Tokio handle.
-    // Keep both shutdown and the final `PackProject` drop off the browser's local executor.
-    runtime()
-        .spawn(async move {
-            project.turbo_tasks.stop_and_wait().await;
-        })
-        .await
-        .context("failed to dispose pack project")?;
+struct ActiveShutdownGuard {
+    id: u64,
+}
 
-    Ok(())
+impl Drop for ActiveShutdownGuard {
+    fn drop(&mut self) {
+        ACTIVE_SHUTDOWNS
+            .write()
+            .retain(|(entry_id, _)| *entry_id != self.id);
+    }
+}
+
+async fn wait_for_shutdown(mut rx: ShutdownCompletion) -> Result<()> {
+    loop {
+        if let Some(res) = rx.borrow_and_update().clone() {
+            return res.map_err(anyhow::Error::msg);
+        }
+        if rx.changed().await.is_err() {
+            anyhow::bail!("pack project shutdown task dropped unexpectedly");
+        }
+    }
+}
+
+async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
+    let id = NEXT_SHUTDOWN_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = tokio::sync::watch::channel::<Option<std::result::Result<(), String>>>(None);
+    ACTIVE_SHUTDOWNS.write().push((id, rx.clone()));
+
+    // `stop_and_wait` performs synchronous parallel cleanup that expects a current Tokio handle.
+    // Keep both shutdown and the final `PackProject` drop off the browser's local executor, and
+    // track completion globally so `dispose_pack_project()` waits for already-draining compilers.
+    runtime().spawn(async move {
+        let guard = ActiveShutdownGuard { id };
+        let inner = tokio::spawn(async move {
+            project.turbo_tasks.stop_and_wait().await;
+        });
+        let res = inner
+            .await
+            .map_err(|err| format!("failed to dispose pack project: {err:?}"));
+        drop(guard);
+        let _ = tx.send(Some(res));
+    });
+
+    wait_for_shutdown(rx).await
 }
 
 fn take_project_for_shutdown(
@@ -235,10 +272,43 @@ async fn stop_overlapping_build_project(output_paths: &[PathBuf]) -> Result<()> 
     stop_project_slot(&GLOBAL_BUILD_PROJECT, Some(output_paths)).await
 }
 
+async fn await_active_shutdowns() -> Result<()> {
+    let mut first_err: Option<anyhow::Error> = None;
+    loop {
+        let pending: Vec<ShutdownCompletion> = ACTIVE_SHUTDOWNS
+            .read()
+            .iter()
+            .map(|(_, rx)| rx.clone())
+            .collect();
+        if pending.is_empty() {
+            return match first_err {
+                Some(err) => Err(err),
+                None => Ok(()),
+            };
+        }
+        for rx in pending {
+            if let Err(err) = wait_for_shutdown(rx).await {
+                first_err.get_or_insert(err);
+            }
+        }
+    }
+}
+
 pub async fn dispose_pack_project() -> Result<()> {
-    stop_dev_project().await?;
-    stop_build_project().await?;
-    Ok(())
+    let mut first_err: Option<anyhow::Error> = None;
+    if let Err(err) = stop_dev_project().await {
+        first_err.get_or_insert(err);
+    }
+    if let Err(err) = stop_build_project().await {
+        first_err.get_or_insert(err);
+    }
+    if let Err(err) = await_active_shutdowns().await {
+        first_err.get_or_insert(err);
+    }
+    match first_err {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
 }
 
 #[derive(Serialize, Deserialize)]
