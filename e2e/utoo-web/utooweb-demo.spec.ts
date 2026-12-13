@@ -326,6 +326,32 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       (await project.readFile("dist-standalone-b/stats.json", "utf8")).length >
       0;
 
+    const cachedA = project.build({
+      config: makeConfig("dist-standalone-a", false),
+    });
+    const concurrentB = project.build({
+      config: makeConfig("dist-standalone-b", true),
+    });
+    await cachedA;
+    // Run ephemeral build C into dist-standalone-a while B is in flight, emitting
+    // without stats.json; A's idle cached compiler must be invalidated too.
+    await project.build({
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "alt" }],
+        output: {
+          path: "dist-standalone-a",
+          publicPath: "/preview/dist-standalone-a",
+          clean: true,
+        },
+        nodePolyFill: true,
+      },
+    });
+    await concurrentB;
+    await project.build({ config: makeConfig("dist-standalone-a", false) });
+    const hasRebuiltAStats =
+      (await project.readFile("dist-standalone-a/stats.json", "utf8")).length >
+      0;
+
     return {
       relativeSiblingError,
       absoluteSiblingError,
@@ -341,6 +367,7 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       devAfterBuildSucceeded,
       hasStandaloneAStats,
       hasStandaloneBStats,
+      hasRebuiltAStats,
     };
   });
 
@@ -372,6 +399,7 @@ test("output.clean and dev/build output isolation work against real OPFS", async
   expect(result.devAfterBuildSucceeded).toBe(true);
   expect(result.hasStandaloneAStats).toBe(true);
   expect(result.hasStandaloneBStats).toBe(true);
+  expect(result.hasRebuiltAStats).toBe(true);
 
   expect(consoleMessages.some((m) => /panic/i.test(m))).toBe(false);
   expect(pageErrors).toEqual([]);

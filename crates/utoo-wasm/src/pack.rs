@@ -58,6 +58,7 @@ static GLOBAL_BUILD_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None
 enum ReservationKind {
     Build,
     DevStarting,
+    Draining,
 }
 
 struct OutputReservation {
@@ -187,18 +188,51 @@ async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
     Ok(())
 }
 
-pub async fn stop_dev_project() -> Result<()> {
-    let Some(dev_project) = GLOBAL_DEV_PROJECT.write().take() else {
+fn take_project_for_shutdown(
+    slot: &RwLock<Option<Arc<PackProject>>>,
+    filter_paths: Option<&[PathBuf]>,
+) -> Option<(Arc<PackProject>, OutputReservationGuard)> {
+    // Always acquire IN_FLIGHT_OUTPUTS before slot locks to preserve lock ordering.
+    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+    let mut slot_guard = slot.write();
+    if let Some(paths) = filter_paths {
+        let overlaps = slot_guard
+            .as_ref()
+            .is_some_and(|p| has_overlapping_paths(&p.output_paths, paths));
+        if !overlaps {
+            return None;
+        }
+    }
+    let project = slot_guard.take()?;
+    let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
+    in_flight.push(OutputReservation {
+        id,
+        kind: ReservationKind::Draining,
+        paths: project.output_paths.clone(),
+    });
+    Some((project, OutputReservationGuard { id }))
+}
+
+async fn stop_project_slot(
+    slot: &RwLock<Option<Arc<PackProject>>>,
+    filter_paths: Option<&[PathBuf]>,
+) -> Result<()> {
+    let Some((project, _draining_guard)) = take_project_for_shutdown(slot, filter_paths) else {
         return Ok(());
     };
-    shutdown_pack_project(dev_project).await
+    shutdown_pack_project(project).await
+}
+
+pub async fn stop_dev_project() -> Result<()> {
+    stop_project_slot(&GLOBAL_DEV_PROJECT, None).await
 }
 
 async fn stop_build_project() -> Result<()> {
-    let Some(build_project) = GLOBAL_BUILD_PROJECT.write().take() else {
-        return Ok(());
-    };
-    shutdown_pack_project(build_project).await
+    stop_project_slot(&GLOBAL_BUILD_PROJECT, None).await
+}
+
+async fn stop_overlapping_build_project(output_paths: &[PathBuf]) -> Result<()> {
+    stop_project_slot(&GLOBAL_BUILD_PROJECT, Some(output_paths)).await
 }
 
 pub async fn dispose_pack_project() -> Result<()> {
@@ -414,6 +448,19 @@ fn reserve_output_paths(
                     anyhow::bail!(
                         "Cannot run build() into an output.path or server.output.path overlapping with a starting dev() session. Use non-overlapping client and server output paths for build() or close the dev session first."
                     );
+                }
+                (ReservationKind::DevStarting, ReservationKind::Draining) => {
+                    anyhow::bail!(
+                        "Cannot start dev() while an overlapping dev() or build() compiler is still shutting down."
+                    );
+                }
+                (ReservationKind::Build, ReservationKind::Draining) => {
+                    anyhow::bail!(
+                        "Cannot run build() while an overlapping dev() or build() compiler is still shutting down."
+                    );
+                }
+                (ReservationKind::Draining, _) => {
+                    unreachable!("reserve_output_paths only requests Build or DevStarting")
                 }
             }
         }
@@ -765,6 +812,12 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
     let _reservation_guard = reservation.guard;
 
     if reservation.dev_active_or_starting || reservation.other_build_in_flight {
+        // An idle cached standalone compiler targeting any overlapping output retains
+        // Turbopack write-dedup state for that tree. Shut it down before modifying the
+        // tree via an ephemeral build so future standalone builds still emit all assets.
+        stop_overlapping_build_project(&effective.output_paths)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path)
                 .await
