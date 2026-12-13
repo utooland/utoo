@@ -306,8 +306,9 @@ pub fn worker_created(worker_id: u32) {
 }
 
 fn normalize_opfs_path(path: &Path) -> PathBuf {
+    let slash_normalized = path.to_string_lossy().replace('\\', "/");
     let mut normalized = Vec::new();
-    for component in path.components() {
+    for component in Path::new(&slash_normalized).components() {
         match component {
             Component::CurDir => {}
             Component::ParentDir => match normalized.last() {
@@ -331,10 +332,11 @@ fn normalize_opfs_path(path: &Path) -> PathBuf {
 }
 
 fn normalize_lexical_path(base: &Path, target: &str) -> PathBuf {
-    let joined = if target.starts_with('/') {
-        PathBuf::from(target)
+    let normalized_target = target.replace('\\', "/");
+    let joined = if normalized_target.starts_with('/') {
+        PathBuf::from(&normalized_target)
     } else {
-        base.join(target)
+        base.join(&normalized_target)
     };
     normalize_opfs_path(&joined)
 }

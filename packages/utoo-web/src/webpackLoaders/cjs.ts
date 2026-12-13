@@ -121,6 +121,65 @@ const resolveWithExtensions = (
   return null;
 };
 
+const resolveWorkspacePath = (
+  id: string,
+  context: string,
+): { code: string; id: string } | null => {
+  const candidate = id.startsWith(".") ? path.join(context, id) : id;
+  return resolveWithExtensions(candidate, id.endsWith(".js"));
+};
+
+const resolveFromNodeModules = (
+  id: string,
+  context: string,
+): { code: string; id: string } | null => {
+  let searchPaths = searchPathsCache[context];
+  if (!searchPaths) {
+    searchPaths = nodeModulePaths(context);
+    const cwdNm = path.join(nodePolyFills.process.cwd(), "node_modules");
+    if (!searchPaths.includes(cwdNm)) searchPaths.push(cwdNm);
+    searchPathsCache[context] = searchPaths;
+  }
+
+  for (const nodeModulesDir of searchPaths) {
+    const nodeModulesPath = path.join(nodeModulesDir, id);
+    const pkgPath = path.join(nodeModulesPath, "package.json");
+
+    if (!pkgJsonCache[pkgPath]) {
+      const json = tryReadFile(pkgPath);
+      if (json) {
+        try {
+          const parsed = JSON.parse(json);
+          if (parsed && typeof parsed === "object") {
+            pkgJsonCache[pkgPath] = parsed;
+          }
+        } catch {}
+      }
+    }
+    if (pkgJsonCache[pkgPath]?.main) {
+      const pkgMain = path.resolve(nodeModulesPath, pkgJsonCache[pkgPath].main);
+      const res = resolveWithExtensions(pkgMain);
+      if (res) {
+        return res;
+      }
+    }
+
+    const res = resolveWithExtensions(nodeModulesPath);
+    if (res) {
+      return res;
+    }
+  }
+  return null;
+};
+
+const resolveModuleFromFs = (
+  id: string,
+  context: string,
+): { code: string; id: string } | null =>
+  id.startsWith("/") || id.startsWith(".")
+    ? resolveWorkspacePath(id, context)
+    : resolveFromNodeModules(id, context);
+
 const normalizeFilename = (filename: string | URL): string => {
   if (filename instanceof URL) {
     return filename.protocol === "file:"
@@ -270,10 +329,7 @@ const isWorkspaceModuleStale = (
       id: reqId,
       resolvedId,
     } of resolvedDeps.values()) {
-      const candidate = reqId.startsWith(".")
-        ? path.join(reqContext, reqId)
-        : reqId;
-      const resolved = resolveWithExtensions(candidate, reqId.endsWith(".js"));
+      const resolved = resolveWorkspacePath(reqId, reqContext);
       if (!resolved || resolved.id !== resolvedId) {
         return true;
       }
@@ -286,10 +342,7 @@ const isWorkspaceModuleStale = (
       context: reqContext,
       id: reqId,
     } of failedResolutions.values()) {
-      const candidate = reqId.startsWith(".")
-        ? path.join(reqContext, reqId)
-        : reqId;
-      if (resolveWithExtensions(candidate, reqId.endsWith(".js")) !== null) {
+      if (resolveModuleFromFs(reqId, reqContext) !== null) {
         return true;
       }
     }
@@ -467,34 +520,32 @@ const loadModule = (
     const cachedMod = installedModules[cachedId];
     if (cachedMod) {
       if (isImmutableModule(cachedId, importMaps) || !cachedMod.loaded) {
+        recordWorkspaceResolution(parentId, context, id, cachedId, importMaps);
         if (resolveOnly) {
-          recordWorkspaceResolution(
-            parentId,
-            context,
-            id,
-            cachedId,
-            importMaps,
-          );
           return cachedId;
         }
         recordWorkspaceDependency(parentId, cachedId, importMaps);
         return cachedMod.exports;
       }
-      if (!isWorkspaceModuleStale(cachedId)) {
+      const isPathRequest = id.startsWith(".") || id.startsWith("/");
+      const currentResolution = isPathRequest
+        ? resolveWorkspacePath(id, context)
+        : null;
+      const resolutionChanged =
+        isPathRequest &&
+        (!currentResolution || currentResolution.id !== cachedId);
+      const stale = isWorkspaceModuleStale(cachedId);
+      if (!resolutionChanged && !stale) {
+        recordWorkspaceResolution(parentId, context, id, cachedId, importMaps);
         if (resolveOnly) {
-          recordWorkspaceResolution(
-            parentId,
-            context,
-            id,
-            cachedId,
-            importMaps,
-          );
           return cachedId;
         }
         recordWorkspaceDependency(parentId, cachedId, importMaps);
         return cachedMod.exports;
       }
-      evictStaleWorkspaceTree(cachedId);
+      if (stale) {
+        evictStaleWorkspaceTree(cachedId);
+      }
       delete resolutionCache[cacheKey];
     }
   }
@@ -510,14 +561,8 @@ const loadModule = (
       !resolvedInstalled.loaded ||
       !isWorkspaceModuleStale(resolvedId)
     ) {
+      recordWorkspaceResolution(parentId, context, id, resolvedId, importMaps);
       if (resolveOnly) {
-        recordWorkspaceResolution(
-          parentId,
-          context,
-          id,
-          resolvedId,
-          importMaps,
-        );
         return resolvedId;
       }
       recordWorkspaceDependency(parentId, resolvedId, importMaps);
@@ -550,56 +595,16 @@ const loadModule = (
 
   // Fallback: Try resolving from node_modules
   if (moduleCode === undefined && !id.startsWith(".") && !id.startsWith("/")) {
-    let searchPaths = searchPathsCache[context];
-    if (!searchPaths) {
-      searchPaths = nodeModulePaths(context);
-      const cwdNm = path.join(nodePolyFills.process.cwd(), "node_modules");
-      if (!searchPaths.includes(cwdNm)) searchPaths.push(cwdNm);
-      searchPathsCache[context] = searchPaths;
-    }
-
-    for (const nodeModulesDir of searchPaths) {
-      const nodeModulesPath = path.join(nodeModulesDir, id);
-      const pkgPath = path.join(nodeModulesPath, "package.json");
-
-      // Check package.json main
-      if (!pkgJsonCache[pkgPath]) {
-        const json = tryReadFile(pkgPath);
-        if (json) {
-          try {
-            const parsed = JSON.parse(json);
-            if (parsed && typeof parsed === "object") {
-              pkgJsonCache[pkgPath] = parsed;
-            }
-          } catch {}
-        }
-      }
-      if (pkgJsonCache[pkgPath]?.main) {
-        const pkgMain = path.resolve(
-          nodeModulesPath,
-          pkgJsonCache[pkgPath].main,
-        );
-        const res = resolveWithExtensions(pkgMain);
-        if (res) {
-          moduleCode = res.code;
-          moduleId = res.id;
-          break;
-        }
-      }
-
-      // Check direct file/directory
-      const res = resolveWithExtensions(nodeModulesPath);
-      if (res) {
-        moduleCode = res.code;
-        moduleId = res.id;
-        break;
-      }
+    const res = resolveFromNodeModules(id, context);
+    if (res) {
+      moduleCode = res.code;
+      moduleId = res.id;
     }
   }
 
   // Fallback: Try resolving absolute or relative path
   if (moduleCode === undefined && (id.startsWith("/") || id.startsWith("."))) {
-    const res = resolveWithExtensions(resolvedId, id.endsWith(".js"));
+    const res = resolveWorkspacePath(id, context);
     if (res) {
       moduleCode = res.code;
       moduleId = res.id;
@@ -619,8 +624,8 @@ const loadModule = (
     }
 
     resolutionCache[`${context}:${id}`] = moduleId;
+    recordWorkspaceResolution(parentId, context, id, moduleId, importMaps);
     if (resolveOnly) {
-      recordWorkspaceResolution(parentId, context, id, moduleId, importMaps);
       return moduleId;
     }
     recordWorkspaceDependency(parentId, moduleId, importMaps);
@@ -635,11 +640,7 @@ const loadModule = (
     );
   }
 
-  if (
-    parentId &&
-    !isImmutableModule(parentId, importMaps) &&
-    (id.startsWith("/") || id.startsWith("."))
-  ) {
+  if (parentId && !isImmutableModule(parentId, importMaps)) {
     let failed = workspaceFailedResolutions.get(parentId);
     if (!failed) {
       failed = new Map();

@@ -734,4 +734,63 @@ try {
     ]).toEqual([1, 2, 2]);
     expect(req("./config.js")).toBe(reloadedConfig);
   });
+
+  it("invalidates cached workspace modules when a higher-priority extension file shadows an index module", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper/index.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("./helper");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toBe(1);
+    expect(req("./helper")).toBe(1);
+
+    testState.files.set("/project/helper.js", `module.exports = 2;`);
+    expect(req("./config")).toBe(2);
+    expect(req("./helper")).toBe(2);
+
+    testState.files.delete("/project/helper.js");
+    expect(req("./config")).toBe(1);
+  });
+
+  it("re-evaluates workspace config after a previously missing bare package is installed", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `
+try {
+  module.exports = require("optional-plugin");
+} catch {
+  module.exports = "fallback";
+}
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toBe("fallback");
+    expect(req("./config")).toBe("fallback");
+
+    testState.files.set(
+      "/project/node_modules/optional-plugin/package.json",
+      JSON.stringify({ name: "optional-plugin", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/optional-plugin/index.js",
+      `module.exports = "installed-plugin";`,
+    );
+
+    expect(req("./config")).toBe("installed-plugin");
+  });
 });
