@@ -1,0 +1,50 @@
+{
+  "expectedAppEndpoints": 6,
+  "runtimeType": "dummy",
+  "config": {
+    "mode": "production",
+    "sourceMaps": false,
+    "entry": [
+      {
+        "import": "input/b.js",
+        "name": "b"
+      },
+      {
+        "import": "input/a.js",
+        "name": "a"
+      },
+      {
+        "import": "input/c.js",
+        "name": "c"
+      },
+      {
+        "import": "input/d.js",
+        "name": "d"
+      },
+      {
+        "import": "input/e.js",
+        "name": "e"
+      },
+      {
+        "import": "input/f.js",
+        "name": "f"
+      }
+    ],
+    "output": {
+      "filename": "[name].js"
+    },
+    "optimization": {
+      "minify": false,
+      "splitChunks": {
+        "css": {},
+        "chunks": "initial",
+        "cacheGroups": {
+          "common": {
+            "name": "common",
+            "minChunks": 3
+          }
+        }
+      }
+    }
+  }
+}

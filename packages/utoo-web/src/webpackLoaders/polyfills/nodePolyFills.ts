@@ -55,12 +55,12 @@ class Module {
     return Object.keys(nodePolyFills).filter((id) => !id.startsWith("node:"));
   }
 
-  static createRequire(filename: string) {
+  static createRequire(filename: string | URL) {
     return (self as any).createRequire(filename);
   }
 
   static wrap(source: string): string {
-    return `(function (exports, require, module, __filename, __dirname) {\n${source}\n});`;
+    return `(function (exports, require, module, __filename, __dirname) { ${source}\n});`;
   }
 
   exports = {};

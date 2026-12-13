@@ -823,7 +823,7 @@ pub async fn get_client_chunking_context(
         let optimization = config.optimization().await?;
         let minify_before_chunking = minify && optimization.minify_before_chunking.unwrap_or(true);
         let split_chunks = optimization.split_chunks.as_ref();
-        let style_groups_algorithm = config.css_chunking_algorithm().owned().await?;
+        let style_groups_algorithm = optimization.client_css_chunking_algorithm()?;
         let shared_runtime = *shared_runtime.await?;
 
         let (ecmascript_chunking_config, css_chunking_config) = (
