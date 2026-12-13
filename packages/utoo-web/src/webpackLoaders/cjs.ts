@@ -29,9 +29,6 @@ const evictModuleCache = (id: string): void => {
   registeredSystemIds.delete(id);
   workspaceModuleSources.delete(id);
   workspaceModuleDeps.delete(id);
-  for (const deps of workspaceModuleDeps.values()) {
-    deps.delete(id);
-  }
 
   const isManifest = id === "package.json" || id.endsWith("/package.json");
   const manifestDir = isManifest ? path.dirname(id) : null;
@@ -434,11 +431,16 @@ const loadModule = (
   }
 
   // 4. Check importMaps
-  let moduleCode = importMaps[id];
-  let moduleId = moduleCode ? id : resolvedId;
+  let moduleCode: string | undefined = Object.prototype.hasOwnProperty.call(
+    importMaps,
+    id,
+  )
+    ? importMaps[id]
+    : undefined;
+  let moduleId = moduleCode !== undefined ? id : resolvedId;
 
   // Fallback: Try resolving from node_modules
-  if (!moduleCode && !id.startsWith(".") && !id.startsWith("/")) {
+  if (moduleCode === undefined && !id.startsWith(".") && !id.startsWith("/")) {
     let searchPaths = searchPathsCache[context];
     if (!searchPaths) {
       searchPaths = nodeModulePaths(context);
@@ -487,7 +489,7 @@ const loadModule = (
   }
 
   // Fallback: Try resolving absolute or relative path
-  if (!moduleCode && (id.startsWith("/") || id.startsWith("."))) {
+  if (moduleCode === undefined && (id.startsWith("/") || id.startsWith("."))) {
     const res = resolveWithExtensions(resolvedId, id.endsWith(".js"));
     if (res) {
       moduleCode = res.code;
@@ -495,7 +497,7 @@ const loadModule = (
     }
   }
 
-  if (moduleCode) {
+  if (moduleCode !== undefined) {
     const existing = installedModules[moduleId];
     const shouldReuse =
       existing &&

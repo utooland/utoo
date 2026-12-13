@@ -325,9 +325,13 @@ export class Project implements ProjectEndpoint {
       throw createAbortError();
     }
 
-    if (this.#activeDevSession) {
+    while (this.#activeDevSession) {
       await this.#activeDevSession.close();
       this.#throwIfDisposed();
+    }
+
+    if (options?.signal?.aborted) {
+      throw createAbortError();
     }
 
     let closed = false;
@@ -363,29 +367,32 @@ export class Project implements ProjectEndpoint {
         return closePromise;
       }
       markClosedLocally();
-      if (this.#activeDevSession === controller) {
-        this.#activeDevSession = undefined;
-      }
       closePromise = (async () => {
-        let targetId = remoteSessionId;
-        if (targetId === undefined && startPromise) {
-          try {
-            const started = await startPromise;
-            targetId = started?.sessionId ?? 0;
-          } catch {
-            return;
-          }
-        }
-        if (targetId === undefined || this.#disposed) {
-          return;
-        }
         try {
-          await this.#raceDisposal(this.remote.stopDev(targetId));
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") {
+          let targetId = remoteSessionId;
+          if (targetId === undefined && startPromise) {
+            try {
+              const started = await startPromise;
+              targetId = started?.sessionId ?? 0;
+            } catch {
+              return;
+            }
+          }
+          if (targetId === undefined || this.#disposed) {
             return;
           }
-          throw err;
+          try {
+            await this.#raceDisposal(this.remote.stopDev(targetId));
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") {
+              return;
+            }
+            throw err;
+          }
+        } finally {
+          if (this.#activeDevSession === controller) {
+            this.#activeDevSession = undefined;
+          }
         }
       })();
       return closePromise;

@@ -20,6 +20,7 @@ class MockWorker extends EventTarget {
     onUpdate: unknown,
     watchOptions: unknown,
   ) => Promise<{ sessionId: number }>;
+  static stopDevImpl?: (sessionId?: number) => Promise<void>;
   static nextSessionId = 0;
 
   readonly messages: unknown[] = [];
@@ -60,6 +61,9 @@ class MockWorker extends EventTarget {
           },
           stopDev: async (sessionId?: number) => {
             MockWorker.stopDevCalls.push(sessionId);
+            if (MockWorker.stopDevImpl) {
+              return MockWorker.stopDevImpl(sessionId);
+            }
           },
           hmrSubscribe: async () => {},
           dispose: () => MockWorker.dispose(),
@@ -93,6 +97,7 @@ beforeEach(() => {
   MockWorker.depsCalls = [];
   MockWorker.buildImpl = () => new Promise<void>(() => {});
   MockWorker.devImpl = undefined;
+  MockWorker.stopDevImpl = undefined;
   MockWorker.nextSessionId = 0;
   vi.stubGlobal("Worker", MockWorker);
   vi.stubGlobal("window", new EventTarget());
@@ -244,6 +249,65 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
 
     await expect(pendingDev).rejects.toMatchObject({ name: "AbortError" });
     expect(MockWorker.stopDevCalls).toEqual([42]);
+  });
+
+  it("serializes replacement dev() startup until an aborted pending startup finishes stopping", async () => {
+    let resolveFirstStart!: (value: { sessionId: number }) => void;
+    let resolveFirstStop!: () => void;
+    const events: string[] = [];
+
+    MockWorker.devImpl = () => {
+      const callIndex = MockWorker.devCalls.length;
+      if (callIndex === 1) {
+        events.push("dev1-start");
+        return new Promise<{ sessionId: number }>((resolve) => {
+          resolveFirstStart = resolve;
+        });
+      }
+      events.push("dev2-start");
+      return Promise.resolve({ sessionId: 2 });
+    };
+
+    MockWorker.stopDevImpl = async (sessionId?: number) => {
+      if (sessionId === 1) {
+        events.push("stop1-start");
+        await new Promise<void>((resolve) => {
+          resolveFirstStop = resolve;
+        });
+        events.push("stop1-done");
+      }
+    };
+
+    project = createProject();
+    const controller = new AbortController();
+    const firstPending = project.dev({ signal: controller.signal });
+    await vi.waitFor(() => expect(resolveFirstStart).toBeDefined());
+
+    controller.abort();
+    const secondPending = project.dev();
+    await Promise.resolve();
+
+    // Replacement startup must not begin before first startup resolves and stopDev finishes.
+    expect(MockWorker.devCalls).toHaveLength(1);
+    expect(events).toEqual(["dev1-start"]);
+
+    resolveFirstStart({ sessionId: 1 });
+    await vi.waitFor(() => expect(resolveFirstStop).toBeDefined());
+    expect(MockWorker.devCalls).toHaveLength(1);
+    expect(events).toEqual(["dev1-start", "stop1-start"]);
+
+    resolveFirstStop();
+    await expect(firstPending).rejects.toMatchObject({ name: "AbortError" });
+    const secondSession = await secondPending;
+
+    expect(secondSession.closed).toBe(false);
+    expect(events).toEqual([
+      "dev1-start",
+      "stop1-start",
+      "stop1-done",
+      "dev2-start",
+    ]);
+    expect(MockWorker.stopDevCalls).toEqual([1]);
   });
 
   it("allows build() with watchOptions while a DevSession remains active", async () => {

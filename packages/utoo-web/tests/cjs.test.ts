@@ -606,4 +606,38 @@ module.exports = globalThis.__counterRuns;
     const subReq = (globalThis as any).createRequire("/project/sub/issuer.js");
     expect(subReq("../config")).toEqual({ version: 2 });
   });
+
+  it("recovers caught workspace helper evaluation failures once the helper is repaired", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `
+try {
+  module.exports = require("./helper");
+} catch {
+  module.exports = "fallback";
+}
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./config");
+
+    testState.files.set(
+      "/project/helper.js",
+      `throw new Error("broken helper");`,
+    );
+    const broken = req("./config");
+
+    testState.files.set("/project/helper.js", `module.exports = 2;`);
+    const recovered = req("./config");
+
+    expect([first, broken, recovered]).toEqual([1, "fallback", 2]);
+  });
 });
