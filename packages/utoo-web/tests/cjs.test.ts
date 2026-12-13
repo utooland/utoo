@@ -855,10 +855,11 @@ try {
     const initialB = req("./configB");
     expect(initialA).toEqual({ a: 1 });
     expect(initialB).toEqual({ b: 10 });
+    expect(req("./configA")).toBe(initialA);
 
     testState.files.set("/project/sharedB.js", `module.exports = { b: 20 };`);
     expect(req("./configB")).toEqual({ b: 20 });
-    expect(req("./configA")).toBe(initialA);
+    expect(req("./configA")).toEqual({ a: 1 });
   });
 
   it("evicts mutable workspace helper closures when their lazily required workspace dependency changes", async () => {
@@ -892,5 +893,44 @@ module.exports = () => {
     const refreshed = req("./config");
 
     expect([initial, refreshed]).toEqual([1, 2]);
+  });
+
+  it("propagates explicit require.cache deletion of a node_modules package to cached workspace consumers", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/plugin/package.json",
+      JSON.stringify({ name: "plugin", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/plugin/index.js",
+      `module.exports = { version: 1 };`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("plugin");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initialConfig = req("./config");
+    testState.files.set(
+      "/project/node_modules/plugin/index.js",
+      `module.exports = { version: 2 };`,
+    );
+    delete req.cache[req.resolve("plugin")];
+
+    const reloadedPlugin = req("plugin");
+    const reloadedConfig = req("./config");
+
+    expect([
+      initialConfig.version,
+      reloadedPlugin.version,
+      reloadedConfig.version,
+    ]).toEqual([1, 2, 2]);
+    expect(req("./config")).toBe(reloadedConfig);
   });
 });

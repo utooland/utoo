@@ -11,21 +11,18 @@ interface ModuleNotFoundError extends Error {
 }
 
 const pkgJsonCache: Record<string, any> = {};
-const resolutionCache: Record<string, string> = {};
+const immutableResolutionCache: Record<string, string> = {};
 const searchPathsCache: Record<string, string[]> = {};
 const registeredSystemIds = new Set<string>();
-const workspaceModuleSources = new Map<string, string>();
-const workspaceModuleDeps = new Map<string, Set<string>>();
-const workspaceResolvedDeps = new Map<
-  string,
-  Map<string, { context: string; id: string; resolvedId: string }>
->();
-const workspaceDirtyModules = new Set<string>();
-const workspaceFailedResolutions = new Map<
-  string,
-  Map<string, { context: string; id: string }>
->();
-const activeWorkspaceExecStack: string[] = [];
+
+// Workspace modules live in a single coherent epoch tied to `installedModules`:
+// any external FS mutation matching an active observation (or any explicit
+// `delete require.cache[id]`) drops the entire workspace generation while
+// keeping immutable `node_modules` and `importMaps` packages cached.
+const workspaceCachedIds = new Set<string>();
+const workspaceResolutionCache = new Map<string, string>();
+const workspaceObservations = new Map<string, () => boolean>();
+let workspaceCheckDepth = 0;
 
 const isImmutableModule = (
   moduleId: string,
@@ -34,87 +31,45 @@ const isImmutableModule = (
   moduleId.includes("node_modules") ||
   Object.prototype.hasOwnProperty.call(importMaps, moduleId);
 
-const getDependencyOwners = (
-  directParentId: string | undefined,
-  importMaps: Record<string, string>,
-): string[] => {
-  const owners: string[] = [];
-  if (activeWorkspaceExecStack.length > 0) {
-    owners.push(activeWorkspaceExecStack[activeWorkspaceExecStack.length - 1]);
-  }
-  if (
-    directParentId &&
-    !isImmutableModule(directParentId, importMaps) &&
-    !owners.includes(directParentId)
-  ) {
-    owners.push(directParentId);
-  }
-  return owners;
-};
-
-const recordModuleAccess = (
-  owners: readonly string[],
-  context: string,
-  id: string,
-  targetId: string,
-  resolveOnly: boolean,
-  importMaps: Record<string, string>,
-): void => {
-  for (const ownerId of owners) {
-    recordWorkspaceResolution(ownerId, context, id, targetId, importMaps);
-    if (!resolveOnly) {
-      recordWorkspaceDependency(ownerId, targetId, importMaps);
-    }
-  }
-};
-
-const recordFailedResolution = (
-  owners: readonly string[],
-  cacheKey: string,
-  context: string,
-  id: string,
-  importMaps: Record<string, string>,
-): void => {
-  for (const ownerId of owners) {
-    if (isImmutableModule(ownerId, importMaps)) {
+const invalidateWorkspaceGeneration = (): void => {
+  for (const id of [...workspaceCachedIds]) {
+    if (installedModulesStore[id] && !installedModulesStore[id].loaded) {
       continue;
     }
-    let failed = workspaceFailedResolutions.get(ownerId);
-    if (!failed) {
-      failed = new Map();
-      workspaceFailedResolutions.set(ownerId, failed);
-    }
-    failed.set(cacheKey, { context, id });
+    delete installedModulesStore[id];
+    workspaceCachedIds.delete(id);
   }
+  workspaceResolutionCache.clear();
+  workspaceObservations.clear();
+};
+
+const isWorkspaceGenerationValid = (): boolean => {
+  for (const check of workspaceObservations.values()) {
+    if (!check()) {
+      return false;
+    }
+  }
+  return true;
 };
 
 const evictModuleCache = (id: string): void => {
-  for (const depParent of collectReverseDependents([id])) {
-    if (depParent !== id && installedModules[depParent]) {
-      workspaceDirtyModules.add(depParent);
-    }
-  }
   System.delete(id);
   registeredSystemIds.delete(id);
-  workspaceModuleSources.delete(id);
-  workspaceModuleDeps.delete(id);
-  workspaceResolvedDeps.delete(id);
-  workspaceDirtyModules.delete(id);
-  workspaceFailedResolutions.delete(id);
+  workspaceCachedIds.delete(id);
 
   const isManifest = id === "package.json" || id.endsWith("/package.json");
   const manifestDir = isManifest ? path.dirname(id) : null;
   const manifestPrefix =
     manifestDir && manifestDir !== "/" ? `${manifestDir}/` : null;
 
-  for (const [cacheKey, resolved] of Object.entries(resolutionCache)) {
+  for (const [cacheKey, resolved] of Object.entries(immutableResolutionCache)) {
     if (
       resolved === id ||
       (manifestDir !== null &&
         (resolved === manifestDir ||
           (manifestPrefix !== null && resolved.startsWith(manifestPrefix))))
     ) {
-      delete resolutionCache[cacheKey];
+      delete immutableResolutionCache[cacheKey];
     }
   }
 
@@ -128,22 +83,25 @@ const evictModuleCache = (id: string): void => {
       delete pkgJsonCache[pkgPath];
     }
   }
+
+  // Propagate explicit `delete require.cache[id]` (both workspace helpers and
+  // evicted node_modules packages) to any cached workspace consumers.
+  invalidateWorkspaceGeneration();
 };
 
+const installedModulesStore: Record<string, { exports: any; loaded: boolean }> =
+  {};
 const installedModules = new Proxy<
   Record<string, { exports: any; loaded: boolean }>
->(
-  {},
-  {
-    deleteProperty(cache, id) {
-      // Transpilers invalidate require.cache when a config or its imports change.
-      if (typeof id === "string") {
-        evictModuleCache(id);
-      }
-      return Reflect.deleteProperty(cache, id);
-    },
+>(installedModulesStore, {
+  deleteProperty(cache, id) {
+    // Transpilers invalidate require.cache when a config or its imports change.
+    if (typeof id === "string") {
+      evictModuleCache(id);
+    }
+    return Reflect.deleteProperty(cache, id);
   },
-);
+});
 
 const RESOLUTION_EXTENSIONS = [
   "",
@@ -235,6 +193,40 @@ const resolveModuleFromFs = (
     ? resolveWorkspacePath(id, context)
     : resolveFromNodeModules(id, context);
 
+const recordWorkspaceSourceObservation = (
+  moduleId: string,
+  moduleCode: string,
+): void => {
+  workspaceObservations.set(
+    `src:${moduleId}`,
+    () => tryReadFile(moduleId) === moduleCode,
+  );
+};
+
+const recordWorkspacePathObservation = (
+  context: string,
+  id: string,
+  expectedId: string,
+): void => {
+  const cacheKey = `${context}:${id}`;
+  workspaceResolutionCache.set(cacheKey, expectedId);
+  workspaceObservations.set(
+    `res:${cacheKey}`,
+    () => resolveWorkspacePath(id, context)?.id === expectedId,
+  );
+};
+
+const recordFailedResolutionObservation = (
+  context: string,
+  id: string,
+): void => {
+  const cacheKey = `${context}:${id}`;
+  workspaceObservations.set(
+    `miss:${cacheKey}`,
+    () => resolveModuleFromFs(id, context) === null,
+  );
+};
+
 const normalizeFilename = (filename: string | URL): string => {
   if (filename instanceof URL) {
     return filename.protocol === "file:"
@@ -301,165 +293,6 @@ const appendSourceUrl = (code: string, moduleId: string): string => {
   return `${code}\n//# sourceURL=${safeId}`;
 };
 
-const recordWorkspaceDependency = (
-  parentId: string | undefined,
-  childId: string,
-  importMaps: Record<string, string>,
-): void => {
-  if (
-    !parentId ||
-    parentId === childId ||
-    isImmutableModule(parentId, importMaps) ||
-    isImmutableModule(childId, importMaps)
-  ) {
-    return;
-  }
-  let deps = workspaceModuleDeps.get(parentId);
-  if (!deps) {
-    deps = new Set<string>();
-    workspaceModuleDeps.set(parentId, deps);
-  }
-  deps.add(childId);
-};
-
-const recordWorkspaceResolution = (
-  parentId: string | undefined,
-  context: string,
-  id: string,
-  resolvedId: string,
-  importMaps: Record<string, string>,
-): void => {
-  if (
-    !parentId ||
-    parentId === resolvedId ||
-    isImmutableModule(parentId, importMaps) ||
-    isImmutableModule(resolvedId, importMaps) ||
-    !(id.startsWith("/") || id.startsWith("."))
-  ) {
-    return;
-  }
-  let resolvedMap = workspaceResolvedDeps.get(parentId);
-  if (!resolvedMap) {
-    resolvedMap = new Map();
-    workspaceResolvedDeps.set(parentId, resolvedMap);
-  }
-  resolvedMap.set(`${context}:${id}`, { context, id, resolvedId });
-};
-
-const isWorkspaceModuleStale = (
-  moduleId: string,
-  visited = new Set<string>(),
-): boolean => {
-  if (visited.has(moduleId)) {
-    return false;
-  }
-  visited.add(moduleId);
-
-  if (workspaceDirtyModules.has(moduleId)) {
-    return true;
-  }
-
-  const cachedSource = workspaceModuleSources.get(moduleId);
-  if (cachedSource === undefined) {
-    return true;
-  }
-  const currentSource = tryReadFile(moduleId);
-  if (currentSource === null || currentSource !== cachedSource) {
-    return true;
-  }
-
-  const deps = workspaceModuleDeps.get(moduleId);
-  if (deps) {
-    for (const depId of deps) {
-      if (isWorkspaceModuleStale(depId, visited)) {
-        return true;
-      }
-    }
-  }
-
-  const resolvedDeps = workspaceResolvedDeps.get(moduleId);
-  if (resolvedDeps) {
-    for (const {
-      context: reqContext,
-      id: reqId,
-      resolvedId,
-    } of resolvedDeps.values()) {
-      const resolved = resolveWorkspacePath(reqId, reqContext);
-      if (!resolved || resolved.id !== resolvedId) {
-        return true;
-      }
-    }
-  }
-
-  const failedResolutions = workspaceFailedResolutions.get(moduleId);
-  if (failedResolutions) {
-    for (const {
-      context: reqContext,
-      id: reqId,
-    } of failedResolutions.values()) {
-      if (resolveModuleFromFs(reqId, reqContext) !== null) {
-        return true;
-      }
-    }
-  }
-  return false;
-};
-
-const collectReverseDependents = (seeds: Iterable<string>): Set<string> => {
-  const result = new Set<string>();
-  const stack: string[] = [];
-  for (const seed of seeds) {
-    if (!result.has(seed)) {
-      result.add(seed);
-      stack.push(seed);
-    }
-  }
-  while (stack.length > 0) {
-    const target = stack.pop()!;
-    for (const [parentId, deps] of workspaceModuleDeps.entries()) {
-      if (deps.has(target) && !result.has(parentId)) {
-        result.add(parentId);
-        stack.push(parentId);
-      }
-    }
-  }
-  return result;
-};
-
-const evictStaleWorkspaceTree = (rootId: string): void => {
-  const reachable = new Set<string>();
-  const stack = [rootId];
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (reachable.has(current)) {
-      continue;
-    }
-    reachable.add(current);
-    const deps = workspaceModuleDeps.get(current);
-    if (deps) {
-      for (const depId of deps) {
-        if (!reachable.has(depId)) {
-          stack.push(depId);
-        }
-      }
-    }
-  }
-
-  // Evaluate staleness and expand to all cached reverse dependents (e.g. sibling
-  // configs sharing the modified helper) before evicting any entries.
-  const staleSeeds = [...reachable].filter((id) => isWorkspaceModuleStale(id));
-  const toEvict = collectReverseDependents(staleSeeds);
-  for (const id of toEvict) {
-    delete installedModules[id];
-  }
-};
-
-export const clearWorkspaceModuleCache = (): void => {
-  for (const id of [...workspaceModuleSources.keys()]) {
-    delete installedModules[id];
-  }
-};
-
 const executeModule = (
   moduleId: string,
   moduleCode: string,
@@ -489,9 +322,10 @@ const executeModule = (
   const immutable = isImmutableModule(moduleId, importMaps);
   installedModules[moduleId] = module;
   if (!immutable) {
-    workspaceDirtyModules.delete(moduleId);
-    workspaceModuleSources.set(moduleId, moduleCode);
-    activeWorkspaceExecStack.push(moduleId);
+    workspaceCachedIds.add(moduleId);
+    // Record the source snapshot before executing so even caught failures
+    // trigger invalidation once the file is fixed on disk.
+    recordWorkspaceSourceObservation(moduleId, moduleCode);
   }
 
   try {
@@ -545,13 +379,14 @@ const executeModule = (
       finalExports = module.exports;
     }
     module.loaded = true;
-  } catch (e: unknown) {
-    delete installedModules[moduleId];
-    throw e;
-  } finally {
     if (!immutable) {
-      activeWorkspaceExecStack.pop();
+      workspaceCachedIds.add(moduleId);
+      recordWorkspaceSourceObservation(moduleId, moduleCode);
     }
+  } catch (e: unknown) {
+    delete installedModulesStore[moduleId];
+    workspaceCachedIds.delete(moduleId);
+    throw e;
   }
 
   if (immutable) {
@@ -573,168 +408,129 @@ const loadModule = (
   resolveOnly = false,
   requireChain: readonly string[] = [],
 ): any => {
-  const owners = getDependencyOwners(requireChain[0], importMaps);
-  const cacheKey = `${context}:${id}`;
-  if (resolutionCache[cacheKey]) {
-    const cachedId = resolutionCache[cacheKey];
-    const cachedMod = installedModules[cachedId];
-    if (cachedMod) {
-      if (isImmutableModule(cachedId, importMaps) || !cachedMod.loaded) {
-        recordModuleAccess(
-          owners,
-          context,
-          id,
-          cachedId,
-          resolveOnly,
-          importMaps,
-        );
-        return resolveOnly ? cachedId : cachedMod.exports;
+  if (workspaceCheckDepth === 0 && !isWorkspaceGenerationValid()) {
+    invalidateWorkspaceGeneration();
+  }
+
+  workspaceCheckDepth++;
+  try {
+    const cacheKey = `${context}:${id}`;
+    const cachedId =
+      immutableResolutionCache[cacheKey] ??
+      workspaceResolutionCache.get(cacheKey);
+    if (cachedId && installedModules[cachedId]) {
+      return resolveOnly ? cachedId : installedModules[cachedId].exports;
+    }
+
+    // 1. Resolve
+    const resolvedId = id.startsWith(".") ? path.join(context, id) : id;
+
+    // 1b. Check live installedModules directly (covers resolved absolute path hits)
+    if (installedModules[resolvedId]) {
+      if (
+        !isImmutableModule(resolvedId, importMaps) &&
+        (id.startsWith("/") || id.startsWith("."))
+      ) {
+        recordWorkspacePathObservation(context, id, resolvedId);
       }
-      const isPathRequest = id.startsWith(".") || id.startsWith("/");
-      const currentResolution = isPathRequest
-        ? resolveWorkspacePath(id, context)
-        : null;
-      const resolutionChanged =
-        isPathRequest &&
-        (!currentResolution || currentResolution.id !== cachedId);
-      const stale = isWorkspaceModuleStale(cachedId);
-      if (!resolutionChanged && !stale) {
-        recordModuleAccess(
-          owners,
-          context,
-          id,
-          cachedId,
-          resolveOnly,
-          importMaps,
-        );
-        return resolveOnly ? cachedId : cachedMod.exports;
-      }
-      if (stale) {
-        evictStaleWorkspaceTree(cachedId);
-      }
-      delete resolutionCache[cacheKey];
-    }
-  }
-
-  // 1. Resolve
-  let resolvedId = id.startsWith(".") ? path.join(context, id) : id;
-
-  // 1b. Check live installedModules for workspace/immutable modules before SystemJS
-  const resolvedInstalled = installedModules[resolvedId];
-  if (resolvedInstalled) {
-    if (
-      isImmutableModule(resolvedId, importMaps) ||
-      !resolvedInstalled.loaded ||
-      !isWorkspaceModuleStale(resolvedId)
-    ) {
-      recordModuleAccess(
-        owners,
-        context,
-        id,
-        resolvedId,
-        resolveOnly,
-        importMaps,
-      );
-      return resolveOnly ? resolvedId : resolvedInstalled.exports;
-    }
-    evictStaleWorkspaceTree(resolvedId);
-  }
-
-  // 2. Check Cache (SystemJS) - immutable modules / external SystemJS registrations only
-  const resolvedDef = System.get(resolvedId);
-  const sysDef = resolvedDef || (id !== resolvedId && System.get(id));
-  if (sysDef) {
-    return resolveOnly ? (resolvedDef ? resolvedId : id) : sysDef.default;
-  }
-
-  // 3. Check Node Polyfills
-  if (id in nodePolyFills) return resolveOnly ? id : (nodePolyFills as any)[id];
-  if (resolvedId in nodePolyFills) {
-    return resolveOnly ? resolvedId : (nodePolyFills as any)[resolvedId];
-  }
-
-  // 4. Check importMaps
-  let moduleCode: string | undefined = Object.prototype.hasOwnProperty.call(
-    importMaps,
-    id,
-  )
-    ? importMaps[id]
-    : undefined;
-  let moduleId = moduleCode !== undefined ? id : resolvedId;
-
-  // Fallback: Try resolving from node_modules
-  if (moduleCode === undefined && !id.startsWith(".") && !id.startsWith("/")) {
-    const res = resolveFromNodeModules(id, context);
-    if (res) {
-      moduleCode = res.code;
-      moduleId = res.id;
-    }
-  }
-
-  // Fallback: Try resolving absolute or relative path
-  if (moduleCode === undefined && (id.startsWith("/") || id.startsWith("."))) {
-    const res = resolveWorkspacePath(id, context);
-    if (res) {
-      moduleCode = res.code;
-      moduleId = res.id;
-    }
-  }
-
-  if (moduleCode !== undefined) {
-    const existing = installedModules[moduleId];
-    const shouldReuse =
-      existing &&
-      (isImmutableModule(moduleId, importMaps) ||
-        !existing.loaded ||
-        !isWorkspaceModuleStale(moduleId));
-
-    if (existing && !shouldReuse) {
-      evictStaleWorkspaceTree(moduleId);
+      return resolveOnly ? resolvedId : installedModules[resolvedId].exports;
     }
 
-    resolutionCache[`${context}:${id}`] = moduleId;
-    recordModuleAccess(owners, context, id, moduleId, resolveOnly, importMaps);
-    if (resolveOnly) {
-      return moduleId;
+    // 2. Check Cache (SystemJS) - immutable modules / external SystemJS registrations only
+    const resolvedDef = System.get(resolvedId);
+    const sysDef = resolvedDef || (id !== resolvedId && System.get(id));
+    if (sysDef) {
+      return resolveOnly ? (resolvedDef ? resolvedId : id) : sysDef.default;
     }
-    if (shouldReuse) return existing.exports;
 
-    return executeModule(
-      moduleId,
-      moduleCode,
+    // 3. Check Node Polyfills
+    if (id in nodePolyFills) {
+      return resolveOnly ? id : (nodePolyFills as any)[id];
+    }
+    if (resolvedId in nodePolyFills) {
+      return resolveOnly ? resolvedId : (nodePolyFills as any)[resolvedId];
+    }
+
+    // 4. Check importMaps
+    let moduleCode: string | undefined = Object.prototype.hasOwnProperty.call(
       importMaps,
-      entrypoint,
-      requireChain,
+      id,
+    )
+      ? importMaps[id]
+      : undefined;
+    let moduleId = moduleCode !== undefined ? id : resolvedId;
+
+    // Fallback: Try resolving from node_modules
+    if (
+      moduleCode === undefined &&
+      !id.startsWith(".") &&
+      !id.startsWith("/")
+    ) {
+      const res = resolveFromNodeModules(id, context);
+      if (res) {
+        moduleCode = res.code;
+        moduleId = res.id;
+      }
+    }
+
+    // Fallback: Try resolving absolute or relative path
+    if (
+      moduleCode === undefined &&
+      (id.startsWith("/") || id.startsWith("."))
+    ) {
+      const res = resolveWorkspacePath(id, context);
+      if (res) {
+        moduleCode = res.code;
+        moduleId = res.id;
+      }
+    }
+
+    if (moduleCode !== undefined) {
+      if (isImmutableModule(moduleId, importMaps)) {
+        immutableResolutionCache[cacheKey] = moduleId;
+      } else if (id.startsWith("/") || id.startsWith(".")) {
+        recordWorkspacePathObservation(context, id, moduleId);
+      }
+      if (resolveOnly) {
+        return moduleId;
+      }
+      return executeModule(
+        moduleId,
+        moduleCode,
+        importMaps,
+        entrypoint,
+        requireChain,
+      );
+    }
+
+    recordFailedResolutionObservation(context, id);
+
+    console.debug?.(
+      `Worker: Dependency ${id} (resolved: ${moduleId}) not found. Context: ${context}. ` +
+        `ImportMaps count: ${Object.keys(importMaps).length}. CWD: ${nodePolyFills.process.cwd()}.`,
     );
+    throw createModuleNotFoundError(id, requireChain);
+  } finally {
+    workspaceCheckDepth--;
   }
-
-  recordFailedResolution(owners, cacheKey, context, id, importMaps);
-
-  console.debug?.(
-    `Worker: Dependency ${id} (resolved: ${moduleId}) not found. Context: ${context}. ` +
-      `ImportMaps count: ${Object.keys(importMaps).length}. CWD: ${nodePolyFills.process.cwd()}.`,
-  );
-  throw createModuleNotFoundError(id, requireChain);
 };
 
 export async function cjs(
   entrypoint: string,
   importMaps: Record<string, string>,
 ) {
-  for (const id of Object.keys(installedModules)) {
-    delete installedModules[id];
+  for (const id of Object.keys(installedModulesStore)) {
+    delete installedModulesStore[id];
   }
   for (const id of registeredSystemIds) {
     System.delete(id);
   }
   registeredSystemIds.clear();
-  workspaceModuleSources.clear();
-  workspaceModuleDeps.clear();
-  workspaceResolvedDeps.clear();
-  workspaceDirtyModules.clear();
-  workspaceFailedResolutions.clear();
-  activeWorkspaceExecStack.length = 0;
-  [pkgJsonCache, resolutionCache, searchPathsCache].forEach((c) => {
+  workspaceCachedIds.clear();
+  workspaceResolutionCache.clear();
+  workspaceObservations.clear();
+  workspaceCheckDepth = 0;
+  [pkgJsonCache, immutableResolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });
 
