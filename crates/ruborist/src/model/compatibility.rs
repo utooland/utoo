@@ -3,6 +3,7 @@
 //! Checks if a package's `os` and `cpu` fields are compatible with the current platform.
 
 use std::env::consts::{ARCH, OS};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +46,24 @@ impl PlatformConstraint {
                 .any(&matches)
         } else {
             self.entries().any(&matches)
+        }
+    }
+}
+
+impl fmt::Display for PlatformConstraint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::One(s) => f.write_str(s),
+            Self::Many(values) => {
+                f.write_str("[")?;
+                for (index, value) in values.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    f.write_str(value)?;
+                }
+                f.write_str("]")
+            }
         }
     }
 }

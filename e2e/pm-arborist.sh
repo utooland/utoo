@@ -116,11 +116,6 @@ SKIP_PEER_STRICT=(
   testing-peer-deps-unresolvable
 )
 
-# [SKIP:platform-reject] utoo does not check os/cpu/libc fields (EBADPLATFORM).
-SKIP_PLATFORM=(
-  platform-specification
-)
-
 # [SKIP:dep-cycle-oom] infinite dep cycle causes OOM/timeout — CI runner kills
 # the whole job with SIGTERM once utoo goes into a recursive fetch loop.
 SKIP_DEP_CYCLE=(
@@ -153,7 +148,6 @@ _add_skip "file: target missing from fixture port" "${SKIP_FILE_TARGET_MISSING[@
 _add_skip "file: resolver limitation"              "${SKIP_FILE_SEMANTIC[@]}"
 _add_skip "optional transitive"  "${SKIP_OPTIONAL_TRANSITIVE[@]}"
 _add_skip "strict peer deps"    "${SKIP_PEER_STRICT[@]}"
-_add_skip "platform reject"     "${SKIP_PLATFORM[@]}"
 _add_skip "dep cycle OOM"       "${SKIP_DEP_CYCLE[@]}"
 _add_skip "mock registry only"  "${SKIP_REGISTRY_ONLY[@]}"
 _add_skip "misc"                "${SKIP_MISC[@]}"

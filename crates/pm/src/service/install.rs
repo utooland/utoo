@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::cmd::deps::build_deps;
+use crate::error::{CliError, ErrorKind};
 use crate::fs;
 use crate::helper::global_bin::{get_global_bin_dir, get_global_package_dir};
 use crate::helper::lock::{
@@ -94,6 +95,73 @@ fn classify_lock_entry(package: &Package, omit: &HashSet<OmitType>) -> LockEntry
     }
 }
 
+/// Check whether a lockfile package is compatible with the current platform.
+///
+/// - Returns `Ok(true)` when the package is compatible and should be installed.
+/// - Returns `Ok(false)` when an optional package is incompatible and should be skipped.
+/// - Returns `Err` (`EBADPLATFORM`) when a non-optional package has an incompatible `os`/`cpu`.
+fn check_platform_compatibility(path: &str, package: &Package) -> Result<bool> {
+    let incompatible_os = package.os.as_ref().filter(|os| !is_os_compatible(os));
+    let incompatible_cpu = package.cpu.as_ref().filter(|cpu| !is_cpu_compatible(cpu));
+
+    if incompatible_os.is_none() && incompatible_cpu.is_none() {
+        return Ok(true);
+    }
+
+    if package.is_optional() {
+        return Ok(false);
+    }
+
+    let name = package.get_name(path);
+    let pkg_label = match package.version.as_deref() {
+        Some(version) if !version.is_empty() => format!("{name}@{version}"),
+        _ => name,
+    };
+
+    let mut wanted = Vec::new();
+    if let Some(os) = incompatible_os {
+        wanted.push(format!("os={os}"));
+    }
+    if let Some(cpu) = incompatible_cpu {
+        wanted.push(format!("cpu={cpu}"));
+    }
+
+    Err(CliError::new(
+        ErrorKind::Precondition,
+        format!(
+            "EBADPLATFORM: Unsupported platform for {pkg_label}: wanted {} (current: os={}, cpu={})",
+            wanted.join(", "),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        ),
+    )
+    .with_code("unsupported_platform")
+    .into())
+}
+
+/// Fail fast before mutating `node_modules` if any non-optional, non-omitted
+/// dependency is incompatible with the current platform.
+fn validate_required_platforms(
+    groups: &HashMap<usize, Vec<(String, Package)>>,
+    omit: &HashSet<OmitType>,
+) -> Result<()> {
+    let mut entries: Vec<(&str, &Package)> = groups
+        .values()
+        .flatten()
+        .map(|(path, package)| (path.as_str(), package))
+        .collect();
+    entries.sort_unstable_by_key(|(path, _)| *path);
+
+    for (path, package) in entries {
+        if !matches!(classify_lock_entry(package, omit), LockEntryAction::Clone) {
+            continue;
+        }
+        check_platform_compatibility(path, package)?;
+    }
+
+    Ok(())
+}
+
 async fn install_packages(
     groups: &HashMap<usize, Vec<(String, Package)>>,
     cwd: &Path,
@@ -101,6 +169,7 @@ async fn install_packages(
     scheduler: &super::install_scheduler::InstallScheduler,
     mode: ReifyMode,
 ) -> Result<()> {
+    validate_required_platforms(groups, omit)?;
     // Surface the clean step in the spinner — it doesn't move `pos`, so
     // without a message the bar looks frozen on large trees.
     log_progress("validating node_modules");
@@ -193,17 +262,9 @@ async fn reify_packages(
                         continue;
                     }
 
-                    // skip when cpu or os is not compatible
-                    if let Some(ref cpu) = package.cpu
-                        && !is_cpu_compatible(cpu)
-                    {
-                        PROGRESS_BAR.inc(1);
-                        continue;
-                    }
-
-                    if let Some(ref os) = package.os
-                        && !is_os_compatible(os)
-                    {
+                    // Skip optional packages when cpu or os is not compatible;
+                    // reject non-optional platform mismatches with EBADPLATFORM.
+                    if !check_platform_compatibility(path, package)? {
                         PROGRESS_BAR.inc(1);
                         continue;
                     }
@@ -831,5 +892,68 @@ mod tests {
             !is_optional,
             "Package with optional=false should not be optional"
         );
+    }
+
+    #[test]
+    fn test_platform_compatibility_skips_optional_and_rejects_required() {
+        use utoo_ruborist::compat::PlatformConstraint;
+
+        let bad_os = PlatformConstraint::Many(vec!["never-matching-os".to_string()]);
+        let bad_cpu = PlatformConstraint::Many(vec!["never-matching-cpu".to_string()]);
+
+        let optional_pkg = Package {
+            name: Some("opt-native".to_string()),
+            version: Some("1.0.0".to_string()),
+            optional: Some(true),
+            os: Some(bad_os.clone()),
+            ..Package::default()
+        };
+        assert!(
+            !check_platform_compatibility("node_modules/opt-native", &optional_pkg).unwrap(),
+            "incompatible optional dependency should be skipped"
+        );
+
+        let required_os_pkg = Package {
+            name: Some("req-native".to_string()),
+            version: Some("2.0.0".to_string()),
+            os: Some(bad_os),
+            ..Package::default()
+        };
+        let err = check_platform_compatibility("node_modules/req-native", &required_os_pkg)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("EBADPLATFORM"), "got: {err}");
+        assert!(err.contains("req-native@2.0.0"), "got: {err}");
+        assert!(err.contains("os=[never-matching-os]"), "got: {err}");
+
+        let required_cpu_pkg = Package {
+            name: Some("req-cpu".to_string()),
+            version: Some("3.0.0".to_string()),
+            cpu: Some(bad_cpu),
+            ..Package::default()
+        };
+        let err = check_platform_compatibility("node_modules/req-cpu", &required_cpu_pkg)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("EBADPLATFORM"), "got: {err}");
+        assert!(err.contains("req-cpu@3.0.0"), "got: {err}");
+        assert!(err.contains("cpu=[never-matching-cpu]"), "got: {err}");
+
+        // Omitted dev dependency with incompatible platform must not fail install.
+        let omitted_dev_pkg = Package {
+            name: Some("dev-only-native".to_string()),
+            version: Some("1.0.0".to_string()),
+            dev: Some(true),
+            os: Some(PlatformConstraint::One("never-matching-os".to_string())),
+            ..Package::default()
+        };
+        let mut groups = HashMap::new();
+        groups.insert(
+            1,
+            vec![("node_modules/dev-only-native".to_string(), omitted_dev_pkg)],
+        );
+        let omit_dev = HashSet::from([OmitType::Dev]);
+        assert!(validate_required_platforms(&groups, &omit_dev).is_ok());
+        assert!(validate_required_platforms(&groups, &HashSet::new()).is_err());
     }
 }
