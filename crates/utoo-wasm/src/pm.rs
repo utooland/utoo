@@ -13,6 +13,7 @@ use parking_lot::RwLock;
 use std::{path::Path, sync::Arc};
 use wasm_bindgen::JsCast;
 
+use crate::fs::bump_fs_mutation_version;
 use crate::tokio_runtime::{runtime, TOKIO_RUNTIME};
 
 /// Global OpfsProject instance, initialised the first time `Project::init` is called.
@@ -110,6 +111,8 @@ pub async fn install(
         .install(&lock, &opts)
         .await
         .map_err(|e| anyhow!("{}", e))?;
+
+    bump_fs_mutation_version();
 
     Ok(())
 }

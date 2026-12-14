@@ -69,6 +69,7 @@ export class Fs {
     static createDirSync(path: string): void;
     static metadata(path: string): Promise<Metadata>;
     static metadataSync(path: string): Metadata;
+    static mutationVersion(): number;
     static read(path: string): Promise<Uint8Array>;
     static readDir(path: string): Promise<DirEntry[]>;
     static readDirSync(path: string): DirEntry[];

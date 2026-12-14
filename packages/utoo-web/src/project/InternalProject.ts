@@ -1,4 +1,5 @@
 import { type ConfigComplete, type UpdateMessage } from "@utoo/pack-shared";
+import * as comlink from "comlink";
 import {
   BuildCallOptions,
   DepsOptions,
@@ -237,10 +238,44 @@ class InternalEndpoint implements ProjectEndpoint {
     await this.wasmInit!;
     const captured = this.devTasks.captureHmrSubscription();
     if (!captured) {
+      const releasable = callback as ((update: unknown) => void) & {
+        [comlink.releaseProxy]?: () => void;
+      };
+      releasable?.[comlink.releaseProxy]?.();
       return;
     }
-    const rootTask = await ProjectInternal.hmrEvents(identifier, callback);
-    this.devTasks.commitHmrSubscription(captured, identifier, rootTask);
+
+    const registration = this.devTasks.registerHmrListener(
+      captured,
+      identifier,
+      callback,
+    );
+    if (registration.kind === "stale") {
+      return;
+    }
+    if (registration.kind === "attached") {
+      if (registration.pending) {
+        await registration.pending;
+      }
+      return;
+    }
+
+    const pending = (async () => {
+      const rootTask = await ProjectInternal.hmrEvents(
+        identifier,
+        (update: unknown) => {
+          this.devTasks.dispatchHmrUpdate(captured, identifier, update);
+        },
+      );
+      this.devTasks.commitHmrSubscription(captured, identifier, rootTask);
+    })();
+    this.devTasks.setHmrPending(captured, identifier, pending);
+    try {
+      await pending;
+    } catch (error) {
+      this.devTasks.failHmrSubscription(captured, identifier);
+      throw error;
+    }
   }
 
   updateInfoSubscribe(

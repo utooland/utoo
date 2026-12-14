@@ -1,3 +1,4 @@
+import * as comlink from "comlink";
 import { describe, expect, it, vi } from "vitest";
 import { DevTaskTracker } from "../src/project/devTaskTracker";
 
@@ -56,5 +57,136 @@ describe("DevTaskTracker lifecycle", () => {
     const staleRootTask = { free: vi.fn() };
     expect(() => tracker.commitDev(gen, staleRootTask)).toThrow(/AbortError/);
     expect(staleRootTask.free).toHaveBeenCalledTimes(1);
+  });
+
+  it("fans out updates to multiple listeners for the same identifier without evicting earlier subscribers", async () => {
+    const tracker = new DevTaskTracker();
+    const sessionGen = tracker.beginDev();
+    const sessionId = tracker.commitDev(sessionGen, { free: vi.fn() });
+    const captured = tracker.captureHmrSubscription()!;
+    expect(captured).toEqual({ sessionId, generation: sessionGen });
+
+    const iframeUpdates: unknown[] = [];
+    const observerUpdates: unknown[] = [];
+    const throwingListener = vi.fn(() => {
+      throw new Error("observer boom");
+    });
+    const iframeProxyRelease = vi.fn();
+    const observerProxyRelease = vi.fn();
+
+    const iframeListener = Object.assign(
+      (u: unknown) => iframeUpdates.push(u),
+      { [comlink.releaseProxy]: iframeProxyRelease },
+    );
+    const observerListener = Object.assign(
+      (u: unknown) => observerUpdates.push(u),
+      { [comlink.releaseProxy]: observerProxyRelease },
+    );
+
+    const firstReg = tracker.registerHmrListener(
+      captured,
+      "main.js",
+      iframeListener,
+    );
+    expect(firstReg).toEqual({ kind: "start" });
+
+    let resolvePending!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      resolvePending = resolve;
+    });
+    tracker.setHmrPending(captured, "main.js", pending);
+
+    // Concurrent second subscription before rootTask commits attaches cleanly.
+    const secondReg = tracker.registerHmrListener(
+      captured,
+      "main.js",
+      observerListener,
+    );
+    expect(secondReg).toEqual({ kind: "attached", pending });
+
+    const hmrTask = { free: vi.fn() };
+    expect(tracker.commitHmrSubscription(captured, "main.js", hmrTask)).toBe(
+      true,
+    );
+    resolvePending();
+    await pending;
+
+    // Adding a third throwing listener still delivers to all others.
+    const thirdReg = tracker.registerHmrListener(
+      captured,
+      "main.js",
+      throwingListener,
+    );
+    expect(thirdReg).toEqual({ kind: "attached", pending: undefined });
+    expect(hmrTask.free).not.toHaveBeenCalled();
+
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    try {
+      tracker.dispatchHmrUpdate(captured, "main.js", { hash: "v1" });
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+
+    expect(iframeUpdates).toEqual([{ hash: "v1" }]);
+    expect(observerUpdates).toEqual([{ hash: "v1" }]);
+    expect(throwingListener).toHaveBeenCalledWith({ hash: "v1" });
+
+    tracker.stopSession(sessionId);
+    expect(hmrTask.free).toHaveBeenCalledTimes(1);
+    expect(iframeProxyRelease).toHaveBeenCalledTimes(1);
+    expect(observerProxyRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates identical HMR identifiers across separate DevTaskTracker instances", () => {
+    const trackerA = new DevTaskTracker();
+    const trackerB = new DevTaskTracker();
+
+    const genA = trackerA.beginDev();
+    trackerA.commitDev(genA, { free: vi.fn() });
+    const capA = trackerA.captureHmrSubscription()!;
+
+    const genB = trackerB.beginDev();
+    trackerB.commitDev(genB, { free: vi.fn() });
+    const capB = trackerB.captureHmrSubscription()!;
+
+    const updatesA: unknown[] = [];
+    const updatesB: unknown[] = [];
+    trackerA.registerHmrListener(capA, "main.js", (u) => updatesA.push(u));
+    trackerA.commitHmrSubscription(capA, "main.js", { free: vi.fn() });
+
+    trackerB.registerHmrListener(capB, "main.js", (u) => updatesB.push(u));
+    trackerB.commitHmrSubscription(capB, "main.js", { free: vi.fn() });
+
+    trackerA.dispatchHmrUpdate(capA, "main.js", "only-A");
+    expect(updatesA).toEqual(["only-A"]);
+    expect(updatesB).toEqual([]);
+
+    trackerA.stopSession(capA.sessionId);
+    trackerB.dispatchHmrUpdate(capB, "main.js", "still-B");
+    expect(updatesB).toEqual(["still-B"]);
+  });
+
+  it("cleans up listeners and releases proxies when HMR subscription setup fails", () => {
+    const tracker = new DevTaskTracker();
+    const gen = tracker.beginDev();
+    tracker.commitDev(gen, { free: vi.fn() });
+    const cap = tracker.captureHmrSubscription()!;
+    const release = vi.fn();
+    const listener = Object.assign(() => {}, {
+      [comlink.releaseProxy]: release,
+    });
+
+    expect(tracker.registerHmrListener(cap, "main.js", listener)).toEqual({
+      kind: "start",
+    });
+    tracker.failHmrSubscription(cap, "main.js");
+
+    expect(release).toHaveBeenCalledTimes(1);
+    // Subsequent retry starts a clean channel.
+    expect(tracker.registerHmrListener(cap, "main.js", () => {})).toEqual({
+      kind: "start",
+    });
   });
 });

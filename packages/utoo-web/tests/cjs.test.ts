@@ -958,4 +958,103 @@ module.exports = value;
 
     expect([initial, updated]).toEqual([1, 2]);
   });
+
+  it("does not rescan workspace modules when loading distinct files or requiring built-ins", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    for (let i = 0; i < 100; i += 1) {
+      testState.files.set(`/project/mod${i}.js`, `module.exports = ${i};`);
+    }
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+    const readSpy = vi.spyOn(testState.mockPolyfills.fs, "readFileSync");
+    try {
+      for (let i = 0; i < 100; i += 1) {
+        expect(req(`./mod${i}.js`)).toBe(i);
+      }
+      expect(readSpy).toHaveBeenCalledTimes(100);
+
+      for (let i = 0; i < 100; i += 1) {
+        expect(req("path")).toBe(testState.mockPolyfills.path);
+      }
+      expect(readSpy).toHaveBeenCalledTimes(100);
+    } finally {
+      readSpy.mockRestore();
+    }
+  });
+
+  it("skips workspace observation scans when fs.getMutationVersion is unchanged and invalidates on bump", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/config.js", `module.exports = { v: 1 };`);
+
+    let fsVersion = 1;
+    const fsWithVersion = testState.mockPolyfills.fs as {
+      getMutationVersion?: () => number;
+    };
+    fsWithVersion.getMutationVersion = () => fsVersion;
+    const readSpy = vi.spyOn(testState.mockPolyfills.fs, "readFileSync");
+    try {
+      await cjs("/project/loader.js", {});
+      const req = (globalThis as any).__systemjs_require__;
+
+      expect(req("./config.js")).toEqual({ v: 1 });
+      readSpy.mockClear();
+
+      testState.files.set("/project/config.js", `module.exports = { v: 2 };`);
+      expect(req("./config.js")).toEqual({ v: 1 });
+      expect(readSpy).toHaveBeenCalledTimes(0);
+
+      fsVersion = 2;
+      expect(req("./config.js")).toEqual({ v: 2 });
+      expect(readSpy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      readSpy.mockRestore();
+      delete fsWithVersion.getMutationVersion;
+    }
+  });
+
+  it("does not invalidate unrelated workspace modules when deleting a missing key from require.cache", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/singleton.js",
+      `module.exports = { id: Math.random() };`,
+    );
+    testState.files.set(
+      "/project/node_modules/pkg/package.json",
+      JSON.stringify({ name: "pkg", main: "index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/pkg/index.js",
+      `module.exports = "v1";`,
+    );
+    testState.files.set(
+      "/project/node_modules/pkg/v2.js",
+      `module.exports = "v2";`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./singleton.js");
+    expect(req("pkg")).toBe("v1");
+
+    delete req.cache["/project/non-existent.js"];
+    expect(req("./singleton.js")).toBe(first);
+
+    testState.files.set(
+      "/project/node_modules/pkg/package.json",
+      JSON.stringify({ name: "pkg", main: "v2.js" }),
+    );
+    delete req.cache["/project/node_modules/pkg/package.json"];
+    expect(req("pkg")).toBe("v2");
+  });
 });

@@ -340,11 +340,26 @@ export class Project implements ProjectEndpoint {
     let closePromise: Promise<void> | undefined;
     let removeAbortListener: (() => void) | undefined;
 
+    const subscribedHmrPaths = new Set<string>();
+    const pendingHmrSubscriptions = new Map<string, Promise<void>>();
     const hmrServer = new HmrServer({
-      onSubscribe: async (path) => {
-        await this.hmrSubscribe(path, (update) => {
+      onSubscribe: (path) => {
+        if (subscribedHmrPaths.has(path) || pendingHmrSubscriptions.has(path)) {
+          return;
+        }
+        const subPromise = this.hmrSubscribe(path, (update) => {
           hmrServer.sendUpdate(path, update as any);
-        });
+        })
+          .then(() => {
+            subscribedHmrPaths.add(path);
+          })
+          .catch((err) => {
+            console.error("[Project] Failed to subscribe HMR path:", path, err);
+          })
+          .finally(() => {
+            pendingHmrSubscriptions.delete(path);
+          });
+        pendingHmrSubscriptions.set(path, subPromise);
       },
     });
     this.hmrServer = hmrServer;

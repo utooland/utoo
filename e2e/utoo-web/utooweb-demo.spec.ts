@@ -216,6 +216,19 @@ test("output.clean and dev/build output isolation work against real OPFS", async
     const relativeSiblingError = await captureBuildError("../other-workspace");
     const absoluteSiblingError = await captureBuildError("/other-workspace");
 
+    await project.mkdir("dist", { recursive: true });
+    await project.writeFile("dist/sentinel-invalid-output-path.txt", "keep-me");
+    const invalidOutputPathError = await captureBuildError(123 as any, true);
+    const invalidOutputPathSentinel = await project.readFile(
+      "dist/sentinel-invalid-output-path.txt",
+      "utf8",
+    );
+    try {
+      await project.rm("dist/sentinel-invalid-output-path.txt");
+    } catch {
+      // Ignore cleanup errors
+    }
+
     const sentinelFile = await (
       await otherWorkspace.getFileHandle("sentinel.txt")
     ).getFile();
@@ -395,6 +408,8 @@ test("output.clean and dev/build output isolation work against real OPFS", async
     return {
       relativeSiblingError,
       absoluteSiblingError,
+      invalidOutputPathError,
+      invalidOutputPathSentinel,
       otherWorkspaceSentinel,
       snapshot1,
       snapshot2,
@@ -414,6 +429,8 @@ test("output.clean and dev/build output isolation work against real OPFS", async
 
   expect(result.relativeSiblingError).toMatch(/Refusing to clean/i);
   expect(result.absoluteSiblingError).toMatch(/Refusing to clean/i);
+  expect(result.invalidOutputPathError).toMatch(/Invalid.*output\.path/i);
+  expect(result.invalidOutputPathSentinel).toBe("keep-me");
   expect(result.otherWorkspaceSentinel).toBe("do-not-delete");
   expect(result.staleBeforeRebuild).toBe("stale");
   expect(result.snapshot1.length).toBeGreaterThan(0);

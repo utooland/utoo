@@ -379,6 +379,7 @@ pub struct DefineEnv(pub Vec<(RcStr, RcStr)>);
 pub struct ProjectContainer {
     name: RcStr,
     options_state: State<Option<ProjectOptions>>,
+    shared_source_file_systems: State<Option<OperationVc<SourceFileSystems>>>,
     #[turbo_tasks(debug_ignore, unsafe_ignore)]
     #[bincode(skip)]
     options_update_lock: tokio::sync::Mutex<()>,
@@ -399,6 +400,7 @@ impl ProjectContainer {
                 None
             },
             options_state: State::new(None),
+            shared_source_file_systems: State::new(None),
             options_update_lock: tokio::sync::Mutex::new(()),
         }
         .cell())
@@ -561,6 +563,13 @@ async fn configure_source_file_systems(
     Ok(file_systems)
 }
 
+#[turbo_tasks::function(operation, root)]
+fn project_container_operation_hack(
+    container: ResolvedVc<ProjectContainer>,
+) -> Vc<ProjectContainer> {
+    *container
+}
+
 impl ProjectContainer {
     /// Set up filesystems, watchers, and construct the [`Project`] instance inside the container.
     ///
@@ -598,6 +607,57 @@ impl ProjectContainer {
         .await
     }
 
+    /// Initialize a companion [`ProjectContainer`] in the same `TurboTasks` instance while
+    /// reusing `source_owner`'s [`SourceFileSystems`] (without spawning a duplicate filesystem
+    /// watcher or invalidating `output_fs`).
+    pub async fn initialize_with_shared_sources(
+        this_op: OperationVc<Self>,
+        source_owner: ResolvedVc<Self>,
+        mut options: ProjectOptions,
+    ) -> Result<()> {
+        let this = this_op.read_strongly_consistent().await?;
+        normalize_project_options_paths(&mut options)?;
+
+        let owner = project_container_operation_hack(source_owner)
+            .read_strongly_consistent()
+            .await?;
+        let shared_sources = if let Some(shared) = *owner.shared_source_file_systems.get() {
+            shared
+        } else {
+            let owner_options = owner.options_state.get().clone().context(
+                "source_owner ProjectContainer need to be initialized with initialize()",
+            )?;
+            prepare_source_file_systems(&owner_options)
+        };
+
+        this.shared_source_file_systems.set(Some(shared_sources));
+        this.options_state.set(Some(options));
+        Ok(())
+    }
+
+    /// Stop filesystem watchers referenced by this [`ProjectContainer`] before tearing down `TurboTasks`.
+    pub async fn stop_watching_sources(self: ResolvedVc<Self>) -> Result<()> {
+        let this = project_container_operation_hack(self)
+            .read_strongly_consistent()
+            .await?;
+        let sources_op = if let Some(shared) = *this.shared_source_file_systems.get() {
+            shared
+        } else {
+            let Some(options) = this.options_state.get().clone() else {
+                return Ok(());
+            };
+            if !options.watch.enable {
+                return Ok(());
+            }
+            prepare_source_file_systems(&options)
+        };
+        let file_systems = read_source_file_systems(sources_op).await?;
+        for fs in file_systems {
+            fs.stop_watching().await;
+        }
+        Ok(())
+    }
+
     pub async fn update(self: ResolvedVc<Self>, options: PartialProjectOptions) -> Result<()> {
         let span = tracing::info_span!(
             "update project options",
@@ -606,17 +666,6 @@ impl ProjectContainer {
         );
         let span_clone = span.clone();
         async move {
-            // HACK: `update` is called from a top-level function. Top-level functions are not
-            // allowed to perform eventually consistent reads. Create a stub operation
-            // to upgrade the `ResolvedVc` to an `OperationVc`. This is mostly okay
-            // because we can assume the `ProjectContainer` was originally resolved with
-            // strong consistency, and is rarely updated.
-            #[turbo_tasks::function(operation, root)]
-            fn project_container_operation_hack(
-                container: ResolvedVc<ProjectContainer>,
-            ) -> Vc<ProjectContainer> {
-                *container
-            }
             let this = project_container_operation_hack(self)
                 .read_strongly_consistent()
                 .await?;
@@ -635,6 +684,7 @@ impl ProjectContainer {
                 .get()
                 .clone()
                 .context("ProjectContainer need to be initialized with initialize()")?;
+            let uses_shared_sources = this.shared_source_file_systems.get().is_some();
             let previous_watch = new_options.watch.enable;
             let previous_sources = prepare_source_file_systems(&new_options);
             let previous_root = new_options.root_path.clone();
@@ -657,6 +707,11 @@ impl ProjectContainer {
 
             // TODO: Handle mode switch, should prevent mode being switched.
             let watch = new_options.watch.enable;
+
+            if uses_shared_sources {
+                this.options_state.set(Some(new_options));
+                return Ok(());
+            }
 
             let previous_file_systems = read_source_file_systems(previous_sources).await?;
             let prev_output_fs = output_fs_operation(previous_root)
@@ -720,7 +775,11 @@ impl ProjectContainer {
             watch = options.watch.clone();
             build_id = options.build_id.clone();
             pack_path = options.pack_path.clone();
-            source_file_systems = prepare_source_file_systems(options);
+            source_file_systems = if let Some(shared) = *self.shared_source_file_systems.get() {
+                shared
+            } else {
+                prepare_source_file_systems(options)
+            };
         }
 
         Ok(Project {

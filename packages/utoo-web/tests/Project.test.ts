@@ -13,6 +13,12 @@ class MockWorker extends EventTarget {
   static stopDevCalls: Array<number | undefined> = [];
   static buildCalls: Array<{ options: unknown }> = [];
   static depsCalls: Array<unknown> = [];
+  static hmrSubscribeCalls: Array<{
+    connectionIndex: number;
+    identifier: string;
+    callback: (update: unknown) => void;
+  }> = [];
+  static nextConnectionIndex = 0;
   static buildImpl: (options: unknown) => Promise<unknown> = () =>
     new Promise<void>(() => {});
   static devImpl?: (
@@ -34,6 +40,7 @@ class MockWorker extends EventTarget {
   postMessage(message: unknown, transfer?: Transferable[]): void {
     this.messages.push(message);
 
+    const connectionIndex = MockWorker.nextConnectionIndex++;
     const port = transfer?.[0];
     if (port instanceof MessagePort) {
       comlink.expose(
@@ -65,7 +72,16 @@ class MockWorker extends EventTarget {
               return MockWorker.stopDevImpl(sessionId);
             }
           },
-          hmrSubscribe: async () => {},
+          hmrSubscribe: async (
+            identifier: string,
+            callback: (update: unknown) => void,
+          ) => {
+            MockWorker.hmrSubscribeCalls.push({
+              connectionIndex,
+              identifier,
+              callback,
+            });
+          },
           dispose: () => MockWorker.dispose(),
         },
         port,
@@ -95,6 +111,8 @@ beforeEach(() => {
   MockWorker.stopDevCalls = [];
   MockWorker.buildCalls = [];
   MockWorker.depsCalls = [];
+  MockWorker.hmrSubscribeCalls = [];
+  MockWorker.nextConnectionIndex = 0;
   MockWorker.buildImpl = () => new Promise<void>(() => {});
   MockWorker.devImpl = undefined;
   MockWorker.stopDevImpl = undefined;
@@ -347,5 +365,87 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
         packageJson: manifest,
       },
     ]);
+  });
+
+  it("deduplicates HmrServer forwarding per DevSession and isolates same-origin projects", async () => {
+    const projectA = createProject();
+    const projectB = createProject();
+    try {
+      const sessionA = await projectA.dev();
+      const sessionB = await projectB.dev();
+
+      const makeIframe = () => {
+        let port!: MessagePort;
+        const received: unknown[] = [];
+        const iframe = {
+          contentWindow: {
+            postMessage: (
+              _msg: unknown,
+              _origin: string,
+              transfer?: Transferable[],
+            ) => {
+              port = transfer![0] as MessagePort;
+              port.onmessage = (event) => {
+                received.push(JSON.parse(String(event.data)));
+              };
+            },
+          },
+        } as unknown as HTMLIFrameElement;
+        return {
+          iframe,
+          received,
+          subscribe: (path: string) =>
+            port.postMessage(
+              JSON.stringify({ type: "turbopack-subscribe", path }),
+            ),
+        };
+      };
+
+      const frameA1 = makeIframe();
+      const frameA2 = makeIframe();
+      const frameB = makeIframe();
+
+      sessionA.connectHmrIframe(frameA1.iframe);
+      sessionA.connectHmrIframe(frameA2.iframe);
+      sessionB.connectHmrIframe(frameB.iframe);
+
+      frameA1.subscribe("main.js");
+      frameA2.subscribe("main.js");
+      frameB.subscribe("main.js");
+
+      await vi.waitFor(() =>
+        expect(MockWorker.hmrSubscribeCalls).toHaveLength(2),
+      );
+      expect(
+        MockWorker.hmrSubscribeCalls.map((c) => c.connectionIndex).sort(),
+      ).toEqual([0, 1]);
+
+      const observerAUpdates: unknown[] = [];
+      await sessionA.hmrSubscribe("main.js", (u) => observerAUpdates.push(u));
+
+      const conn0Sub = MockWorker.hmrSubscribeCalls.find(
+        (c) => c.connectionIndex === 0,
+      )!;
+      await conn0Sub.callback({ type: "partial", hash: "A1" });
+
+      await vi.waitFor(() => {
+        expect(
+          frameA1.received.filter((m: any) => m.action === "turbopack-message"),
+        ).toHaveLength(1);
+        expect(
+          frameA2.received.filter((m: any) => m.action === "turbopack-message"),
+        ).toHaveLength(1);
+      });
+      // Project B's iframe never receives updates emitted by Project A.
+      expect(
+        frameB.received.filter((m: any) => m.action === "turbopack-message"),
+      ).toHaveLength(0);
+
+      await sessionA.close();
+      await sessionB.close();
+    } finally {
+      await projectA.dispose();
+      await projectB.dispose();
+    }
   });
 });

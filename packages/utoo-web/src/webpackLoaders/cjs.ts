@@ -21,9 +21,20 @@ const registeredSystemIds = new Set<string>();
 // keeping immutable `node_modules` and `importMaps` packages cached.
 const workspaceCachedIds = new Set<string>();
 const workspaceResolutionCache = new Map<string, string>();
-const workspaceObservations = new Map<string, () => boolean>();
+const workspaceObservations = new Map<
+  string,
+  (readCache?: Map<string, string | null>) => boolean
+>();
 let workspaceCheckDepth = 0;
 let workspaceEpoch = 0;
+let lastValidatedFsVersion: number | undefined;
+let validatedInTopLevelCall = false;
+
+const getCurrentFsVersion = (): number | undefined => {
+  const fn = (fs as { getMutationVersion?: () => number | undefined })
+    .getMutationVersion;
+  return typeof fn === "function" ? fn() : undefined;
+};
 
 const isImmutableModule = (
   moduleId: string,
@@ -46,15 +57,45 @@ const invalidateWorkspaceGeneration = (): void => {
 };
 
 const isWorkspaceGenerationValid = (): boolean => {
+  if (workspaceObservations.size === 0) {
+    return true;
+  }
+  const readCache = new Map<string, string | null>();
   for (const check of workspaceObservations.values()) {
-    if (!check()) {
+    if (!check(readCache)) {
       return false;
     }
   }
   return true;
 };
 
+const ensureWorkspaceGenerationFresh = (): void => {
+  if (validatedInTopLevelCall) {
+    return;
+  }
+  const currentVersion = getCurrentFsVersion();
+  if (
+    currentVersion !== undefined &&
+    lastValidatedFsVersion !== undefined &&
+    currentVersion === lastValidatedFsVersion
+  ) {
+    validatedInTopLevelCall = true;
+    return;
+  }
+  if (!isWorkspaceGenerationValid()) {
+    invalidateWorkspaceGeneration();
+  }
+  validatedInTopLevelCall = true;
+  lastValidatedFsVersion = currentVersion;
+};
+
 const evictModuleCache = (id: string): void => {
+  let didEvict =
+    Object.prototype.hasOwnProperty.call(installedModulesStore, id) ||
+    workspaceCachedIds.has(id) ||
+    registeredSystemIds.has(id) ||
+    System.has(id);
+
   System.delete(id);
   registeredSystemIds.delete(id);
   workspaceCachedIds.delete(id);
@@ -72,23 +113,46 @@ const evictModuleCache = (id: string): void => {
           (manifestPrefix !== null && resolved.startsWith(manifestPrefix))))
     ) {
       delete immutableResolutionCache[cacheKey];
+      didEvict = true;
+    }
+  }
+
+  for (const [cacheKey, resolved] of workspaceResolutionCache.entries()) {
+    if (
+      resolved === id ||
+      (manifestDir !== null &&
+        (resolved === manifestDir ||
+          (manifestPrefix !== null && resolved.startsWith(manifestPrefix))))
+    ) {
+      workspaceResolutionCache.delete(cacheKey);
+      didEvict = true;
     }
   }
 
   const directPkgPath = isManifest
     ? id
     : path.join(path.dirname(id), "package.json");
-  delete pkgJsonCache[directPkgPath];
+  if (Object.prototype.hasOwnProperty.call(pkgJsonCache, directPkgPath)) {
+    delete pkgJsonCache[directPkgPath];
+    didEvict = true;
+  }
   for (const pkgPath of Object.keys(pkgJsonCache)) {
     const pkgDir = path.dirname(pkgPath);
     if (pkgDir && pkgDir !== "/" && id.startsWith(`${pkgDir}/`)) {
       delete pkgJsonCache[pkgPath];
+      didEvict = true;
     }
   }
 
-  // Propagate explicit `delete require.cache[id]` (both workspace helpers and
-  // evicted node_modules packages) to any cached workspace consumers.
-  invalidateWorkspaceGeneration();
+  if (workspaceObservations.delete(`src:${id}`)) {
+    didEvict = true;
+  }
+
+  if (didEvict) {
+    // Propagate explicit `delete require.cache[id]` (both workspace helpers and
+    // evicted node_modules packages) to any cached workspace consumers.
+    invalidateWorkspaceGeneration();
+  }
 };
 
 const installedModulesStore: Record<string, { exports: any; loaded: boolean }> =
@@ -115,22 +179,32 @@ const RESOLUTION_EXTENSIONS = [
   "/index.json",
 ];
 
-const tryReadFile = (p: string): string | null => {
-  try {
-    return fs.readFileSync(p, "utf8") as string;
-  } catch {
-    return null;
+const tryReadFile = (
+  p: string,
+  readCache?: Map<string, string | null>,
+): string | null => {
+  if (readCache?.has(p)) {
+    return readCache.get(p) ?? null;
   }
+  let content: string | null;
+  try {
+    content = fs.readFileSync(p, "utf8") as string;
+  } catch {
+    content = null;
+  }
+  readCache?.set(p, content);
+  return content;
 };
 
 const resolveWithExtensions = (
   p: string,
   skipIndexJsIfJs = false,
+  readCache?: Map<string, string | null>,
 ): { code: string; id: string } | null => {
   for (const ext of RESOLUTION_EXTENSIONS) {
     if (skipIndexJsIfJs && ext === "/index.js" && p.endsWith(".js")) continue;
     const candidate = p + ext;
-    const code = tryReadFile(candidate);
+    const code = tryReadFile(candidate, readCache);
     if (code !== null) return { code, id: candidate };
   }
   return null;
@@ -139,14 +213,16 @@ const resolveWithExtensions = (
 const resolveWorkspacePath = (
   id: string,
   context: string,
+  readCache?: Map<string, string | null>,
 ): { code: string; id: string } | null => {
   const candidate = id.startsWith(".") ? path.join(context, id) : id;
-  return resolveWithExtensions(candidate, id.endsWith(".js"));
+  return resolveWithExtensions(candidate, id.endsWith(".js"), readCache);
 };
 
 const resolveFromNodeModules = (
   id: string,
   context: string,
+  readCache?: Map<string, string | null>,
 ): { code: string; id: string } | null => {
   let searchPaths = searchPathsCache[context];
   if (!searchPaths) {
@@ -161,7 +237,7 @@ const resolveFromNodeModules = (
     const pkgPath = path.join(nodeModulesPath, "package.json");
 
     if (!pkgJsonCache[pkgPath]) {
-      const json = tryReadFile(pkgPath);
+      const json = tryReadFile(pkgPath, readCache);
       if (json) {
         try {
           const parsed = JSON.parse(json);
@@ -173,13 +249,13 @@ const resolveFromNodeModules = (
     }
     if (pkgJsonCache[pkgPath]?.main) {
       const pkgMain = path.resolve(nodeModulesPath, pkgJsonCache[pkgPath].main);
-      const res = resolveWithExtensions(pkgMain);
+      const res = resolveWithExtensions(pkgMain, false, readCache);
       if (res) {
         return res;
       }
     }
 
-    const res = resolveWithExtensions(nodeModulesPath);
+    const res = resolveWithExtensions(nodeModulesPath, false, readCache);
     if (res) {
       return res;
     }
@@ -190,18 +266,22 @@ const resolveFromNodeModules = (
 const resolveModuleFromFs = (
   id: string,
   context: string,
+  readCache?: Map<string, string | null>,
 ): { code: string; id: string } | null =>
   id.startsWith("/") || id.startsWith(".")
-    ? resolveWorkspacePath(id, context)
-    : resolveFromNodeModules(id, context);
+    ? resolveWorkspacePath(id, context, readCache)
+    : resolveFromNodeModules(id, context, readCache);
 
 const recordWorkspaceSourceObservation = (
   moduleId: string,
   moduleCode: string,
 ): void => {
+  if (lastValidatedFsVersion === undefined) {
+    lastValidatedFsVersion = getCurrentFsVersion();
+  }
   workspaceObservations.set(
     `src:${moduleId}`,
-    () => tryReadFile(moduleId) === moduleCode,
+    (readCache) => tryReadFile(moduleId, readCache) === moduleCode,
   );
 };
 
@@ -210,11 +290,15 @@ const recordWorkspacePathObservation = (
   id: string,
   expectedId: string,
 ): void => {
+  if (lastValidatedFsVersion === undefined) {
+    lastValidatedFsVersion = getCurrentFsVersion();
+  }
   const cacheKey = `${context}:${id}`;
   workspaceResolutionCache.set(cacheKey, expectedId);
   workspaceObservations.set(
     `res:${cacheKey}`,
-    () => resolveWorkspacePath(id, context)?.id === expectedId,
+    (readCache) =>
+      resolveWorkspacePath(id, context, readCache)?.id === expectedId,
   );
 };
 
@@ -222,10 +306,13 @@ const recordFailedResolutionObservation = (
   context: string,
   id: string,
 ): void => {
+  if (lastValidatedFsVersion === undefined) {
+    lastValidatedFsVersion = getCurrentFsVersion();
+  }
   const cacheKey = `${context}:${id}`;
   workspaceObservations.set(
     `miss:${cacheKey}`,
-    () => resolveModuleFromFs(id, context) === null,
+    (readCache) => resolveModuleFromFs(id, context, readCache) === null,
   );
 };
 
@@ -419,56 +506,76 @@ const loadModule = (
   resolveOnly = false,
   requireChain: readonly string[] = [],
 ): any => {
-  if (workspaceCheckDepth === 0 && !isWorkspaceGenerationValid()) {
-    invalidateWorkspaceGeneration();
+  if (workspaceCheckDepth === 0) {
+    validatedInTopLevelCall = false;
   }
 
   workspaceCheckDepth++;
   try {
-    const cacheKey = `${context}:${id}`;
-    const cachedId =
-      immutableResolutionCache[cacheKey] ??
-      workspaceResolutionCache.get(cacheKey);
-    if (cachedId && installedModules[cachedId]) {
-      return resolveOnly ? cachedId : installedModules[cachedId].exports;
-    }
-
-    // 1. Resolve
     const resolvedId = id.startsWith(".") ? path.join(context, id) : id;
 
-    // 1b. Check live installedModules directly (covers resolved absolute path hits)
-    if (installedModules[resolvedId]) {
-      if (
-        !isImmutableModule(resolvedId, importMaps) &&
-        (id.startsWith("/") || id.startsWith("."))
-      ) {
-        recordWorkspacePathObservation(context, id, resolvedId);
-      }
-      return resolveOnly ? resolvedId : installedModules[resolvedId].exports;
+    // Fast-path Node built-ins without consulting workspace observations.
+    if (id in nodePolyFills) {
+      return resolveOnly ? id : (nodePolyFills as any)[id];
+    }
+    if (
+      !id.startsWith("/") &&
+      !id.startsWith(".") &&
+      resolvedId in nodePolyFills
+    ) {
+      return resolveOnly ? resolvedId : (nodePolyFills as any)[resolvedId];
     }
 
-    // 2. Check Cache (SystemJS) - immutable modules / external SystemJS registrations only
+    const cacheKey = `${context}:${id}`;
+
+    // Fast-path immutable resolution cache hits (node_modules / importMaps).
+    const immutableCachedId = immutableResolutionCache[cacheKey];
+    if (immutableCachedId && installedModules[immutableCachedId]) {
+      return resolveOnly
+        ? immutableCachedId
+        : installedModules[immutableCachedId].exports;
+    }
+
+    // Fast-path SystemJS (immutable modules / external SystemJS registrations).
     const resolvedDef = System.get(resolvedId);
     const sysDef = resolvedDef || (id !== resolvedId && System.get(id));
     if (sysDef) {
       return resolveOnly ? (resolvedDef ? resolvedId : id) : sysDef.default;
     }
 
-    // 3. Check Node Polyfills
-    if (id in nodePolyFills) {
-      return resolveOnly ? id : (nodePolyFills as any)[id];
-    }
-    if (resolvedId in nodePolyFills) {
-      return resolveOnly ? resolvedId : (nodePolyFills as any)[resolvedId];
-    }
-
-    // 4. Check importMaps
+    // Check explicit importMaps before any cached workspace hit check.
     let moduleCode: string | undefined = Object.prototype.hasOwnProperty.call(
       importMaps,
       id,
     )
       ? importMaps[id]
       : undefined;
+    if (moduleCode !== undefined && installedModules[id]) {
+      return resolveOnly ? id : installedModules[id].exports;
+    }
+
+    // Lazily validate workspace generation only when hitting a cached workspace entry.
+    const wsCachedId = workspaceResolutionCache.get(cacheKey);
+    if (wsCachedId && installedModules[wsCachedId]) {
+      ensureWorkspaceGenerationFresh();
+      if (installedModules[wsCachedId]) {
+        return resolveOnly ? wsCachedId : installedModules[wsCachedId].exports;
+      }
+    }
+
+    if (installedModules[resolvedId]) {
+      if (isImmutableModule(resolvedId, importMaps)) {
+        return resolveOnly ? resolvedId : installedModules[resolvedId].exports;
+      }
+      ensureWorkspaceGenerationFresh();
+      if (installedModules[resolvedId]) {
+        if (id.startsWith("/") || id.startsWith(".")) {
+          recordWorkspacePathObservation(context, id, resolvedId);
+        }
+        return resolveOnly ? resolvedId : installedModules[resolvedId].exports;
+      }
+    }
+
     let moduleId = moduleCode !== undefined ? id : resolvedId;
 
     // Fallback: Try resolving from node_modules
@@ -499,8 +606,15 @@ const loadModule = (
     if (moduleCode !== undefined) {
       if (isImmutableModule(moduleId, importMaps)) {
         immutableResolutionCache[cacheKey] = moduleId;
-      } else if (id.startsWith("/") || id.startsWith(".")) {
-        recordWorkspacePathObservation(context, id, moduleId);
+      } else {
+        // An uncached alias (e.g. `../config` resolving to cached `/project/config.js`)
+        // must still invalidate stale workspace state before returning the cached module.
+        if (installedModules[moduleId]) {
+          ensureWorkspaceGenerationFresh();
+        }
+        if (id.startsWith("/") || id.startsWith(".")) {
+          recordWorkspacePathObservation(context, id, moduleId);
+        }
       }
       if (resolveOnly) {
         return moduleId;
@@ -523,6 +637,9 @@ const loadModule = (
     throw createModuleNotFoundError(id, requireChain);
   } finally {
     workspaceCheckDepth--;
+    if (workspaceCheckDepth === 0) {
+      validatedInTopLevelCall = false;
+    }
   }
 };
 
@@ -542,6 +659,8 @@ export async function cjs(
   workspaceObservations.clear();
   workspaceCheckDepth = 0;
   workspaceEpoch = 0;
+  lastValidatedFsVersion = undefined;
+  validatedInTopLevelCall = false;
   [pkgJsonCache, immutableResolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });

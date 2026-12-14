@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use pack_api::{
     endpoint::Endpoint,
     entrypoint::{
-        get_all_written_entrypoints_with_issues_operation, get_entrypoints_with_issues_operation,
-        EntrypointsWithIssues,
+        all_output_assets_operation, get_all_written_entrypoints_with_issues_operation,
+        get_entrypoints_with_issues_operation, EntrypointsWithIssues,
     },
     hmr::{hmr_update_with_issues_operation, HmrUpdateWithIssues},
     project::{ProjectContainer, ProjectOptions, WatchOptions},
@@ -32,15 +32,18 @@ use turbo_tasks::{
     ReadConsistency, ResolvedVc, TransientInstance, TurboTasks, Vc,
 };
 use turbo_tasks_backend::{noop_backing_storage, BackendOptions, EvictionMode, TurboTasksBackend};
-use turbo_tasks_fs::FileContent;
+use turbo_tasks_fs::{rebase, FileContent, FileSystem};
 use turbopack_core::{
-    issue::{PlainIssue, PlainIssueSource, PlainSource},
+    asset::{Asset, AssetContent},
+    issue::{IssueSeverity, PlainIssue, PlainIssueSource, PlainSource},
+    output::OutputAsset,
+    reference::all_assets_from_entries,
     source_pos::SourcePos as SourcePosInner,
     version::{PartialUpdate, TotalUpdate, Update, VersionState},
 };
 use wasm_bindgen::{prelude::wasm_bindgen, JsValue};
 
-use crate::fs::Fs;
+use crate::fs::{bump_fs_mutation_version, Fs};
 use crate::operations::OperationGuard;
 use crate::tokio_runtime::runtime;
 
@@ -74,6 +77,8 @@ static IN_FLIGHT_OUTPUTS: RwLock<Vec<OutputReservation>> = RwLock::new(Vec::new(
 static NEXT_SHUTDOWN_ID: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_SHUTDOWNS: RwLock<Vec<(u64, ShutdownCompletion)>> = RwLock::new(Vec::new());
 
+static NEXT_CONTAINER_ID: AtomicU64 = AtomicU64::new(1);
+
 struct OutputReservationGuard {
     id: u64,
 }
@@ -103,6 +108,8 @@ pub struct PackProject {
     pub turbo_tasks: UtooTurboTasks,
     pub container: ResolvedVc<ProjectContainer>,
     pub dev: bool,
+    pub owns_sources: bool,
+    pub project_root: String,
     pub output_path: PathBuf,
     pub output_paths: Vec<PathBuf>,
     pub config_json: String,
@@ -167,11 +174,11 @@ impl BuildOptions {
     }
 }
 
-pub fn create_turbo_tasks() -> Result<UtooTurboTasks> {
+pub fn create_turbo_tasks(dependency_tracking: bool) -> Result<UtooTurboTasks> {
     Ok(TurboTasks::new(TurboTasksBackend::new(
         BackendOptions {
             storage_mode: None,
-            dependency_tracking: true,
+            dependency_tracking,
             eviction_mode: EvictionMode::Off,
             ..Default::default()
         },
@@ -208,11 +215,16 @@ async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
     ACTIVE_SHUTDOWNS.write().push((id, rx.clone()));
 
     // `stop_and_wait` performs synchronous parallel cleanup that expects a current Tokio handle.
-    // Keep both shutdown and the final `PackProject` drop off the browser's local executor, and
-    // track completion globally so `dispose_pack_project()` waits for already-draining compilers.
+    // Stop any attached filesystem watchers before tearing down `turbo_tasks`, and keep both
+    // shutdown and the final `PackProject` drop off the browser's local executor.
     runtime().spawn(async move {
         let guard = ActiveShutdownGuard { id };
         let inner = tokio::spawn(async move {
+            let container = project.container;
+            let _ = project
+                .turbo_tasks
+                .run(async move { container.stop_watching_sources().await })
+                .await;
             project.turbo_tasks.stop_and_wait().await;
         });
         let res = inner
@@ -225,51 +237,83 @@ async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
     wait_for_shutdown(rx).await
 }
 
-fn take_project_for_shutdown(
-    slot: &RwLock<Option<Arc<PackProject>>>,
-    filter_paths: Option<&[PathBuf]>,
-) -> Option<(Arc<PackProject>, OutputReservationGuard)> {
-    // Always acquire IN_FLIGHT_OUTPUTS before slot locks to preserve lock ordering.
-    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
-    let mut slot_guard = slot.write();
-    if let Some(paths) = filter_paths {
-        let overlaps = slot_guard
-            .as_ref()
-            .is_some_and(|p| has_overlapping_paths(&p.output_paths, paths));
-        if !overlaps {
-            return None;
-        }
+enum RetiredSlot {
+    None,
+    DetachedShared,
+    Drain(Arc<PackProject>, OutputReservationGuard),
+}
+
+async fn finish_retired_slot(retired: RetiredSlot) -> Result<()> {
+    match retired {
+        RetiredSlot::None | RetiredSlot::DetachedShared => Ok(()),
+        RetiredSlot::Drain(project, _draining_guard) => shutdown_pack_project(project).await,
     }
-    let project = slot_guard.take()?;
+}
+
+fn retire_dev_slot() -> RetiredSlot {
+    // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECT.
+    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+    let mut dev_guard = GLOBAL_DEV_PROJECT.write();
+    let build_guard = GLOBAL_BUILD_PROJECT.read();
+    let Some(project) = dev_guard.take() else {
+        return RetiredSlot::None;
+    };
+    let shared_with_build = build_guard
+        .as_ref()
+        .is_some_and(|b| Arc::ptr_eq(&b.turbo_tasks, &project.turbo_tasks));
+    if shared_with_build {
+        return RetiredSlot::DetachedShared;
+    }
     let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
     in_flight.push(OutputReservation {
         id,
         kind: ReservationKind::Draining,
         paths: project.output_paths.clone(),
     });
-    Some((project, OutputReservationGuard { id }))
+    RetiredSlot::Drain(project, OutputReservationGuard { id })
 }
 
-async fn stop_project_slot(
-    slot: &RwLock<Option<Arc<PackProject>>>,
-    filter_paths: Option<&[PathBuf]>,
-) -> Result<()> {
-    let Some((project, _draining_guard)) = take_project_for_shutdown(slot, filter_paths) else {
-        return Ok(());
+fn retire_build_slot(filter_paths: Option<&[PathBuf]>) -> RetiredSlot {
+    // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECT.
+    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+    let dev_guard = GLOBAL_DEV_PROJECT.read();
+    let mut build_guard = GLOBAL_BUILD_PROJECT.write();
+    if let Some(paths) = filter_paths {
+        let overlaps = build_guard
+            .as_ref()
+            .is_some_and(|p| has_overlapping_paths(&p.output_paths, paths));
+        if !overlaps {
+            return RetiredSlot::None;
+        }
+    }
+    let Some(project) = build_guard.take() else {
+        return RetiredSlot::None;
     };
-    shutdown_pack_project(project).await
+    let shared_with_dev = dev_guard
+        .as_ref()
+        .is_some_and(|d| Arc::ptr_eq(&d.turbo_tasks, &project.turbo_tasks));
+    if shared_with_dev {
+        return RetiredSlot::DetachedShared;
+    }
+    let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
+    in_flight.push(OutputReservation {
+        id,
+        kind: ReservationKind::Draining,
+        paths: project.output_paths.clone(),
+    });
+    RetiredSlot::Drain(project, OutputReservationGuard { id })
 }
 
 pub async fn stop_dev_project() -> Result<()> {
-    stop_project_slot(&GLOBAL_DEV_PROJECT, None).await
+    finish_retired_slot(retire_dev_slot()).await
 }
 
 async fn stop_build_project() -> Result<()> {
-    stop_project_slot(&GLOBAL_BUILD_PROJECT, None).await
+    finish_retired_slot(retire_build_slot(None)).await
 }
 
 async fn stop_overlapping_build_project(output_paths: &[PathBuf]) -> Result<()> {
-    stop_project_slot(&GLOBAL_BUILD_PROJECT, Some(output_paths)).await
+    finish_retired_slot(retire_build_slot(Some(output_paths))).await
 }
 
 async fn await_active_shutdowns() -> Result<()> {
@@ -295,12 +339,36 @@ async fn await_active_shutdowns() -> Result<()> {
 }
 
 pub async fn dispose_pack_project() -> Result<()> {
+    let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        let mut dev_guard = GLOBAL_DEV_PROJECT.write();
+        let mut build_guard = GLOBAL_BUILD_PROJECT.write();
+        let mut seen_ptrs: Vec<*const TurboTasks<TurboTasksBackend>> = Vec::new();
+        let mut projects = Vec::new();
+        for maybe in [dev_guard.take(), build_guard.take()] {
+            if let Some(project) = maybe {
+                let ptr = Arc::as_ptr(&project.turbo_tasks);
+                if !seen_ptrs.contains(&ptr) {
+                    seen_ptrs.push(ptr);
+                    let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
+                    let paths = project.output_paths.clone();
+                    in_flight.push(OutputReservation {
+                        id,
+                        kind: ReservationKind::Draining,
+                        paths,
+                    });
+                    projects.push((project, OutputReservationGuard { id }));
+                }
+            }
+        }
+        projects
+    };
+
     let mut first_err: Option<anyhow::Error> = None;
-    if let Err(err) = stop_dev_project().await {
-        first_err.get_or_insert(err);
-    }
-    if let Err(err) = stop_build_project().await {
-        first_err.get_or_insert(err);
+    for (project, _guard) in draining {
+        if let Err(err) = shutdown_pack_project(project).await {
+            first_err.get_or_insert(err);
+        }
     }
     if let Err(err) = await_active_shutdowns().await {
         first_err.get_or_insert(err);
@@ -483,7 +551,6 @@ fn has_overlapping_paths(a: &[PathBuf], b: &[PathBuf]) -> bool {
 
 struct ReservationOutcome {
     guard: OutputReservationGuard,
-    dev_active_or_starting: bool,
     other_build_in_flight: bool,
 }
 
@@ -546,10 +613,6 @@ fn reserve_output_paths(
         }
     }
 
-    let dev_active_or_starting = active_dev.is_some()
-        || in_flight
-            .iter()
-            .any(|r| r.kind == ReservationKind::DevStarting);
     let other_build_in_flight = in_flight.iter().any(|r| r.kind == ReservationKind::Build);
     let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
     in_flight.push(OutputReservation {
@@ -560,7 +623,6 @@ fn reserve_output_paths(
 
     Ok(ReservationOutcome {
         guard: OutputReservationGuard { id },
-        dev_active_or_starting,
         other_build_in_flight,
     })
 }
@@ -581,6 +643,46 @@ struct EffectivePackConfig {
     output_paths: Vec<PathBuf>,
     output_clean: bool,
     watch_ignored: Vec<RcStr>,
+}
+
+fn extract_output_settings(config: &Value) -> Result<(String, bool, Option<String>)> {
+    let config_obj = config
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("Invalid configuration: expected a JSON object"))?;
+
+    let (raw_output_path, output_clean) = match config_obj.get("output") {
+        None | Some(Value::Null) => ("dist".to_string(), false),
+        Some(Value::Object(output_obj)) => {
+            let path = match output_obj.get("path") {
+                None | Some(Value::Null) => "dist".to_string(),
+                Some(Value::String(s)) => s.clone(),
+                Some(_) => anyhow::bail!("Invalid `output.path`: expected a string"),
+            };
+            let clean = match output_obj.get("clean") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => anyhow::bail!("Invalid `output.clean`: expected a boolean"),
+            };
+            (path, clean)
+        }
+        Some(_) => anyhow::bail!("Invalid `output`: expected an object"),
+    };
+
+    let raw_server_output_path = match config_obj.get("server") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(server_obj)) => match server_obj.get("output") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(server_output_obj)) => match server_output_obj.get("path") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(_) => anyhow::bail!("Invalid `server.output.path`: expected a string"),
+            },
+            Some(_) => anyhow::bail!("Invalid `server.output`: expected an object"),
+        },
+        Some(_) => anyhow::bail!("Invalid `server`: expected an object"),
+    };
+
+    Ok((raw_output_path, output_clean, raw_server_output_path))
 }
 
 async fn load_effective_config(
@@ -628,24 +730,11 @@ async fn load_effective_config(
         config["devServer"]["hot"] = json!(true);
     }
 
-    let output_obj = config.get("output");
-    let raw_output_path = output_obj
-        .and_then(|o| o.get("path"))
-        .and_then(|p| p.as_str())
-        .unwrap_or("dist");
-    let output_clean = output_obj
-        .and_then(|o| o.get("clean"))
-        .and_then(|c| c.as_bool())
-        .unwrap_or(false);
+    let (raw_output_path, output_clean, raw_server_output_path) = extract_output_settings(&config)?;
 
     let root_path = Path::new(project_root);
-    let output_path = normalize_lexical_path(root_path, raw_output_path);
-    let raw_server_output_path = config
-        .get("server")
-        .and_then(|s| s.get("output"))
-        .and_then(|o| o.get("path"))
-        .and_then(|p| p.as_str());
-    let server_output_path = match raw_server_output_path {
+    let output_path = normalize_lexical_path(root_path, &raw_output_path);
+    let server_output_path = match raw_server_output_path.as_deref() {
         Some(server_path) => normalize_lexical_path(root_path, server_path),
         None => normalize_lexical_path(&output_path, "server"),
     };
@@ -689,6 +778,8 @@ async fn load_effective_config(
     }
 
     let config_json = serde_json::to_string(&config)?;
+    serde_json::from_str::<pack_core::config::Config>(&config_json)
+        .with_context(|| format!("Invalid utoopack configuration: {config_json}"))?;
     Ok(EffectivePackConfig {
         config_json,
         output_path,
@@ -728,16 +819,48 @@ async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()>
     };
 
     let entries = read_dir.collect::<std::io::Result<Vec<_>>>()?;
-    for entry in entries {
-        let entry_path = normalized_output.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            tokio_fs_ext::remove_dir_all(&entry_path).await?;
-        } else {
-            tokio_fs_ext::remove_file(&entry_path).await?;
-        }
+    if entries.is_empty() {
+        return Ok(());
     }
 
+    bump_fs_mutation_version();
+    futures::future::try_join_all(entries.into_iter().map(|entry| {
+        let entry_path = normalized_output.join(entry.file_name());
+        async move {
+            if entry.file_type()?.is_dir() {
+                tokio_fs_ext::remove_dir_all(&entry_path).await?;
+            } else {
+                tokio_fs_ext::remove_file(&entry_path).await?;
+            }
+            Ok::<(), std::io::Error>(())
+        }
+    }))
+    .await?;
+
     Ok(())
+}
+
+fn build_project_options(
+    project_root: &str,
+    effective: &EffectivePackConfig,
+    dev: bool,
+    watch_enable: bool,
+) -> ProjectOptions {
+    let project_path: RcStr = project_root.into();
+    ProjectOptions {
+        root_path: project_path.clone(),
+        project_path: project_path.clone(),
+        config: effective.config_json.clone().into(),
+        build_id: project_path,
+        watch: WatchOptions {
+            enable: watch_enable,
+            ignored: effective.watch_ignored.clone(),
+            ..Default::default()
+        },
+        dev,
+        pack_path: rcstr!("./"),
+        process_env: Default::default(),
+    }
 }
 
 async fn create_pack_project(
@@ -745,36 +868,27 @@ async fn create_pack_project(
     effective: &EffectivePackConfig,
     dev: bool,
     watch_enable: bool,
+    dependency_tracking: bool,
 ) -> Result<Arc<PackProject>> {
-    let project_path: RcStr = project_root.into();
+    let options = build_project_options(&project_root, effective, dev, watch_enable);
+    let container_name: RcStr = format!(
+        "utoopack-web-{}-{}",
+        if dev { "dev" } else { "build" },
+        NEXT_CONTAINER_ID.fetch_add(1, Ordering::Relaxed)
+    )
+    .into();
     let config_json = effective.config_json.clone();
     let watch_ignored = effective.watch_ignored.clone();
     let output_path = effective.output_path.clone();
     let output_paths = effective.output_paths.clone();
 
-    let options = ProjectOptions {
-        root_path: project_path.clone(),
-        project_path: project_path.clone(),
-        config: config_json.clone().into(),
-        build_id: project_path,
-        watch: WatchOptions {
-            enable: watch_enable,
-            ignored: watch_ignored.clone(),
-            ..Default::default()
-        },
-        dev,
-        pack_path: rcstr!("./"),
-        process_env: Default::default(),
-    };
-
     tracing::debug!("ProjectOptions: {:?}", options);
 
     let init_task = runtime().spawn(async move {
-        let turbo_tasks = create_turbo_tasks()?;
+        let turbo_tasks = create_turbo_tasks(dependency_tracking)?;
         let container = turbo_tasks
             .run(async move {
-                let container_op =
-                    ProjectContainer::new_operation("utoopack-web".into(), options.dev);
+                let container_op = ProjectContainer::new_operation(container_name, options.dev);
                 ProjectContainer::initialize(container_op, options).await?;
 
                 container_op.resolve().strongly_consistent().await
@@ -785,6 +899,8 @@ async fn create_pack_project(
             turbo_tasks,
             container,
             dev,
+            owns_sources: true,
+            project_root,
             output_path,
             output_paths,
             config_json,
@@ -799,16 +915,165 @@ async fn create_pack_project(
     Ok(Arc::new(pack_context))
 }
 
+async fn create_shared_pack_project(
+    source_owner: &PackProject,
+    project_root: String,
+    effective: &EffectivePackConfig,
+    dev: bool,
+) -> Result<Arc<PackProject>> {
+    let options = build_project_options(&project_root, effective, dev, false);
+    let container_name: RcStr = format!(
+        "utoopack-web-{}-{}",
+        if dev { "dev" } else { "build" },
+        NEXT_CONTAINER_ID.fetch_add(1, Ordering::Relaxed)
+    )
+    .into();
+    let turbo_tasks = source_owner.turbo_tasks.clone();
+    let owner_container = source_owner.container;
+    let config_json = effective.config_json.clone();
+    let watch_ignored = effective.watch_ignored.clone();
+    let output_path = effective.output_path.clone();
+    let output_paths = effective.output_paths.clone();
+
+    let init_task = runtime().spawn(async move {
+        let turbo_tasks_for_run = turbo_tasks.clone();
+        let container = turbo_tasks_for_run
+            .run(async move {
+                let container_op = ProjectContainer::new_operation(container_name, options.dev);
+                ProjectContainer::initialize_with_shared_sources(
+                    container_op,
+                    owner_container,
+                    options,
+                )
+                .await?;
+
+                container_op.resolve().strongly_consistent().await
+            })
+            .await?;
+
+        Ok::<PackProject, anyhow::Error>(PackProject {
+            turbo_tasks,
+            container,
+            dev,
+            owns_sources: false,
+            project_root,
+            output_path,
+            output_paths,
+            config_json,
+            watch_ignored,
+        })
+    });
+    let _operation = OperationGuard::track_tokio(&init_task);
+    let pack_context = init_task
+        .await
+        .context("fail to initialize shared pack project")??;
+
+    Ok(Arc::new(pack_context))
+}
+
+#[turbo_tasks::value(transparent)]
+struct ExpectedOutputAssets(Vec<(RcStr, ResolvedVc<Box<dyn OutputAsset>>)>);
+
+#[turbo_tasks::function(operation, root)]
+async fn collect_expected_output_assets_operation(
+    container: ResolvedVc<ProjectContainer>,
+) -> Result<Vc<ExpectedOutputAssets>> {
+    let project = container.project();
+    let client_root = project.client_root().owned().await?;
+    let client_output = project.dist_root().owned().await?;
+    let output_fs = project.output_fs().await?;
+    let output_root = project.output_fs().root().owned().await?;
+
+    let all_assets_op = all_assets_from_entries(all_output_assets_operation(container).connect());
+    let all_assets = all_assets_op.await?;
+    let mut out = Vec::with_capacity(all_assets.len());
+    for &asset in all_assets.iter() {
+        let path = asset.path().await?;
+        let emitted_path = if path.is_inside_ref(&output_root) {
+            (&*path).clone()
+        } else if path.is_inside_ref(&client_root) {
+            rebase((&*path).clone(), client_root.clone(), client_output.clone())
+                .owned()
+                .await?
+        } else {
+            continue;
+        };
+        let sys_path = output_fs.to_sys_path(&emitted_path);
+        out.push((
+            RcStr::from(
+                normalize_opfs_path(&sys_path)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            asset,
+        ));
+    }
+    Ok(Vc::cell(out))
+}
+
+// Only used after `clean_output_dir` cleared a reused `output_fs` directory so unchanged
+// chunks skipped by Turbopack's `EffectStateStorage` write-dedup are restored to OPFS.
+async fn write_cleaned_unchanged_assets(
+    pack_project: &PackProject,
+    expected_assets: &[(RcStr, ResolvedVc<Box<dyn OutputAsset>>)],
+) -> Result<()> {
+    let mut missing: Vec<(PathBuf, ResolvedVc<Box<dyn OutputAsset>>)> = Vec::new();
+    for (path_str, asset) in expected_assets {
+        let path = PathBuf::from(path_str.as_str());
+        if tokio_fs_ext::metadata(&path).await.is_err() {
+            missing.push((path, *asset));
+        }
+    }
+
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    let turbo_tasks = pack_project.turbo_tasks.clone();
+    let file_contents: Vec<(PathBuf, Vec<u8>)> = runtime()
+        .spawn(async move {
+            turbo_tasks
+                .run(async move {
+                    let mut contents = Vec::with_capacity(missing.len());
+                    for (path, asset) in missing {
+                        let AssetContent::File(file_content) = *asset.content().await? else {
+                            continue;
+                        };
+                        if let FileContent::Content(file) = &*file_content.await? {
+                            contents.push((path, file.content().to_bytes().into_owned()));
+                        }
+                    }
+                    Ok::<_, anyhow::Error>(contents)
+                })
+                .await
+        })
+        .await??;
+
+    if !file_contents.is_empty() {
+        for (path, bytes) in file_contents {
+            if let Some(parent) = path.parent() {
+                tokio_fs_ext::create_dir_all(parent).await?;
+            }
+            tokio_fs_ext::write(&path, &bytes).await?;
+        }
+        bump_fs_mutation_version();
+    }
+
+    Ok(())
+}
+
 async fn run_entrypoints_build(
     pack_project: Arc<PackProject>,
+    rewrite_cleaned_assets: bool,
 ) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
+    let project_for_build = pack_project.clone();
     let build_task = runtime().spawn(async move {
         let start = Instant::now();
-        let turbo_tasks = pack_project.turbo_tasks.clone();
-        let container = pack_project.container;
-        let (_entrypoints, issues) = turbo_tasks
+        let turbo_tasks = project_for_build.turbo_tasks.clone();
+        let container = project_for_build.container;
+        let (issues, expected_assets) = turbo_tasks
             .run(async move {
                 let entrypoints_with_issues_op =
                     get_all_written_entrypoints_with_issues_operation(container);
@@ -819,12 +1084,23 @@ async fn run_entrypoints_build(
                     .await?;
 
                 let EntrypointsWithIssues {
-                    entrypoints,
+                    entrypoints: _,
                     issues,
                     effects: _,
                 } = &*entrypoints_with_issues;
 
-                Ok((entrypoints.clone(), issues.clone()))
+                let has_fatal_issue = issues.iter().any(|i| i.severity <= IssueSeverity::Error);
+                let expected = if !rewrite_cleaned_assets || has_fatal_issue {
+                    None
+                } else {
+                    Some(
+                        collect_expected_output_assets_operation(container)
+                            .read_strongly_consistent()
+                            .await?,
+                    )
+                };
+
+                Ok::<_, anyhow::Error>((issues.clone(), expected))
             })
             .await?;
 
@@ -835,10 +1111,13 @@ async fn run_entrypoints_build(
         };
         let json_str =
             serde_json::to_string(&result).map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        Ok::<String, anyhow::Error>(json_str)
+        Ok::<(String, Option<turbo_tasks::ReadRef<ExpectedOutputAssets>>), anyhow::Error>((
+            json_str,
+            expected_assets,
+        ))
     });
     let _operation = OperationGuard::track_tokio(&build_task);
-    build_task
+    let (json_str, expected_assets) = build_task
         .await
         .map_err(|error| {
             if error.is_cancelled() {
@@ -847,19 +1126,27 @@ async fn run_entrypoints_build(
                 JsError::new(&format!("Failed to run build task: {error:?}"))
             }
         })?
-        .map_or_else(
-            |e| Err(JsError::new(&PrettyPrintError(&e).to_string())),
-            |json_str| {
-                js_sys::JSON::parse(&json_str)
-                    .map_err(|e| JsError::new(&format!("Failed to parse JSON: {:?}", e)))
-            },
-        )
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
+    if let Some(expected_assets) = expected_assets {
+        write_cleaned_unchanged_assets(&pack_project, &expected_assets)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
+
+    js_sys::JSON::parse(&json_str)
+        .map_err(|e| JsError::new(&format!("Failed to parse JSON: {:?}", e)))
+}
+
+fn watch_ignored_contains_all(existing: &[RcStr], required: &[RcStr]) -> bool {
+    required.iter().all(|item| existing.contains(item))
 }
 
 /// Build operation.
 pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
+    bump_fs_mutation_version();
     let project_root = resolve_project_root()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
@@ -881,10 +1168,9 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     let _reservation_guard = reservation.guard;
 
-    if reservation.dev_active_or_starting || reservation.other_build_in_flight {
-        // An idle cached standalone compiler targeting any overlapping output retains
-        // Turbopack write-dedup state for that tree. Shut it down before modifying the
-        // tree via an ephemeral build so future standalone builds still emit all assets.
+    if reservation.other_build_in_flight {
+        // Concurrent build mode: use an isolated ephemeral container without dependency tracking
+        // or filesystem watching so the primary cached compiler and live dev session stay intact.
         stop_overlapping_build_project(&effective.output_paths)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
@@ -893,19 +1179,17 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
         }
-        // Coexistence / concurrent-build mode: use an isolated ephemeral container without a
-        // filesystem watcher so the live dev session or cached standalone compiler stays intact.
-        let ephemeral_project = create_pack_project(project_root, &effective, false, false)
+        let ephemeral_project = create_pack_project(project_root, &effective, false, false, false)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-        let build_res = run_entrypoints_build(ephemeral_project.clone()).await;
+        let build_res = run_entrypoints_build(ephemeral_project.clone(), false).await;
         if let Err(err) = shutdown_pack_project(ephemeral_project).await {
             tracing::warn!("Failed to shut down ephemeral build container: {:?}", err);
         }
         return build_res;
     }
 
-    if options.cleanup || effective.output_clean {
+    if options.cleanup {
         tracing::info!("cleanup: disposing cached build compiler instance");
         stop_build_project()
             .await
@@ -919,33 +1203,58 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
     }
 
     let existing_build = GLOBAL_BUILD_PROJECT.read().as_ref().cloned();
-    let pack_project = match existing_build {
+    let (pack_project, reused_output_fs) = match existing_build {
         Some(existing)
-            if existing.config_json == effective.config_json
+            if existing.project_root == project_root
+                && existing.config_json == effective.config_json
                 && existing.watch_ignored == effective.watch_ignored =>
         {
-            existing
+            (existing, true)
         }
         Some(_) => {
             stop_build_project()
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-            let created = create_pack_project(project_root, &effective, false, true)
-                .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            let dev_owner = GLOBAL_DEV_PROJECT.read().as_ref().cloned();
+            let (created, reused_output_fs) = match dev_owner {
+                Some(dev_project) if dev_project.project_root == project_root => (
+                    create_shared_pack_project(&dev_project, project_root, &effective, false)
+                        .await
+                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?,
+                    true,
+                ),
+                _ => (
+                    create_pack_project(project_root, &effective, false, true, true)
+                        .await
+                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?,
+                    false,
+                ),
+            };
             *GLOBAL_BUILD_PROJECT.write() = Some(created.clone());
-            created
+            (created, reused_output_fs)
         }
         None => {
-            let created = create_pack_project(project_root, &effective, false, true)
-                .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            let dev_owner = GLOBAL_DEV_PROJECT.read().as_ref().cloned();
+            let (created, reused_output_fs) = match dev_owner {
+                Some(dev_project) if dev_project.project_root == project_root => (
+                    create_shared_pack_project(&dev_project, project_root, &effective, false)
+                        .await
+                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?,
+                    true,
+                ),
+                _ => (
+                    create_pack_project(project_root, &effective, false, true, true)
+                        .await
+                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?,
+                    false,
+                ),
+            };
             *GLOBAL_BUILD_PROJECT.write() = Some(created.clone());
-            created
+            (created, reused_output_fs)
         }
     };
 
-    run_entrypoints_build(pack_project).await
+    run_entrypoints_build(pack_project, effective.output_clean && reused_output_fs).await
 }
 
 /// Subscribe to entrypoints changes.
@@ -978,20 +1287,27 @@ pub async fn project_entrypoints_subscribe(
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?
             .guard;
 
-    // Release any previous dev session (and idle standalone build container when no build is in flight).
     stop_dev_project()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    stop_overlapping_build_project(&effective.output_paths)
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+
     let has_in_flight_build = IN_FLIGHT_OUTPUTS
         .read()
         .iter()
         .any(|r| r.kind == ReservationKind::Build);
-    if !has_in_flight_build {
+    let reusable_build_owner = {
+        let build_guard = GLOBAL_BUILD_PROJECT.read();
+        build_guard.as_ref().and_then(|build| {
+            let compatible = build.project_root == project_root
+                && watch_ignored_contains_all(&build.watch_ignored, &effective.watch_ignored);
+            compatible.then(|| build.clone())
+        })
+    };
+    if reusable_build_owner.is_none() && !has_in_flight_build {
         stop_build_project()
-            .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    } else {
-        stop_overlapping_build_project(&effective.output_paths)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
@@ -1002,9 +1318,16 @@ pub async fn project_entrypoints_subscribe(
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
-    let pack_project = create_pack_project(project_root, &effective, true, true)
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let pack_project = match reusable_build_owner {
+        Some(build_owner) => {
+            create_shared_pack_project(&build_owner, project_root, &effective, true)
+                .await
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?
+        }
+        None => create_pack_project(project_root, &effective, true, true, true)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?,
+    };
     {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
         *GLOBAL_DEV_PROJECT.write() = Some(pack_project.clone());
@@ -1024,6 +1347,7 @@ pub async fn project_entrypoints_subscribe(
                 async move {
                     let start = Instant::now();
                     tracing::info!("dev build started...");
+                    bump_fs_mutation_version();
 
                     let entrypoints_with_issues_op =
                         get_all_written_entrypoints_with_issues_operation(container);
