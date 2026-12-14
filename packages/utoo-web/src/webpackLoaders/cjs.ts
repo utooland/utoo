@@ -294,6 +294,10 @@ const recordWorkspacePathObservation = (
     lastValidatedFsVersion = getCurrentFsVersion();
   }
   const cacheKey = `${context}:${id}`;
+  const prevExpectedId = workspaceResolutionCache.get(cacheKey);
+  if (prevExpectedId !== undefined && prevExpectedId !== expectedId) {
+    invalidateWorkspaceGeneration();
+  }
   workspaceResolutionCache.set(cacheKey, expectedId);
   workspaceObservations.set(
     `res:${cacheKey}`,
@@ -554,12 +558,18 @@ const loadModule = (
       return resolveOnly ? id : installedModules[id].exports;
     }
 
-    // Lazily validate workspace generation only when hitting a cached workspace entry.
+    // Lazily validate workspace generation whenever hitting a recorded workspace resolution
+    // (including unresolved-target `require.resolve()` hits).
     const wsCachedId = workspaceResolutionCache.get(cacheKey);
-    if (wsCachedId && installedModules[wsCachedId]) {
+    if (wsCachedId) {
       ensureWorkspaceGenerationFresh();
-      if (installedModules[wsCachedId]) {
-        return resolveOnly ? wsCachedId : installedModules[wsCachedId].exports;
+      if (workspaceResolutionCache.get(cacheKey) === wsCachedId) {
+        if (resolveOnly) {
+          return wsCachedId;
+        }
+        if (installedModules[wsCachedId]) {
+          return installedModules[wsCachedId].exports;
+        }
       }
     }
 

@@ -1057,4 +1057,28 @@ module.exports = value;
     delete req.cache["/project/node_modules/pkg/package.json"];
     expect(req("pkg")).toBe("v2");
   });
+
+  it("invalidates cached dependents when require.resolve() runs before reloading after a shadowing file is added", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/helper/index.js",
+      `module.exports = "from-index";`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require.resolve("./helper");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toBe("/project/helper/index.js");
+
+    testState.files.set("/project/helper.js", `module.exports = "from-file";`);
+    expect(req.resolve("./helper")).toBe("/project/helper.js");
+    expect(req("./config")).toBe("/project/helper.js");
+  });
 });

@@ -192,7 +192,10 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       entry: [{ import: "./src/index.tsx", name: "index" }],
       output: {
         path: outputPath,
-        publicPath: `/preview/${outputPath.replace(/\\/g, "/")}`,
+        publicPath:
+          typeof outputPath === "string"
+            ? `/preview/${outputPath.replace(/\\/g, "/")}`
+            : "/preview/invalid",
         ...(clean ? { clean: true } : {}),
       },
       nodePolyFill: true,
