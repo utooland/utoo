@@ -280,7 +280,10 @@ be named `common`, have no module filter, select initial chunks and set or
 inherit `minChunks` of at least two. Styles used by enough entries
 go into one shared stylesheet. Each participating entry loads it before its
 remaining CSS. This can change cascade order and include styles used by other
-pages. Styles also used by async groups stay out of the shared stylesheet.
+pages. When every participating entry starts its remaining CSS with the same
+styles, the bundler can append that prefix to the shared file in order.
+Entries with external `@import` rules in the remainder keep the original
+split. Lazy imports still load only the styles they need.
 
 Explicit `optimization.cssChunking` takes precedence. This mapping covers CSS
 grouping only. It does not apply Webpack's vendor or size rules, or use the
