@@ -27,22 +27,33 @@ const remainders = {
   b: ["rare-ab", "mixed", "only-b"],
   c: ["only-c", "mixed"],
   d: ["only-d"],
-  e: ["only-e"],
 };
 const [common] = initialCss("a");
 assert.ok(common, "entry a must load a common stylesheet");
 // Entries b and c import the shared styles in opposite orders. The first
 // declared entry (b) wins the tie, regardless of graph traversal order.
-assert.deepEqual(selectors(common), ["shared-y", "shared-x"]);
+// Every common consumer imports base.css on startup. A lazy dependency on it
+// must not copy it into every remainder or move it ahead of the common group.
+// late.css follows entry-specific styles, so extracting it would reorder CSS.
+assert.deepEqual(selectors(common), ["shared-y", "shared-x", "base"]);
 
 const initialFiles = new Set([common]);
 for (const [entry, expected] of Object.entries(remainders)) {
   const css = initialCss(entry);
   assert.equal(css.length, 2, "expected common and entry CSS for " + entry);
   assert.equal(css[0], common, "common CSS must load first for " + entry);
-  assert.deepEqual(selectors(css[1]), expected, "entry CSS for " + entry);
+  assert.deepEqual(selectors(css[1]), [...expected, "late"], "entry CSS for " + entry);
   initialFiles.add(css[1]);
 }
+
+// An external import in the tail is hoisted to the start of the stylesheet.
+// Moving base.css to the earlier file would put it before that import.
+const guarded = initialCss("e");
+assert.equal(guarded.length, 2);
+assert.deepEqual(selectors(guarded[0]), ["shared-y", "shared-x"]);
+assert.deepEqual(selectors(guarded[1]), ["base", "only-e", "late"]);
+assert.match(fs.readFileSync(path.join(output, guarded[1]), "utf8"), /@import/u);
+for (const file of guarded) initialFiles.add(file);
 
 const unrelated = initialCss("f");
 assert.equal(unrelated.length, 1);
@@ -60,12 +71,11 @@ function deferredSelectors(entry) {
       .flatMap((filename) => {
         const js = fs.readFileSync(path.join(output, filename), "utf8");
         return Array.from(js.matchAll(/"([a-z0-9_-]{13}\.css)"/gu), (match) => match[1]);
-      })
-      .filter((filename) => !initialFiles.has(filename)),
+      }),
   );
   return Array.from(deferred).flatMap(selectors);
 }
 
-// Both entries request the same lazy module. Only f still needs mixed.css.
+// Both entries request the same lazy module. Only f still needs the mixed styles.
 assert.deepEqual(deferredSelectors("c"), ["async-only"]);
-assert.deepEqual(deferredSelectors("f"), ["async-only", "mixed"]);
+assert.deepEqual(deferredSelectors("f"), ["base", "async-only", "mixed", "late"]);

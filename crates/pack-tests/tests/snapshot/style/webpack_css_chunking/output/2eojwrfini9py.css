@@ -17,3 +17,8 @@
 .after-a {
   color: red;
 }
+
+/* [project]/style/webpack_css_chunking/input/late.css [client] (css) */
+.late {
+  color: orange;
+}

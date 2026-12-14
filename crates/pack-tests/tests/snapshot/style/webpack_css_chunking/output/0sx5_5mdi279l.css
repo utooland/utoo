@@ -7,3 +7,8 @@
 .mixed {
   color: green;
 }
+
+/* [project]/style/webpack_css_chunking/input/late.css [client] (css) */
+.late {
+  color: orange;
+}
