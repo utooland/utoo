@@ -1,4 +1,5 @@
 import { ConfigComplete, Issue, type UpdateMessage } from "@utoo/pack-shared";
+import type { HmrClient } from "./hmr";
 import initWasm, { DirEntryType } from "./utoo";
 
 export { type UpdateMessage } from "@utoo/pack-shared";
@@ -107,6 +108,12 @@ export interface PackFile {
 export interface DepsOptions {
   registry?: string | null;
   concurrency?: number | null;
+  /**
+   * Optional in-memory `package.json` string; when provided, `project.cwd` is used
+   * directly as the manifest base directory without reading or discovering disk manifests
+   * in parent directories.
+   */
+  packageJson?: string | null;
 }
 
 export type OmitType = "dev" | "optional";
@@ -117,18 +124,48 @@ export interface InstallOptions {
   omit?: OmitType[];
 }
 
+export interface WatchOptionsConfig {
+  /**
+   * Individual path segment names (for example `".cache"`, `"dist"`, `"generated"`) to ignore
+   * in the file watcher; does not match nested multi-segment paths (such as `"src/generated"`)
+   * or glob patterns.
+   */
+  ignored?: string[];
+}
+
+export interface DevOptions {
+  config?: ConfigComplete;
+  onUpdate?: (result: BuildOutput) => void;
+  watchOptions?: WatchOptionsConfig;
+  signal?: AbortSignal;
+}
+
+export interface BuildCallOptions {
+  config?: ConfigComplete;
+  cleanup?: boolean;
+  watchOptions?: WatchOptionsConfig;
+}
+
+export interface DevSession {
+  readonly closed: boolean;
+  connectHmrIframe(
+    iframe: HTMLIFrameElement,
+    origin?: string,
+  ): HmrClient | null;
+  hmrSubscribe(
+    identifier: string,
+    callback: (update: unknown) => void,
+  ): Promise<void>;
+  close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
 export interface ProjectEndpoint {
   deps: (options?: DepsOptions) => Promise<string>;
   install: (packageLock: string, options?: InstallOptions) => Promise<void>;
-  build: (options?: {
-    config?: ConfigComplete;
-    cleanup?: boolean;
-  }) => Promise<BuildOutput>;
+  build: (options?: BuildCallOptions) => Promise<BuildOutput>;
   /** Start dev mode with file watching. onUpdate is called on each rebuild. */
-  dev: (options?: {
-    config?: ConfigComplete;
-    onUpdate?: (result: BuildOutput) => void;
-  }) => void;
+  dev: (options?: DevOptions) => Promise<DevSession> | Promise<void> | void;
   /**
    * Subscribe to HMR events for a specific identifier.
    * Returns a Promise that resolves when the subscription is set up.

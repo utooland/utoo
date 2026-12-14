@@ -95,6 +95,8 @@ beforeEach(() => {
   testState.resetFiles();
   (globalThis as Record<string, unknown>).self = globalThis;
   delete (globalThis as Record<string, unknown>).__testResult;
+  delete (globalThis as Record<string, unknown>).__sharedExecCount;
+  delete (globalThis as Record<string, unknown>).__counterRuns;
   delete (globalThis as Record<string, unknown>).__systemjs_require__;
   delete (globalThis as Record<string, unknown>).createRequire;
   vi.spyOn(console, "debug").mockImplementation(() => {});
@@ -392,5 +394,691 @@ self.__testResult = { first, resolvedFirst };
     );
 
     expect(req("late-pkg")).toBe("installed-after-miss");
+  });
+
+  it("re-evaluates workspace config and dynamically required helper after disk update", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/tailwind.config.js",
+      `
+const target = "./theme.js";
+module.exports = require(target);
+`,
+    );
+    testState.files.set(
+      "/project/theme.js",
+      `module.exports = { color: "red", version: 1 };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./tailwind.config.js")).toEqual({ color: "red", version: 1 });
+
+    // Mutate only the dynamically required helper; both theme.js and tailwind.config.js must refresh.
+    testState.files.set(
+      "/project/theme.js",
+      `module.exports = { color: "blue", version: 2 };`,
+    );
+    expect(req("./tailwind.config.js")).toEqual({ color: "blue", version: 2 });
+  });
+
+  it("reuses cached exports when workspace modules are unchanged", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/shared.js",
+      `
+globalThis.__sharedExecCount = (globalThis.__sharedExecCount || 0) + 1;
+module.exports = { count: globalThis.__sharedExecCount };
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./shared.js");
+    const second = req("./shared.js");
+    expect(first).toBe(second);
+    expect(first).toEqual({ count: 1 });
+  });
+
+  it("handles circular dependencies between workspace modules without stack overflow", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/a.js",
+      `
+exports.done = false;
+const b = require("./b.js");
+exports.bWasDone = b.done;
+exports.done = true;
+`,
+    );
+    testState.files.set(
+      "/project/b.js",
+      `
+exports.done = false;
+const a = require("./a.js");
+exports.aWasDone = a.done;
+exports.done = true;
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./a.js")).toEqual({
+      done: true,
+      bWasDone: true,
+    });
+    expect(req("./b.js")).toEqual({
+      done: true,
+      aWasDone: false,
+    });
+  });
+
+  it("re-resolves cleanly when a workspace file is deleted and replaced by an index file", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/theme.js",
+      `module.exports = "single-file";`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./theme")).toBe("single-file");
+    expect(req.resolve("./theme")).toBe("/project/theme.js");
+
+    testState.files.delete("/project/theme.js");
+    testState.files.set(
+      "/project/theme/index.js",
+      `module.exports = "dir-index";`,
+    );
+
+    expect(req("./theme")).toBe("dir-index");
+    expect(req.resolve("./theme")).toBe("/project/theme/index.js");
+  });
+
+  it("exposes workspace modules in require.cache and honors explicit cache deletion", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/counter.js",
+      `
+globalThis.__counterRuns = (globalThis.__counterRuns || 0) + 1;
+module.exports = globalThis.__counterRuns;
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./counter.js")).toBe(1);
+    expect(Object.keys(req.cache)).toContain("/project/counter.js");
+
+    delete req.cache["/project/counter.js"];
+    expect(req("./counter.js")).toBe(2);
+  });
+
+  it("keeps node_modules cached even if underlying file content changes without cache deletion", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/stable-pkg/package.json",
+      JSON.stringify({ name: "stable-pkg", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/stable-pkg/index.js",
+      `module.exports = "v1";`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("stable-pkg")).toBe("v1");
+    testState.files.set(
+      "/project/node_modules/stable-pkg/index.js",
+      `module.exports = "v2";`,
+    );
+    expect(req("stable-pkg")).toBe("v1");
+  });
+
+  it("invalidates all sibling configs sharing a modified workspace helper", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/configA.js",
+      `module.exports = require("./shared");`,
+    );
+    testState.files.set(
+      "/project/configB.js",
+      `module.exports = require("./shared");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect([req("./configA"), req("./configB")]).toEqual([1, 1]);
+
+    testState.files.set("/project/shared.js", `module.exports = 2;`);
+    expect([req("./configA"), req("./configB")]).toEqual([2, 2]);
+  });
+
+  it("checks staleness using the final resolved extension filename on resolution-cache misses", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { version: 1 };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toEqual({ version: 1 });
+
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { version: 2 };`,
+    );
+
+    const subReq = (globalThis as any).createRequire("/project/sub/issuer.js");
+    expect(subReq("../config")).toEqual({ version: 2 });
+  });
+
+  it("recovers caught workspace helper evaluation failures once the helper is repaired", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `
+try {
+  module.exports = require("./helper");
+} catch {
+  module.exports = "fallback";
+}
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./config");
+
+    testState.files.set(
+      "/project/helper.js",
+      `throw new Error("broken helper");`,
+    );
+    const broken = req("./config");
+
+    testState.files.set("/project/helper.js", `module.exports = 2;`);
+    const recovered = req("./config");
+
+    expect([first, broken, recovered]).toEqual([1, "fallback", 2]);
+  });
+
+  it("recovers caught missing workspace helper resolutions once the helper file is restored", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `
+try {
+  module.exports = require("./helper");
+} catch {
+  module.exports = "fallback";
+}
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./config");
+
+    testState.files.delete("/project/helper.js");
+    const missing = req("./config");
+
+    testState.files.set("/project/helper.js", `module.exports = 2;`);
+    const restored = req("./config");
+
+    expect([first, missing, restored]).toEqual([1, "fallback", 2]);
+  });
+
+  it("preserves cached exports for workspace modules that only call require.resolve", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = { v: 1 };`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { path: require.resolve("./shared") };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./config.js");
+    const second = req("./config.js");
+    expect(first).toBe(second);
+    expect(first).toEqual({ path: "/project/shared.js" });
+
+    // Editing the resolved file's contents should not invalidate config.js.
+    testState.files.set("/project/shared.js", `module.exports = { v: 2 };`);
+    expect(req("./config.js")).toBe(first);
+
+    // Changing where require.resolve("./shared") points must invalidate config.js.
+    testState.files.delete("/project/shared.js");
+    testState.files.set(
+      "/project/shared/index.js",
+      `module.exports = { v: 3 };`,
+    );
+    const reResolved = req("./config.js");
+    expect(reResolved).not.toBe(first);
+    expect(reResolved).toEqual({ path: "/project/shared/index.js" });
+  });
+
+  it("marks cached reverse dependents dirty when deleting a workspace helper from require.cache", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper.js", `module.exports = { value: 1 };`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = { value: require("./helper").value };`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initial = req("./config.js");
+
+    delete req.cache["/project/helper.js"];
+    testState.files.set("/project/helper.js", `module.exports = { value: 2 };`);
+    const reloadedHelper = req("./helper.js");
+    const reloadedConfig = req("./config.js");
+
+    expect([
+      initial.value,
+      reloadedHelper.value,
+      reloadedConfig.value,
+    ]).toEqual([1, 2, 2]);
+    expect(req("./config.js")).toBe(reloadedConfig);
+  });
+
+  it("invalidates cached workspace modules when a higher-priority extension file shadows an index module", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/helper/index.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("./helper");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toBe(1);
+    expect(req("./helper")).toBe(1);
+
+    testState.files.set("/project/helper.js", `module.exports = 2;`);
+    expect(req("./config")).toBe(2);
+    expect(req("./helper")).toBe(2);
+
+    testState.files.delete("/project/helper.js");
+    expect(req("./config")).toBe(1);
+  });
+
+  it("re-evaluates workspace config after a previously missing bare package is installed", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `
+try {
+  module.exports = require("optional-plugin");
+} catch {
+  module.exports = "fallback";
+}
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toBe("fallback");
+    expect(req("./config")).toBe("fallback");
+
+    testState.files.set(
+      "/project/node_modules/optional-plugin/package.json",
+      JSON.stringify({ name: "optional-plugin", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/optional-plugin/index.js",
+      `module.exports = "installed-plugin";`,
+    );
+
+    expect(req("./config")).toBe("installed-plugin");
+  });
+
+  it("tracks workspace dependencies loaded through an immutable node_modules helper", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/package.json",
+      JSON.stringify({ name: "proxy-loader", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/index.js",
+      `module.exports = (p) => require(p);`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = { v: 1 };`);
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("proxy-loader")("/project/shared");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toEqual({ v: 1 });
+
+    testState.files.set("/project/shared.js", `module.exports = { v: 2 };`);
+    const refreshed = req("./config");
+    expect(refreshed).toEqual({ v: 2 });
+    expect(req("./config")).toBe(refreshed);
+  });
+
+  it("attributes workspace dependencies to the active config when sharing a cached node_modules helper", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/package.json",
+      JSON.stringify({ name: "proxy-loader", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/proxy-loader/index.js",
+      `module.exports = (p) => require(p);`,
+    );
+    testState.files.set("/project/sharedA.js", `module.exports = { a: 1 };`);
+    testState.files.set("/project/sharedB.js", `module.exports = { b: 10 };`);
+    testState.files.set(
+      "/project/configA.js",
+      `module.exports = require("proxy-loader")("/project/sharedA");`,
+    );
+    testState.files.set(
+      "/project/configB.js",
+      `module.exports = require("proxy-loader")("/project/sharedB");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initialA = req("./configA");
+    const initialB = req("./configB");
+    expect(initialA).toEqual({ a: 1 });
+    expect(initialB).toEqual({ b: 10 });
+    expect(req("./configA")).toBe(initialA);
+
+    testState.files.set("/project/sharedB.js", `module.exports = { b: 20 };`);
+    expect(req("./configB")).toEqual({ b: 20 });
+    expect(req("./configA")).toEqual({ a: 1 });
+  });
+
+  it("evicts mutable workspace helper closures when their lazily required workspace dependency changes", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/proxy.js",
+      `
+let cached;
+module.exports = () => {
+  if (cached === undefined) {
+    cached = require("./shared");
+  }
+  return cached;
+};
+`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("./proxy")();`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initial = req("./config");
+    testState.files.set("/project/shared.js", `module.exports = 2;`);
+    const refreshed = req("./config");
+
+    expect([initial, refreshed]).toEqual([1, 2]);
+  });
+
+  it("propagates explicit require.cache deletion of a node_modules package to cached workspace consumers", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/node_modules/plugin/package.json",
+      JSON.stringify({ name: "plugin", main: "./index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/plugin/index.js",
+      `module.exports = { version: 1 };`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require("plugin");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initialConfig = req("./config");
+    testState.files.set(
+      "/project/node_modules/plugin/index.js",
+      `module.exports = { version: 2 };`,
+    );
+    delete req.cache[req.resolve("plugin")];
+
+    const reloadedPlugin = req("plugin");
+    const reloadedConfig = req("./config");
+
+    expect([
+      initialConfig.version,
+      reloadedPlugin.version,
+      reloadedConfig.version,
+    ]).toEqual([1, 2, 2]);
+    expect(req("./config")).toBe(reloadedConfig);
+  });
+
+  it("does not cache workspace configs whose generation was invalidated mid-evaluation", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/shared.js", `module.exports = 1;`);
+    testState.files.set(
+      "/project/config.js",
+      `
+const value = require("./shared");
+delete require.cache[require.resolve("./shared")];
+module.exports = value;
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const initial = req("./config");
+    testState.files.set("/project/shared.js", `module.exports = 2;`);
+    const updated = req("./config");
+
+    expect([initial, updated]).toEqual([1, 2]);
+  });
+
+  it("does not rescan workspace modules when loading distinct files or requiring built-ins", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    for (let i = 0; i < 100; i += 1) {
+      testState.files.set(`/project/mod${i}.js`, `module.exports = ${i};`);
+    }
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+    const readSpy = vi.spyOn(testState.mockPolyfills.fs, "readFileSync");
+    try {
+      for (let i = 0; i < 100; i += 1) {
+        expect(req(`./mod${i}.js`)).toBe(i);
+      }
+      expect(readSpy).toHaveBeenCalledTimes(100);
+
+      for (let i = 0; i < 100; i += 1) {
+        expect(req("path")).toBe(testState.mockPolyfills.path);
+      }
+      expect(readSpy).toHaveBeenCalledTimes(100);
+    } finally {
+      readSpy.mockRestore();
+    }
+  });
+
+  it("skips workspace observation scans when fs.getMutationVersion is unchanged and invalidates on bump", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/config.js", `module.exports = { v: 1 };`);
+
+    let fsVersion = 1;
+    const fsWithVersion = testState.mockPolyfills.fs as {
+      getMutationVersion?: () => number;
+    };
+    fsWithVersion.getMutationVersion = () => fsVersion;
+    const readSpy = vi.spyOn(testState.mockPolyfills.fs, "readFileSync");
+    try {
+      await cjs("/project/loader.js", {});
+      const req = (globalThis as any).__systemjs_require__;
+
+      expect(req("./config.js")).toEqual({ v: 1 });
+      readSpy.mockClear();
+
+      testState.files.set("/project/config.js", `module.exports = { v: 2 };`);
+      expect(req("./config.js")).toEqual({ v: 1 });
+      expect(readSpy).toHaveBeenCalledTimes(0);
+
+      fsVersion = 2;
+      expect(req("./config.js")).toEqual({ v: 2 });
+      expect(readSpy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      readSpy.mockRestore();
+      delete fsWithVersion.getMutationVersion;
+    }
+  });
+
+  it("does not invalidate unrelated workspace modules when deleting a missing key from require.cache", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/singleton.js",
+      `module.exports = { id: Math.random() };`,
+    );
+    testState.files.set(
+      "/project/node_modules/pkg/package.json",
+      JSON.stringify({ name: "pkg", main: "index.js" }),
+    );
+    testState.files.set(
+      "/project/node_modules/pkg/index.js",
+      `module.exports = "v1";`,
+    );
+    testState.files.set(
+      "/project/node_modules/pkg/v2.js",
+      `module.exports = "v2";`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    const first = req("./singleton.js");
+    expect(req("pkg")).toBe("v1");
+
+    delete req.cache["/project/non-existent.js"];
+    expect(req("./singleton.js")).toBe(first);
+
+    testState.files.set(
+      "/project/node_modules/pkg/package.json",
+      JSON.stringify({ name: "pkg", main: "v2.js" }),
+    );
+    delete req.cache["/project/node_modules/pkg/package.json"];
+    expect(req("pkg")).toBe("v2");
+  });
+
+  it("invalidates cached dependents when require.resolve() runs before reloading after a shadowing file is added", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/helper/index.js",
+      `module.exports = "from-index";`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `module.exports = require.resolve("./helper");`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+
+    expect(req("./config")).toBe("/project/helper/index.js");
+
+    testState.files.set("/project/helper.js", `module.exports = "from-file";`);
+    expect(req.resolve("./helper")).toBe("/project/helper.js");
+    expect(req("./config")).toBe("/project/helper.js");
   });
 });

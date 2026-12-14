@@ -1,5 +1,7 @@
 import { type ConfigComplete, type UpdateMessage } from "@utoo/pack-shared";
+import * as comlink from "comlink";
 import {
+  BuildCallOptions,
   DepsOptions,
   InstallOptions,
   PackFile,
@@ -8,6 +10,7 @@ import {
   RawDirent,
   RawStats,
   Stats,
+  WatchOptionsConfig,
 } from "../types";
 import initWasm, {
   BuildOptions,
@@ -15,22 +18,19 @@ import initWasm, {
   Fs,
   initLogFilter,
   Project as ProjectInternal,
-  RootTask,
 } from "../utoo";
 import {
   disposeLoaderWorkerPool,
   runLoaderWorkerPool,
 } from "../webpackLoaders/loaderWorkerPool";
+import { DevTaskTracker } from "./devTaskTracker";
 
 class InternalEndpoint implements ProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
   options?: Omit<ProjectOptions, "workerUrl" | "serviceWorker">;
   loaderWorkerPoolInitialized = false;
 
-  // Keep root task alive for the subscription to work
-  private rootTask?: RootTask;
-  // Keep HMR root tasks alive (keyed by identifier)
-  private hmrRootTasks: Map<string, RootTask> = new Map();
+  private devTasks = new DevTaskTracker();
 
   // This should be called only once
   async mount(opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">) {
@@ -57,7 +57,8 @@ class InternalEndpoint implements ProjectEndpoint {
     // Ensure we pass undefined (not null) for missing values
     const registry = options?.registry ?? undefined;
     const concurrency = options?.concurrency ?? undefined;
-    return await ProjectInternal.deps(registry, concurrency);
+    const packageJson = options?.packageJson ?? undefined;
+    return await ProjectInternal.deps(registry, concurrency, packageJson);
   }
 
   async install(packageLock: string, options?: InstallOptions) {
@@ -67,7 +68,7 @@ class InternalEndpoint implements ProjectEndpoint {
     return;
   }
 
-  async build(options?: { config?: ConfigComplete; cleanup?: boolean }) {
+  async build(options?: BuildCallOptions) {
     await this.wasmInit!;
 
     if (this.options?.loaderWorkerUrl && !this.loaderWorkerPoolInitialized) {
@@ -84,17 +85,14 @@ class InternalEndpoint implements ProjectEndpoint {
     if (options?.config) {
       buildOptions.config = options.config;
     }
+    if (options?.watchOptions?.ignored) {
+      buildOptions.watchIgnored = options.watchOptions.ignored;
+    }
     return await ProjectInternal.build(buildOptions);
   }
 
   async dispose() {
-    this.rootTask?.free();
-    this.rootTask = undefined;
-
-    for (const rootTask of this.hmrRootTasks.values()) {
-      rootTask.free();
-    }
-    this.hmrRootTasks.clear();
+    this.devTasks.stopSession();
 
     disposeLoaderWorkerPool();
     this.loaderWorkerPoolInitialized = false;
@@ -103,8 +101,15 @@ class InternalEndpoint implements ProjectEndpoint {
     await ProjectInternal.dispose();
   }
 
-  // @ts-expect-error - Comlink delivers (config, onUpdate) as separate args, not as options object
-  async dev(config?: ConfigComplete, onUpdate?: (result: any) => void) {
+  // @ts-expect-error - Comlink delivers (config, onUpdate, watchOptions) as separate args, not as options object
+  async dev(
+    config?: ConfigComplete,
+    onUpdate?: (result: any) => void,
+    watchOptions?: WatchOptionsConfig,
+  ): Promise<{ sessionId: number }> {
+    await this.wasmInit!;
+    const generation = this.devTasks.beginDev();
+
     if (this.options?.loaderWorkerUrl && !this.loaderWorkerPoolInitialized) {
       runLoaderWorkerPool(
         this.options.cwd,
@@ -114,12 +119,22 @@ class InternalEndpoint implements ProjectEndpoint {
       this.loaderWorkerPoolInitialized = true;
     }
 
-    this.rootTask = await ProjectInternal.entrypointsSubscribe(
+    const rootTask = await ProjectInternal.entrypointsSubscribe(
       config,
       (result: any) => {
         onUpdate?.(result);
       },
+      watchOptions?.ignored,
     );
+    const sessionId = this.devTasks.commitDev(generation, rootTask, onUpdate);
+    return { sessionId };
+  }
+
+  async stopDev(sessionId?: number): Promise<void> {
+    if (!this.devTasks.stopSession(sessionId)) {
+      return;
+    }
+    await ProjectInternal.stopDev();
   }
 
   async readFile(path: string, encoding?: "utf8") {
@@ -220,8 +235,47 @@ class InternalEndpoint implements ProjectEndpoint {
   }
 
   async hmrSubscribe(identifier: string, callback: (update: unknown) => void) {
-    const rootTask = await ProjectInternal.hmrEvents(identifier, callback);
-    this.hmrRootTasks.set(identifier, rootTask);
+    await this.wasmInit!;
+    const captured = this.devTasks.captureHmrSubscription();
+    if (!captured) {
+      const releasable = callback as ((update: unknown) => void) & {
+        [comlink.releaseProxy]?: () => void;
+      };
+      releasable?.[comlink.releaseProxy]?.();
+      return;
+    }
+
+    const registration = this.devTasks.registerHmrListener(
+      captured,
+      identifier,
+      callback,
+    );
+    if (registration.kind === "stale") {
+      return;
+    }
+    if (registration.kind === "attached") {
+      if (registration.pending) {
+        await registration.pending;
+      }
+      return;
+    }
+
+    const pending = (async () => {
+      const rootTask = await ProjectInternal.hmrEvents(
+        identifier,
+        (update: unknown) => {
+          this.devTasks.dispatchHmrUpdate(captured, identifier, update);
+        },
+      );
+      this.devTasks.commitHmrSubscription(captured, identifier, rootTask);
+    })();
+    this.devTasks.setHmrPending(captured, identifier, pending);
+    try {
+      await pending;
+    } catch (error) {
+      this.devTasks.failHmrSubscription(captured, identifier);
+      throw error;
+    }
   }
 
   updateInfoSubscribe(

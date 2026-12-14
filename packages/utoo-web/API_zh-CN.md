@@ -284,6 +284,7 @@ await currentProject.build();
 
 * `registry` (string, 可选): 用于获取包元数据的 npm registry URL。默认为 `https://registry.npmmirror.com`。你可以使用任何与 npm 兼容的 registry，包括私有 registry。
 * `concurrency` (number, 可选): 获取包元数据的最大并发网络请求数。默认为 `20`。
+* `packageJson` (string, 可选): 内存态的 `package.json` JSON 字符串；传入后将直接以 `project.cwd` 作为清单基准目录解析依赖，不会读取或修改磁盘文件，也不会向上扫描父目录中的 `package.json`。
 
 **返回值：** `Promise<string>` - 表示解析后的依赖 lock 文件的 JSON 字符串，与 `package-lock.json` 格式兼容。
 
@@ -324,8 +325,11 @@ const lockFile = await project.deps({
 
 **选项:**
 
-* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。完整类型定义参见 `@utoo/pack-shared`。
-* `cleanup` (boolean, 可选): 当为 `true` 时，会销毁现有的全局项目实例并创建新实例，丢弃所有缓存的 turbo-tasks 状态。默认为 `false`。
+* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。如需在输出前清空输出目录，请配置 `config.output.clean: true`（仅允许清空严格位于项目根目录内部的子目录，根目录、祖先目录及兄弟工作区会被拒绝）。
+* `cleanup` (boolean, 可选): 当为 `true` 时，重置缓存的独立构建编译器实例（**不会**清空 `output.path` 目录内容；输出目录清理请使用 `config.output.clean`）。默认为 `false`。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 文件监听器额外忽略的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持 `"src/generated"` 这类多层相对路径或 glob 通配符；默认已包含 `"node_modules"`、`".git"` 及顶层单段输出目录名。
+
+> **与 `dev()` 共存**：只要 `build()` 使用**不同于当前活跃 `dev()` 会话的 `output.path`**，即可在 `dev()` 实时预览不断流的情况下并发执行 `project.build()`；若两者指向同一 `output.path`，`build()` 会显式报错。
 
 * 返回: `Promise<BuildOutput>` - Promise 会在构建完成时解析，返回包含 issues 和 diagnostics 的构建输出。
 
@@ -351,33 +355,43 @@ await project.build({ cleanup: true });
 
 #### `project.dev(options?)`
 
-启动开发模式，支持文件监听和热模块替换（HMR）。与 `build()` 不同，`dev()` 会持续监听文件变化并自动触发增量构建。
+启动开发模式，支持文件监听和热模块替换（HMR）。与 `build()` 不同，`dev()` 会持续监听文件变化并自动触发增量构建。当配置了 `config.output.clean: true` 时，仅在首次冷启动时清理输出目录，增量 HMR 更新不会清空目录。
 
 **选项:**
 
-* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。
+* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件；若启用 `config.output.clean: true`，其路径必须严格位于项目根目录内部。
 * `onUpdate` (function, 可选): 当构建完成时的回调函数，接收构建结果（包含 issues 和 diagnostics）。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 额外忽略监听的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持多层相对路径（如 `"src/generated"`）或 glob；默认始终忽略 `"node_modules"`、`".git"` 及顶层单段输出目录名。
+* `signal` (`AbortSignal`, 可选): 传入后，当 signal 触发 abort 时会自动关闭返回的 `DevSession`。
+
+**返回值：** `Promise<DevSession>` - 活跃开发会话的句柄（若打包器顶层配置变更，直接关闭当前会话并重新调用 `project.dev()` 即可，共享 Worker/WASM 运行时保持复用）：
+* `session.closed`: 会话是否已关闭。
+* `session.connectHmrIframe(iframe, origin?)`: 将预览 iframe 连接到当前会话的 `HmrServer`。
+* `session.hmrSubscribe(identifier, callback)`: 订阅指定资源的 HMR 更新。
+* `session.close()` / `session[Symbol.asyncDispose]()`: 幂等停止当前 dev 监听并释放对应 root tasks，不销毁底层 Worker 运行时。
 
 **示例:**
 
 ```typescript
-// 带回调的开发模式
-project.dev({
+const controller = new AbortController();
+
+// 启动开发会话并获取 DevSession 句柄
+const session = await project.dev({
+  config: {
+    entry: [{ import: "./src/index.tsx", name: "main" }],
+    output: { path: "dist-dev", clean: true },
+  },
+  watchOptions: {
+    ignored: [".cache"],
+  },
+  signal: controller.signal,
   onUpdate: (result) => {
     console.log('构建完成', result.issues);
   },
 });
 
-// 带内联配置的开发模式
-project.dev({
-  config: {
-    entry: [{ import: "./src/index.tsx", name: "main" }],
-    output: { path: "dist" },
-  },
-  onUpdate: (result) => {
-    console.log('构建完成', result.issues);
-  },
-});
+// 优雅停止当前 dev 会话（保留 Worker/WASM 运行时）
+await session.close();
 ```
 
 #### `project.updateInfoSubscribe(aggregationMs, callback)`

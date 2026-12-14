@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::str;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::Context;
 use tokio_fs_ext::{DirEntry as RawDirEntry, Metadata as RawMetadata};
@@ -13,6 +14,13 @@ use wasm_bindgen::prelude::*;
 use crate::errors::to_js_error;
 use crate::pm::OPFS_PROJECT;
 use crate::tokio_runtime::runtime;
+
+/// Monotonic counter incremented whenever WASM/OPFS project files are mutated.
+static FS_MUTATION_VERSION: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn bump_fs_mutation_version() {
+    FS_MUTATION_VERSION.fetch_add(1, Ordering::Release);
+}
 
 /// OPFS-backed glob implementation.
 #[derive(Debug, Clone, Copy, Default)]
@@ -103,6 +111,11 @@ pub struct Fs;
 
 #[wasm_bindgen]
 impl Fs {
+    #[wasm_bindgen(js_name = mutationVersion)]
+    pub fn mutation_version() -> u32 {
+        FS_MUTATION_VERSION.load(Ordering::Acquire)
+    }
+
     #[wasm_bindgen]
     pub async fn read(path: &str) -> Result<js_sys::Uint8Array, JsError> {
         let project = OPFS_PROJECT
@@ -140,6 +153,7 @@ impl Fs {
             .await
             .with_context(|| format!("Failed to write file: {}", path))
             .map_err(to_js_error)?;
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -149,6 +163,7 @@ impl Fs {
             .await
             .with_context(|| format!("Failed to write file: {}", path))
             .map_err(to_js_error)?;
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -181,6 +196,7 @@ impl Fs {
             .await
             .with_context(|| format!("Failed to create directory: {}", path))
             .map_err(to_js_error)?;
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -190,6 +206,7 @@ impl Fs {
             .await
             .with_context(|| format!("Failed to create directory recursively: {}", path))
             .map_err(to_js_error)?;
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -199,6 +216,7 @@ impl Fs {
             .await
             .with_context(|| format!("Failed to copy file from {} to {}", src, dst))
             .map_err(to_js_error)?;
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -208,6 +226,7 @@ impl Fs {
             .await
             .with_context(|| format!("Failed to remove file: {}", path))
             .map_err(to_js_error)?;
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -225,6 +244,7 @@ impl Fs {
                 .map_err(to_js_error)?;
         }
 
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -295,6 +315,7 @@ impl Fs {
             .with_context(|| format!("Failed to write file: {}", path))
             .map_err(to_js_error)?;
 
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -312,6 +333,7 @@ impl Fs {
             .with_context(|| format!("Failed to create directory: {}", path))
             .map_err(to_js_error)?;
 
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -329,6 +351,7 @@ impl Fs {
             .with_context(|| format!("Failed to create directory recursively: {}", path))
             .map_err(to_js_error)?;
 
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -351,6 +374,7 @@ impl Fs {
             .with_context(|| format!("Failed to copy file from {} to {}", src, dst))
             .map_err(to_js_error)?;
 
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -368,6 +392,7 @@ impl Fs {
             .with_context(|| format!("Failed to remove file: {}", path))
             .map_err(to_js_error)?;
 
+        bump_fs_mutation_version();
         Ok(())
     }
 
@@ -391,6 +416,7 @@ impl Fs {
             .with_context(|| format!("Failed to remove directory: {}", path))
             .map_err(to_js_error)?;
 
+        bump_fs_mutation_version();
         Ok(())
     }
 

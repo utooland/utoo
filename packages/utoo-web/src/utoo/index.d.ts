@@ -11,8 +11,10 @@ export class BuildOptions {
     [Symbol.dispose](): void;
     constructor();
     config: any;
+    watchIgnored?: string[] | null;
     /**
-     * When true, drops the existing global project and creates a fresh instance.
+     * When true, drops the cached build compiler instance before building.
+     * Does not clean output files; use `config.output.clean` for that.
      */
     cleanup: boolean;
 }
@@ -67,6 +69,7 @@ export class Fs {
     static createDirSync(path: string): void;
     static metadata(path: string): Promise<Metadata>;
     static metadataSync(path: string): Metadata;
+    static mutationVersion(): number;
     static read(path: string): Promise<Uint8Array>;
     static readDir(path: string): Promise<DirEntry[]>;
     static readDirSync(path: string): DirEntry[];
@@ -105,7 +108,7 @@ export class Project {
     /**
      * Generate package-lock.json by resolving dependencies.
      */
-    static deps(registry?: string | null, concurrency?: number | null): Promise<string>;
+    static deps(registry?: string | null, concurrency?: number | null, package_json?: string | null): Promise<string>;
     /**
      * Cancel active install/build work and release project-owned state.
      */
@@ -115,7 +118,11 @@ export class Project {
      * This will watch for file changes and automatically rebuild.
      * Returns a RootTask that must be held by JS to keep the subscription active.
      */
-    static entrypointsSubscribe(config: any, callback: Function): Promise<RootTask>;
+    static entrypointsSubscribe(config: any, callback: Function, watch_ignored?: string[] | null): Promise<RootTask>;
+    /**
+     * Stop the active dev session without disposing the worker runtime.
+     */
+    static stopDev(): Promise<void>;
     /**
      * Create a tar.gz archive and return bytes (no file I/O)
      */

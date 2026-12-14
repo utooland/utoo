@@ -75,8 +75,9 @@ impl Project {
     pub async fn deps(
         registry: Option<String>,
         concurrency: Option<usize>,
+        package_json: Option<String>,
     ) -> Result<String, String> {
-        pm::deps(registry.as_deref(), concurrency)
+        pm::deps(registry.as_deref(), concurrency, package_json.as_deref())
             .await
             .map_err(|e| format!("{:#?}", e))
     }
@@ -126,6 +127,7 @@ impl Project {
     pub async fn entrypoints_subscribe(
         config: JsValue,
         callback: js_sys::Function,
+        watch_ignored: Option<Vec<String>>,
     ) -> Result<RootTask, JsError> {
         let config_str = if config.is_undefined() || config.is_null() {
             None
@@ -134,7 +136,15 @@ impl Project {
                 .map_err(|e| JsError::new(&format!("invalid config: {e:?}")))?;
             Some(json_str.as_string().unwrap_or_default())
         };
-        pack::project_entrypoints_subscribe(config_str, callback).await
+        pack::project_entrypoints_subscribe(config_str, watch_ignored, callback).await
+    }
+
+    /// Stop the active dev session and release its watch/root tasks without tearing
+    /// down the worker runtime.
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = stopDev)]
+    pub async fn stop_dev() -> Result<(), JsError> {
+        pack::stop_dev_project().await.map_err(to_js_error)
     }
 
     /// Subscribe to HMR events for a specific identifier.
