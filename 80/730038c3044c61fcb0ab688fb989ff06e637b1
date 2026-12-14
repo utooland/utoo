@@ -1,0 +1,41 @@
+crates/pack-api/src/project.rs
+  s_f6e1f5f5076a5b::t_27aec48256e20a 382,403,566-572,610-660,687,711-715,778-782
+crates/utoo-wasm/src/fs.rs
+  s_f6e1f5f5076a5b::t_64ec6299ddd435 7,18-24,114-118,156,166,199,209,219,229,247,318,336,354,377,395,419
+e2e/utoo-web/utooweb-demo.spec.ts
+  s_f6e1f5f5076a5b::t_4ad7fe11bd8e73 219-231,411-412,432-433
+packages/utoo-web/src/project/InternalProject.ts
+  s_f6e1f5f5076a5b::t_b1fa8a53e845b6 2,241-253,256-278
+packages/utoo-web/src/project/Project.ts
+  s_f6e1f5f5076a5b::t_bd4f093fbcc3c3 343-344,346-350,352-362
+packages/utoo-web/src/project/devTaskTracker.ts
+  s_f6e1f5f5076a5b::t_ef82a32559be36 7-26,33,59,85-155,161,165-171,173-180,184-201,216-221,223,225,227
+packages/utoo-web/src/utoo/index.d.ts
+  s_f6e1f5f5076a5b::t_faa0d361adc6a3 72
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  s_f6e1f5f5076a5b::t_a043e9bb70caad 24-27,30-37,60-63,65,72-91,93-98,116-128,135-138,143,147-155,182-189,191,193,195-196,202,207,216,219,225,240,252,258,269,272-273,279-281,284,293-295,300-301,309-311,315,509-510,515-526,529,531-536,539,546,553-578,609-617,640-642,662-663
+packages/utoo-web/src/webpackLoaders/polyfills/fsPolyfill/index.ts
+  s_f6e1f5f5076a5b::t_5ba8db5c6e366b 10-20
+packages/utoo-web/tests/InternalProject.test.ts
+  s_f6e1f5f5076a5b::t_c69aa7e8a75979 1,61-191
+packages/utoo-web/tests/Project.test.ts
+  s_f6e1f5f5076a5b::t_0bae8acfadacac 16-21,43,75-84,114-115,369-450
+packages/utoo-web/tests/cjs.test.ts
+  s_f6e1f5f5076a5b::t_dfc923c7f2c977 961-1059
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "80730038c3044c61fcb0ab688fb989ff06e637b1",
+  "prompts": {},
+  "sessions": {
+    "s_f6e1f5f5076a5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c9d3-ee80-73c1-bd13-acc8dce401eb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}
