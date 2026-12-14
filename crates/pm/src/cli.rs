@@ -97,6 +97,10 @@ pub struct Cli {
     #[arg(long, global = true, hide = true, default_value = "false")]
     pub workspaces: bool,
 
+    /// Run recursively across workspaces (e.g. `ut -r pm-pack` or `ut pm-pack -r`)
+    #[arg(short = 'r', long, global = true, hide = true, default_value = "false")]
+    pub recursive: bool,
+
     pub script_name: Option<String>,
 
     /// Arguments to pass to the script when running without explicit subcommand
@@ -621,5 +625,59 @@ mod tests {
             Some("uninstall"),
             "rm alias should map to uninstall subcommand"
         );
+    }
+
+    #[test]
+    fn test_pack_recursive_and_filter_flags() {
+        for args in [
+            vec!["utoo", "pm-pack", "-r"],
+            vec!["utoo", "-r", "pm-pack"],
+            vec!["utoo", "pm-pack", "--recursive"],
+            vec!["utoo", "--recursive", "pm-pack"],
+        ] {
+            let cli = Cli::try_parse_from(args.clone())
+                .unwrap_or_else(|e| panic!("`{args:?}` should parse, got: {e}"));
+            assert!(cli.recursive, "expected recursive=true for {args:?}");
+            assert!(matches!(cli.command, Some(Commands::Pack { .. })));
+        }
+
+        let cli = Cli::try_parse_from([
+            "utoo",
+            "pm-pack",
+            "--filter",
+            "@scope/a",
+            "--filter",
+            "packages/b",
+        ])
+        .unwrap();
+        assert!(!cli.recursive);
+        assert_eq!(cli.workspace, vec!["@scope/a", "packages/b"]);
+        assert!(matches!(cli.command, Some(Commands::Pack { .. })));
+
+        let cli = Cli::try_parse_from([
+            "utoo",
+            "-r",
+            "--filter",
+            "@scope/*",
+            "pm-pack",
+            "--pack-destination",
+            "out",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(cli.recursive);
+        assert_eq!(cli.workspace, vec!["@scope/*"]);
+        match cli.command {
+            Some(Commands::Pack {
+                path,
+                pack_destination,
+                dry_run,
+            }) => {
+                assert!(path.is_none());
+                assert_eq!(pack_destination, Some(PathBuf::from("out")));
+                assert!(dry_run);
+            }
+            _ => panic!("expected Pack subcommand"),
+        }
     }
 }

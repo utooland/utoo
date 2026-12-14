@@ -457,7 +457,15 @@ async fn async_main() -> Result<()> {
             pack_destination,
             dry_run,
         }) => {
-            cmd::pm_pack::pack(path, pack_destination, dry_run.into()).await?;
+            let recursive = cli.recursive || cli.workspaces;
+            let filter = if !cli.workspace.is_empty() {
+                WorkspaceFilter::Selected(cli.workspace)
+            } else if recursive {
+                WorkspaceFilter::All
+            } else {
+                WorkspaceFilter::Current
+            };
+            cmd::pm_pack::pack(path, pack_destination, filter, recursive, dry_run.into()).await?;
             log_time_end("Pack complete");
         }
         Some(Commands::Publish {

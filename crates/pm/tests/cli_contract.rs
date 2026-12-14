@@ -381,6 +381,153 @@ fn pack_destination_rejects_existing_file() {
     assert!(!project.path().join("scope-fixture-1.0.0.tgz").exists());
 }
 
+fn write_workspace_pack_project(root: &Path) {
+    fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "monorepo-root",
+  "private": true,
+  "workspaces": ["packages/*"]
+}"#,
+    )
+    .unwrap();
+
+    let pkg_a = root.join("packages/pkg-a");
+    fs::create_dir_all(&pkg_a).unwrap();
+    fs::write(
+        pkg_a.join("package.json"),
+        r#"{"name":"@scope/pkg-a","version":"1.0.0","files":["index.js"]}"#,
+    )
+    .unwrap();
+    fs::write(pkg_a.join("index.js"), "export const a = 1;\n").unwrap();
+
+    let pkg_b = root.join("packages/pkg-b");
+    fs::create_dir_all(&pkg_b).unwrap();
+    fs::write(
+        pkg_b.join("package.json"),
+        r#"{
+  "name": "@scope/pkg-b",
+  "version": "2.0.0",
+  "dependencies": { "@scope/pkg-a": "workspace:^" },
+  "files": ["index.js"]
+}"#,
+    )
+    .unwrap();
+    fs::write(pkg_b.join("index.js"), "export const b = 2;\n").unwrap();
+
+    let pkg_private = root.join("packages/pkg-private");
+    fs::create_dir_all(&pkg_private).unwrap();
+    fs::write(
+        pkg_private.join("package.json"),
+        r#"{"name":"@scope/pkg-private","version":"0.0.1","private":true,"files":["index.js"]}"#,
+    )
+    .unwrap();
+    fs::write(pkg_private.join("index.js"), "export const priv = true;\n").unwrap();
+}
+
+#[test]
+fn pack_recursive_packs_non_private_workspaces_in_topological_order() {
+    let project = tempdir().unwrap();
+    write_workspace_pack_project(project.path());
+
+    for args in [
+        vec!["--json", "pm-pack", "-r", "--pack-destination", "tarballs"],
+        vec![
+            "--json",
+            "-r",
+            "pm-pack",
+            "--pack-destination",
+            "tarballs-leading",
+        ],
+    ] {
+        let dest_name = args.last().unwrap();
+        let output = utoo()
+            .current_dir(project.path())
+            .args(&args)
+            .output()
+            .unwrap();
+
+        assert!(
+            output.status.success(),
+            "args={args:?} stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["command"], "pack");
+        assert_eq!(value["result"]["dryRun"], false);
+        let packages = value["result"]["packages"].as_array().unwrap();
+        let names: Vec<&str> = packages
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["@scope/pkg-a", "@scope/pkg-b"]);
+        assert!(
+            project
+                .path()
+                .join(dest_name)
+                .join("scope-pkg-a-1.0.0.tgz")
+                .exists()
+        );
+        assert!(
+            project
+                .path()
+                .join(dest_name)
+                .join("scope-pkg-b-2.0.0.tgz")
+                .exists()
+        );
+        assert!(
+            !project
+                .path()
+                .join(dest_name)
+                .join("scope-pkg-private-0.0.1.tgz")
+                .exists()
+        );
+    }
+}
+
+#[test]
+fn pack_filter_selects_matching_workspace_subset() {
+    let project = tempdir().unwrap();
+    write_workspace_pack_project(project.path());
+
+    let output = utoo()
+        .current_dir(project.path())
+        .args(["--json", "pm-pack", "--filter", "@scope/pkg-b", "--dry-run"])
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let packages = value["result"]["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0]["name"], "@scope/pkg-b");
+    assert_eq!(packages[0]["dryRun"], true);
+    assert_eq!(packages[0]["tarballPath"], Value::Null);
+}
+
+#[test]
+fn pack_recursive_rejects_positional_path() {
+    let project = tempdir().unwrap();
+    write_workspace_pack_project(project.path());
+
+    let output = utoo()
+        .current_dir(project.path())
+        .args(["--json", "pm-pack", "-r", "packages/pkg-a"])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(value["command"], "pack");
+    assert_eq!(value["ok"], false);
+}
+
 #[test]
 fn pack_applies_publish_config_overrides_to_tarball_only() {
     let project = tempdir().unwrap();
