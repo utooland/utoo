@@ -1,0 +1,29 @@
+packages/pack/src/__test__/serveClientPaths.test.ts
+  s_0425f6cfbb996a::t_85b52083e923bb 13,23-29,93-95,107-109
+  s_0425f6cfbb996a::t_6543b29464e5fe 99-106
+  s_0425f6cfbb996a::t_0357beb23aede8 96-98
+crates/pack-napi/src/pack_api/project.rs
+  s_0425f6cfbb996a::t_0357beb23aede8 627
+packages/pack/src/core/hmr.ts
+  s_0425f6cfbb996a::t_6543b29464e5fe 1120
+packages/pack/src/binding.d.ts
+  s_0425f6cfbb996a::t_0357beb23aede8 285,287
+packages/pack/src/__test__/serveClientPathsChild.ts
+  s_0425f6cfbb996a::t_85b52083e923bb 7,9-12,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bc7bbe370f8d0315f6473355c009c0f0a683ab53",
+  "prompts": {},
+  "sessions": {
+    "s_0425f6cfbb996a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23f61-3b70-7cb2-a9fe-d2cd56ab3c5e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

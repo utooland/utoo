@@ -1,0 +1,36 @@
+packages/pack/src/binding.d.ts
+  s_b28cb6bbe1b3ac::t_9e3bec6999c8cf 16-18
+packages/pack/README.md
+  s_b28cb6bbe1b3ac::t_408a2e97d40a88 105-110
+crates/pack-napi/src/lib.rs
+  s_b28cb6bbe1b3ac::t_9e3bec6999c8cf 43-48
+packages/pack/package.json
+  s_b28cb6bbe1b3ac::t_9e3bec6999c8cf 4
+packages/pack/src/__test__/serveClientPathsChild.ts
+  s_b28cb6bbe1b3ac::t_420166847d0dea 29,42-43,75
+packages/pack/src/__test__/serveClientPaths.test.ts
+  s_b28cb6bbe1b3ac::t_420166847d0dea 42,51
+packages/pack/src/core/hmr.ts
+  s_b28cb6bbe1b3ac::t_5f9a0a9d4467c3 1018-1022,1056-1057,1095
+  s_b28cb6bbe1b3ac::t_9e3bec6999c8cf 340-342
+crates/pack-napi/src/pack_api/project.rs
+  s_b28cb6bbe1b3ac::t_5f9a0a9d4467c3 6,373,564,600-603,1118-1122
+packages/pack/src/binding.js
+  s_b28cb6bbe1b3ac::t_9e3bec6999c8cf 706
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "af1c0f115aa10ca662c86d106e2205c0aeff21e4",
+  "prompts": {},
+  "sessions": {
+    "s_b28cb6bbe1b3ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a37-0011-7703-b289-13a9c60cfa88",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,33 @@
+packages/pack/src/core/hmr.ts
+  s_f3bfe0c35e9388::t_853ce0d635997d 62,369,419,522-527,610-632,634-636,650,659-661,667-669,676-679,699,897,1221
+  s_f3bfe0c35e9388::t_fffac3b034ca9e 640-642
+packages/pack/src/__test__/devServerPublishing.test.ts
+  s_f3bfe0c35e9388::t_41f6a540fe6900 157,196,209,250-260,312-314,360,803,819-883,885,889,891-903
+  s_f3bfe0c35e9388::t_ee9269d5106c27 886-888
+  s_f3bfe0c35e9388::t_7410ab28613df9 31-33,699-736,884,890
+  s_f3bfe0c35e9388::t_3377d1b14d3925 904-908
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5f07a5bae4d7b38c47e383be23a6296e6a16b0d6",
+  "prompts": {},
+  "sessions": {
+    "s_f3bfe0c35e9388": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18b11-f104-7253-848f-9de948d2b970",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_41f6a540fe6900": 24,
+    "t_59ed3020966092": 24,
+    "t_7410ab28613df9": 24,
+    "t_853ce0d635997d": 161,
+    "t_ee9269d5106c27": 24,
+    "t_fffac3b034ca9e": 161
+  }
+}

@@ -1,0 +1,27 @@
+packages/pack-cli/test/build-imports.test.cjs
+  s_d059449e2d662f::t_519231bb23240c 1-17
+packages/pack-cli/src/commands/build.ts
+  s_d059449e2d662f::t_917cc32109b7a6 1,33
+.github/workflows/pack-integration.yml
+  s_d059449e2d662f::t_519231bb23240c 92
+packages/pack-cli/src/index.ts
+  s_d059449e2d662f::t_917cc32109b7a6 17,21
+packages/pack/package.json
+  s_d059449e2d662f::t_917cc32109b7a6 13-17,33-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "23c1a460084cbab7218c7b45b766e8d031ba9ea8",
+  "prompts": {},
+  "sessions": {
+    "s_d059449e2d662f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a88-dc68-74e1-98c8-eb4160405851",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+.github/workflows/pack-integration.yml
+  s_950d81baee701c::t_cf5ab784d3ee4c 94,98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f2888b4868c5867014a8dddbb70f5914a8213f8a",
+  "prompts": {},
+  "sessions": {
+    "s_950d81baee701c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2556b-9841-7751-a171-c368ef4dc2eb",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_cf5ab784d3ee4c": 8
+  }
+}

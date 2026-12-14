@@ -1,0 +1,19 @@
+next.js
+  s_c43c7ad08e4eba::t_abab6816f8723c 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ecd6f6d1d91703453f33211a10b84bc87436af40",
+  "prompts": {},
+  "sessions": {
+    "s_c43c7ad08e4eba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f82-f3a2-7b52-a811-df1366caea5c",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
