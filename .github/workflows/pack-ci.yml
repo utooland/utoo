@@ -61,7 +61,7 @@ jobs:
             setup: sudo apt-get update && sudo apt-get install -y build-essential pkg-config clang llvm-dev libclang-dev
             test: |
               cargo check -p pack-napi --features plugin --target aarch64-unknown-linux-gnu &&
-              cargo test -p pack-tests --target aarch64-unknown-linux-gnu
+              CARGO_PROFILE_TEST_DEBUG=0 cargo test -p pack-tests --target aarch64-unknown-linux-gnu
           - host: ubuntu-22.04-arm
             target: aarch64-unknown-linux-musl
             # This official image has an arm64 manifest; the napi-rs Alpine
