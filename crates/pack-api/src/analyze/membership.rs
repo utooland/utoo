@@ -8,8 +8,8 @@ use rustc_hash::FxHashMap;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{FxIndexSet, NonLocalValue, ResolvedVc, TryJoinIterExt, ValueToString, Vc};
 use turbopack_browser::ecmascript::{
-    EcmascriptBrowserChunk, EcmascriptBrowserRuntimeChunk, EcmascriptBrowserSingleEntryChunk,
-    EcmascriptBrowserWorkerEntrypoint,
+    EcmascriptBrowserChunk, EcmascriptBrowserEvaluateChunk, EcmascriptBrowserRuntimeChunk,
+    EcmascriptBrowserSingleEntryChunk, EcmascriptBrowserWorkerEntrypoint,
 };
 use turbopack_core::{
     chunk::{Chunk, ChunkItem},
@@ -139,6 +139,15 @@ async fn chunk_item_load_candidates(
         .collect())
 }
 
+async fn browser_chunk_content(
+    browser_chunk: ResolvedVc<EcmascriptBrowserChunk>,
+) -> Result<Vc<turbopack_ecmascript::chunk::EcmascriptChunkContent>> {
+    let chunk: ResolvedVc<Box<dyn Chunk>> = browser_chunk.chunk().to_resolved().await?;
+    let chunk = ResolvedVc::try_downcast_type::<EcmascriptChunk>(chunk)
+        .ok_or_else(|| anyhow::anyhow!("browser output did not contain an ecmascript chunk"))?;
+    Ok(chunk.chunk_content())
+}
+
 /// Enumerate known browser/Node.js JS and CSS chunk items; unknown wrappers remain unsupported.
 pub(super) async fn output_chunk_modules(
     asset: ResolvedVc<Box<dyn OutputAsset>>,
@@ -158,43 +167,32 @@ pub(super) async fn output_chunk_modules(
     let mut async_loaders = FxIndexSet::default();
     let mut candidates = Vec::new();
     let mut enumerated = true;
-    let ecmascript_content = if let Some(browser_chunk) =
-        ResolvedVc::try_downcast_type::<EcmascriptBrowserChunk>(asset)
+    let mut contents = Vec::new();
+    if let Some(browser_chunk) = ResolvedVc::try_downcast_type::<EcmascriptBrowserChunk>(asset) {
+        contents.push(browser_chunk_content(browser_chunk).await?);
+    } else if let Some(entry) =
+        ResolvedVc::try_downcast_type::<EcmascriptBrowserEvaluateChunk>(asset)
     {
-        let chunk: ResolvedVc<Box<dyn Chunk>> = browser_chunk.chunk().to_resolved().await?;
-        let chunk = ResolvedVc::try_downcast_type::<EcmascriptChunk>(chunk)
-            .ok_or_else(|| anyhow::anyhow!("browser output did not contain an ecmascript chunk"))?;
-        Some(chunk.chunk_content())
+        for &chunk in &entry.await?.embedded_chunks {
+            contents.push(browser_chunk_content(chunk).await?);
+        }
     } else if let Some(node_chunk) =
         ResolvedVc::try_downcast_type::<EcmascriptBuildNodeChunk>(asset)
     {
-        Some(node_chunk.chunk_content())
+        contents.push(node_chunk.chunk_content());
     } else if let Some(entry_chunk) =
         ResolvedVc::try_downcast_type::<EcmascriptLibraryEvaluateChunk>(asset)
     {
-        Some(entry_chunk.chunk().chunk_content())
-    } else {
-        ResolvedVc::try_downcast_type::<EcmascriptLibraryChunk>(asset)
-            .map(|chunk| chunk.chunk().chunk_content())
-    };
-    if let Some(content) = ecmascript_content {
-        let content = content.await?;
-        for chunk_item in &content.chunk_items {
-            match chunk_item {
-                EcmascriptChunkItemOrBatchWithAsyncInfo::ChunkItem(item) => {
-                    insert_chunk_item(
-                        item.chunk_item.module(),
-                        module_index,
-                        &mut indices,
-                        &mut async_loaders,
-                    )
-                    .await
-                    .with_context(|| format!("Analyzing output {filename}"))?;
-                    candidates
-                        .extend(chunk_item_load_candidates(item.chunk_item, module_index).await?);
-                }
-                EcmascriptChunkItemOrBatchWithAsyncInfo::Batch(batch) => {
-                    for item in &batch.await?.chunk_items {
+        contents.push(entry_chunk.chunk().chunk_content());
+    } else if let Some(chunk) = ResolvedVc::try_downcast_type::<EcmascriptLibraryChunk>(asset) {
+        contents.push(chunk.chunk().chunk_content());
+    }
+    if !contents.is_empty() {
+        for content in contents {
+            let content = content.await?;
+            for chunk_item in &content.chunk_items {
+                match chunk_item {
+                    EcmascriptChunkItemOrBatchWithAsyncInfo::ChunkItem(item) => {
                         insert_chunk_item(
                             item.chunk_item.module(),
                             module_index,
@@ -206,6 +204,21 @@ pub(super) async fn output_chunk_modules(
                         candidates.extend(
                             chunk_item_load_candidates(item.chunk_item, module_index).await?,
                         );
+                    }
+                    EcmascriptChunkItemOrBatchWithAsyncInfo::Batch(batch) => {
+                        for item in &batch.await?.chunk_items {
+                            insert_chunk_item(
+                                item.chunk_item.module(),
+                                module_index,
+                                &mut indices,
+                                &mut async_loaders,
+                            )
+                            .await
+                            .with_context(|| format!("Analyzing output {filename}"))?;
+                            candidates.extend(
+                                chunk_item_load_candidates(item.chunk_item, module_index).await?,
+                            );
+                        }
                     }
                 }
             }

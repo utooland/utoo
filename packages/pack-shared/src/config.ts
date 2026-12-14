@@ -395,6 +395,14 @@ export interface ConfigComplete {
      * Defaults to `false`; ignored in development, Node.js, and library builds.
      */
     sharedRuntime?: boolean;
+    /**
+     * Merge initial JavaScript chunks used exclusively by one entry into its
+     * bootstrap in production browser applications. Chunks used by other
+     * entries, dynamic imports or workers stay separate. Works with shared and
+     * inline runtimes. The merged file can exceed `splitChunks.js.maxChunkSize`.
+     * Defaults to `false`. Ignored with `output.entryRootExport`.
+     */
+    mergeEntryChunks?: boolean;
     removeUnusedExports?: boolean;
     removeUnusedImports?: boolean;
     nestedAsyncChunking?: boolean;

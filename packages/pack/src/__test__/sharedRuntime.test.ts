@@ -9,7 +9,7 @@ const packageRoot = path.resolve(testDir, "../..");
 const repoRoot = path.resolve(packageRoot, "../..");
 const resultPrefix = "__SHARED_RUNTIME__";
 
-type Scenario = "production" | "development" | "node";
+type Scenario = "production" | "development" | "node" | "merge-entry";
 
 // Native projects own worker threads. Isolate each scenario, including shutdown,
 // so failures cannot leave native state behind in the Vitest process.
@@ -85,6 +85,12 @@ describe("shared browser runtime", () => {
   it("includes the shared runtime after each bootstrap in generated HTML", async () => {
     await expect(runFixture("production")).resolves.toEqual({
       scenario: "production",
+    });
+  }, 60_000);
+
+  it("only merges entry chunks on request and preserves inline runtime source maps", async () => {
+    await expect(runFixture("merge-entry")).resolves.toEqual({
+      scenario: "merge-entry",
     });
   }, 60_000);
 

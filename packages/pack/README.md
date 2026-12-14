@@ -320,7 +320,7 @@ guarantee a particular URL length limit.
 Set `optimization.sharedRuntime: true` to emit one browser runtime asset shared
 across production application entries. This reduces duplicated runtime code in
 multi-entry builds and lets pages reuse the cached runtime. Each entry keeps its
-own small bootstrap script. The option defaults to `false` because separating the
+own bootstrap script. The option defaults to `false` because separating the
 runtime adds a request for a single entry; it does not apply to development,
 Node.js, or library builds.
 
@@ -332,6 +332,23 @@ Node.js, or library builds.
   }
 }
 ```
+
+### Merge initial JavaScript into the entry bootstrap
+
+Set `optimization.mergeEntryChunks` to `true` to reduce startup requests in
+production browser applications. Utoopack merges an initial JavaScript chunk
+into an entry's bootstrap only when that entry is its sole consumer. A chunk
+also used by another entry, a dynamic import, or a worker stays separate.
+
+For example, if two pages share a vendor chunk and each has a page-specific
+chunk, each bootstrap can include its own page code. Both pages still request
+the same vendor file. The option works with either a shared or an inline runtime.
+
+Merging happens after chunk splitting. It leaves the grouping thresholds and
+any existing module duplication unchanged, so the resulting bootstrap can
+exceed `optimization.splitChunks.js.maxChunkSize`. The option defaults to
+`false` and has no effect in development, in Node.js or library builds, or
+when `output.entryRootExport` is set.
 
 ### Group dynamic imports
 

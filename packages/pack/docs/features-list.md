@@ -60,6 +60,7 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `compress` & `noMangling` | ✅ | [Pack configuration](../config_schema.json) | Compression options and control over local/export name mangling |
 |  | `extractComments` | ✅ | [Pack configuration](../config_schema.json) | Extract legal comments to LICENSE files when minifying library output |
 |  | `sharedRuntime` | ✅ | [Pack configuration](../config_schema.json) | Share a browser runtime across production application entries; disabled by default and ignored in development, Node.js and library builds |
+|  | `mergeEntryChunks` | ✅ | [Merge initial JavaScript into the entry bootstrap](../README.md#merge-initial-javascript-into-the-entry-bootstrap) | Merge initial JavaScript used exclusively by one entry into its bootstrap in production browser builds. Disabled by default. |
 |  | `nestedAsyncChunking` | ✅ | [Pack configuration](../config_schema.json) | Nested async chunk availability tracking |
 | Styles | `less` | ✅ | [Webpack `less-loader`](https://github.com/webpack-contrib/less-loader) | Supports custom `styles.less.loader` and Less implementation/options |
 |  | `sass` | ✅ | [Webpack `sass-loader`](https://github.com/webpack-contrib/sass-loader) | Supports custom Sass implementation/options |

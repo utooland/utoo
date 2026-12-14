@@ -699,6 +699,13 @@ pub struct SchemaOptimizationConfig {
     )]
     pub shared_runtime: Option<bool>,
 
+    /// Merge initial JavaScript chunks used by only one browser entry into its bootstrap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Merge initial JavaScript chunks used exclusively by one entry into its bootstrap in production browser applications. Chunks used by other entries, dynamic imports or workers stay separate. Works with shared and inline runtimes. The merged file can exceed splitChunks.js.maxChunkSize. Defaults to false. Ignored with output.entryRootExport."
+    )]
+    pub merge_entry_chunks: Option<bool>,
+
     /// Whether to remove unused exports
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(
@@ -1479,6 +1486,7 @@ mod tests {
         assert!(schema_str.contains("externals"));
         assert!(schema_str.contains("optimization"));
         assert!(schema_str.contains("concatenateModules"));
+        assert!(schema_str.contains("mergeEntryChunks"));
         assert!(schema_str.contains("inferModuleSideEffects"));
         assert!(schema_str.contains("cssChunking"));
         assert!(schema_str.contains("html"));

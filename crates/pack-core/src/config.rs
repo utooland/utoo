@@ -596,6 +596,9 @@ pub struct OptimizationConfig {
     pub concatenate_modules: Option<bool>,
     /// Share the browser runtime across production application entries. Defaults to false.
     pub shared_runtime: Option<bool>,
+    /// Merge initial JavaScript chunks used by only one browser entry into its bootstrap.
+    /// Defaults to false.
+    pub merge_entry_chunks: Option<bool>,
     /// Defaults to false in development mode, true in production mode.
     pub remove_unused_exports: Option<bool>,
     /// Defaults to false in development mode, true in production mode.

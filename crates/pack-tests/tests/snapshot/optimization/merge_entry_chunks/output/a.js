@@ -1,0 +1,2 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,178,a=>{"use strict";var b=a.i(877),c=a.i(48);globalThis.result="a:"+b.f+":"+c.f,a.s([])}]);;
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,{otherChunks:["1be6nd5wgvs81.js","3kvejcs5plmhl.js"],runtimeModuleIds:[178]}]);
