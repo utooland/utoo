@@ -140,6 +140,16 @@ pub async fn get_asset_intermediate_info(
             ..Default::default()
         });
 
+        for embedded in &chunk.await?.embedded_chunks {
+            let inner = embedded.chunk().to_resolved().await?;
+            if let Some(inner) = ResolvedVc::try_downcast_type::<EcmascriptChunk>(inner) {
+                local_modules.extend(
+                    get_chunk_modules(inner, entry_path.clone(), ModuleFactoryFormat::Grouped)
+                        .await?,
+                );
+            }
+        }
+
         let entry_referenced_assets = chunk.chunks_data().await?;
         let futures: Vec<_> = entry_referenced_assets
             .iter()

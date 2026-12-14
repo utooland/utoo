@@ -1,0 +1,26 @@
+{
+  "runtimeType": "Production",
+  "expectedAppEndpoints": 2,
+  "config": {
+    "mode": "production",
+    "entry": [
+      { "name": "a", "import": "input/a.js" },
+      { "name": "b", "import": "input/b.js" }
+    ],
+    "output": {
+      "filename": "[name].js",
+      "publicPath": "https://cdn.example/"
+    },
+    "stats": true,
+    "sourceMaps": false,
+    "optimization": {
+      "sharedRuntime": true,
+      "mergeEntryChunks": true,
+      "minify": true,
+      "concatenateModules": false,
+      "splitChunks": {
+        "js": { "minChunkSize": 0, "maxChunkCountPerGroup": 0 }
+      }
+    }
+  }
+}

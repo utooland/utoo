@@ -355,6 +355,12 @@
           "remarks": "Share a browser runtime across production application entries; disabled by default and ignored in development, Node.js and library builds"
         },
         {
+          "featureLevel2": "`mergeEntryChunks`",
+          "featureStatus": "✅",
+          "featureDetails": "[Merge initial JavaScript into the entry bootstrap](../README.md#merge-initial-javascript-into-the-entry-bootstrap)",
+          "remarks": "Merge initial JavaScript used exclusively by one entry into its bootstrap in production browser builds. Disabled by default."
+        },
+        {
           "featureLevel2": "`nestedAsyncChunking`",
           "featureStatus": "✅",
           "featureDetails": "[Pack configuration](../config_schema.json)",

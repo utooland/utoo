@@ -1,3 +1,5 @@
+mod entry_chunks;
+
 use anyhow::{Context, Result, bail};
 use bincode::{Decode, Encode};
 use pack_core::client::context::{
@@ -5,6 +7,7 @@ use pack_core::client::context::{
     get_client_runtime_entries,
 };
 use pack_core::config::{Platform, ServerEntry};
+use pack_core::mode::Mode;
 use pack_core::server_reference::server_reference_module::ServerReferenceModule;
 use pack_core::server_reference::server_reference_transition::ServerReferenceTransition;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -465,10 +468,21 @@ impl AppEntrypoint {
                     .assets
             }
             Platform::Web => {
-                *self
+                let assets = *self
                     .client_chunk_group(asset_context, runtime_entries)
                     .await?
-                    .assets
+                    .assets;
+                let project = self.project();
+                let config = project.config();
+                if config.optimization().await?.merge_entry_chunks == Some(true)
+                    && matches!(*project.mode().await?, Mode::Production)
+                    && config.entry_root_export().await?.is_none()
+                    && let Some(app) = *project.app_project().await?
+                {
+                    entry_chunks::merge_entry_chunks(*app, assets)
+                } else {
+                    assets
+                }
             }
         };
         Ok(chunk_group_assets)
