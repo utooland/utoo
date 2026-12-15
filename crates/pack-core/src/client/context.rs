@@ -820,8 +820,21 @@ pub async fn get_client_chunking_context(
         {
             builder = builder.dynamic_hmr_chunk_lists();
         }
-        // A manifest chunk keeps a lazily compiled import's URL stable across activation.
-        builder = builder.manifest_chunks(dev_server.lazy_dynamic_imports.unwrap_or_default());
+        if dev_server.lazy_dynamic_imports.unwrap_or_default() {
+            // Activating a lazy import changes group membership. Keep already loaded
+            // chunks stable so their HMR subscriptions don't restart.
+            builder = builder.manifest_chunks(true);
+        } else {
+            // Group JS by the imports that use it. Leave merging disabled so even
+            // small shared modules stay reusable, and keep the dev size limit.
+            builder = builder.chunking_config(
+                Vc::<EcmascriptChunkType>::default().to_resolved().await?,
+                ChunkingConfig {
+                    max_chunk_size: 1_000_000,
+                    ..Default::default()
+                },
+            );
+        }
     } else {
         let optimization = config.optimization().await?;
         let minify_before_chunking = minify && optimization.minify_before_chunking.unwrap_or(true);

@@ -1,32 +1,36 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const outputDir = path.join(__dirname, "output");
-const registrations = fs
-  .readdirSync(outputDir)
-  .filter((file) => file.endsWith(".js"))
-  .map((file) => fs.readFileSync(path.join(outputDir, file), "utf8"))
-  .filter((content) => content.includes("_CHUNK_LISTS"));
-
-const entryRegistrations = registrations.filter((content) =>
-  /source:\s*['"]entry['"]/.test(content),
-);
-const dynamicRegistrations = registrations.filter((content) =>
-  /source:\s*['"]dynamic['"]/.test(content),
-);
-
-assert.equal(entryRegistrations.length, 1);
-assert.equal(dynamicRegistrations.length, 1);
-
-function readChunks(registration) {
-  const match = registration.match(/chunks:\s*(\[[^\n]*\])/);
-  assert.ok(match);
-  return JSON.parse(match[1]);
+const lists = [];
+const registrations = [];
+for (const file of fs.readdirSync(outputDir)) {
+  if (!file.endsWith(".js") || file === "main.js") continue;
+  vm.runInNewContext(fs.readFileSync(path.join(outputDir, file), "utf8"), {
+    document: { currentScript: file },
+    TURBOPACK: registrations,
+    TURBOPACK_CHUNK_LISTS: lists,
+  });
 }
 
-const entryChunks = new Set(readChunks(entryRegistrations[0]));
-const dynamicChunks = readChunks(dynamicRegistrations[0]);
+// Count registered module IDs without counting imports inside the factories.
+const sharedChunks = registrations.flatMap(([file, ...items]) =>
+  items
+    .filter(
+      (id) =>
+        typeof id === "string" && id.endsWith("/shared.js [client] (ecmascript)"),
+    )
+    .map(() => file),
+);
+assert.equal(sharedChunks.length, 1, "expected a single shared module factory");
 
-assert.ok(dynamicChunks.length > 0);
-assert.ok(dynamicChunks.every((chunk) => !entryChunks.has(chunk)));
+const entries = lists.filter((list) => list.source === "entry");
+const dynamic = lists.filter((list) => list.source === "dynamic");
+assert.equal(entries.length, 1);
+assert.equal(dynamic.length, 2);
+for (const { chunks } of dynamic) {
+  assert.ok(chunks.includes(sharedChunks[0]));
+  assert.ok(chunks.every((chunk) => !entries[0].chunks.includes(chunk)));
+}

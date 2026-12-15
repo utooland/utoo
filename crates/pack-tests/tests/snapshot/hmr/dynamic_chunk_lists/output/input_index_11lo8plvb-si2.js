@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK_CHUNK_LISTS"] || (globalThis["TURBOPACK_CHUNK_LISTS"] = [])).push({
     script: "object"==typeof document?document.currentScript:void 0,
-    chunks: ["input_lazy_0su10817w4pwb.js","input_index_11siso2q6koc5.js"],
+    chunks: ["input_index_11siso2q6koc5.js","input_02ce5tmhpz-hg.js"],
     source: "entry",
-    version: "VLZQrsGVZ7g"
+    version: "LySbQWI+pok"
 });

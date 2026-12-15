@@ -3,9 +3,14 @@
 
 __turbopack_context__.s([
     "loadLazy",
-    ()=>loadLazy
+    ()=>loadLazy,
+    "loadOther",
+    ()=>loadOther
 ]);
 async function loadLazy() {
     return __turbopack_context__.A("[project]/hmr/dynamic_chunk_lists/input/lazy.js [client] (ecmascript, async loader)");
+}
+async function loadOther() {
+    return __turbopack_context__.A("[project]/hmr/dynamic_chunk_lists/input/other.js [client] (ecmascript, async loader)");
 }
 })]);
