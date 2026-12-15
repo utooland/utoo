@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["input_0zjqzsunadhjj.js","input_index_0v35ad79qwm9a.js"],"runtimeModuleIds":["[project]/hmr/lazy_dynamic_imports/input/index.js [client] (ecmascript)"]}
+    {"otherChunks":["input_index_0v35ad79qwm9a.js","input_0zjqzsunadhjj.js"],"runtimeModuleIds":["[project]/hmr/lazy_dynamic_imports/input/index.js [client] (ecmascript)"]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];
@@ -2179,21 +2179,21 @@ const DUMMY_REFRESH_CONTEXT = {
         disposedModules
     };
 }
-function applyUpdate(update) {
+function applyUpdate(chunkListPath, update) {
     switch(update.type){
         case 'ChunkListUpdate':
-            applyChunkListUpdate(update);
+            applyChunkListUpdate(chunkListPath, update);
             break;
         default:
             invariant(update, (update)=>`Unknown update type: ${update.type}`);
     }
 }
-function applyChunkListUpdate(update) {
+function applyChunkListUpdate(chunkListPath, update) {
     if (update.merged != null) {
         for (const merged of update.merged){
             switch(merged.type){
                 case 'EcmascriptMergedUpdate':
-                    applyEcmascriptMergedUpdate(merged);
+                    applyEcmascriptMergedUpdate(chunkListPath, merged);
                     break;
                 default:
                     invariant(merged, (merged)=>`Unknown merged type: ${merged.type}`);
@@ -2222,10 +2222,22 @@ function applyChunkListUpdate(update) {
         }
     }
 }
-function applyEcmascriptMergedUpdate(update) {
+function applyEcmascriptMergedUpdate(chunkListPath, update) {
     // Browser-specific chunk management phase
     const { entries = {}, chunks = {} } = update;
     const { added, modified, chunksAdded, chunksDeleted } = computeChangedModules(entries, chunks, chunkModulesMap);
+    // A deleted chunk left this list. Other loaded lists can still use it.
+    // Partial updates, in contrast, change the contents of the chunk itself.
+    for (const path of chunksAdded.keys()){
+        if (chunks[path].type === 'added') addChunkToList(chunkListPath, path);
+    }
+    for (const path of chunksDeleted.keys()){
+        if (chunks[path].type === 'deleted') {
+            if (!removeChunkFromList(chunkListPath, path)) {
+                chunksDeleted.delete(path);
+            }
+        }
+    }
     const { disposedModules } = updateChunksPhase(chunksAdded, chunksDeleted);
     // Use shared HMR update implementation
     applyEcmascriptMergedUpdateShared({
@@ -2242,8 +2254,7 @@ function handleApply(chunkListPath, update) {
     switch(update.type){
         case 'partial':
             {
-                // This indicates that the update is can be applied to the current state of the application.
-                applyUpdate(update.instruction);
+                applyUpdate(chunkListPath, update.instruction);
                 break;
             }
         case 'restart':
@@ -2275,8 +2286,9 @@ function handleApply(chunkListPath, update) {
  * Removes a module from a chunk.
  * Returns `true` if there are no remaining chunks including this module.
  */ function removeModuleFromChunk(moduleId, chunkPath) {
+    // Multiple lists can report the same partial update.
     const moduleChunks = moduleChunksMap.get(moduleId);
-    moduleChunks.delete(chunkPath);
+    if (!moduleChunks?.delete(chunkPath)) return false;
     const chunkModules = chunkModulesMap.get(chunkPath);
     chunkModules.delete(moduleId);
     const noRemainingModules = chunkModules.size === 0;
@@ -2289,6 +2301,19 @@ function handleApply(chunkListPath, update) {
     }
     return noRemainingChunks;
 }
+function addChunkToList(list, chunk) {
+    chunkListChunksMap.get(list).add(chunk);
+    let lists = chunkChunkListsMap.get(chunk);
+    if (!lists) chunkChunkListsMap.set(chunk, lists = new Set());
+    lists.add(list);
+}
+/** Returns true when the chunk no longer belongs to any loaded list. */ function removeChunkFromList(list, chunk) {
+    chunkListChunksMap.get(list)?.delete(chunk);
+    const lists = chunkChunkListsMap.get(chunk);
+    if (!lists?.delete(list) || lists.size > 0) return false;
+    chunkChunkListsMap.delete(chunk);
+    return true;
+}
 /**
  * Disposes of a chunk list and its corresponding exclusive chunks.
  */ function disposeChunkList(chunkListPath) {
@@ -2296,15 +2321,12 @@ function handleApply(chunkListPath, update) {
     if (chunkPaths == null) {
         return false;
     }
-    chunkListChunksMap.delete(chunkListPath);
     for (const chunkPath of chunkPaths){
-        const chunkChunkLists = chunkChunkListsMap.get(chunkPath);
-        chunkChunkLists.delete(chunkListPath);
-        if (chunkChunkLists.size === 0) {
-            chunkChunkListsMap.delete(chunkPath);
+        if (removeChunkFromList(chunkListPath, chunkPath)) {
             disposeChunk(chunkPath);
         }
     }
+    chunkListChunksMap.delete(chunkListPath);
     // We must also dispose of the chunk list's chunk itself to ensure it may
     // be reloaded properly in the future.
     const chunkListUrl = getChunkRelativeUrl(chunkListPath);
@@ -2324,7 +2346,7 @@ function handleApply(chunkListPath, update) {
     if (chunkModules == null) {
         return false;
     }
-    chunkModules.delete(chunkPath);
+    chunkModulesMap.delete(chunkPath);
     for (const moduleId of chunkModules){
         const moduleChunks = moduleChunksMap.get(moduleId);
         moduleChunks.delete(chunkPath);
@@ -2399,18 +2421,9 @@ function registerChunk(registration) {
         chunkList.version
     ]);
     // Adding chunks to chunk lists and vice versa.
-    const chunkPaths = new Set(chunkList.chunks.map(getChunkPath));
-    chunkListChunksMap.set(chunkListPath, chunkPaths);
-    for (const chunkPath of chunkPaths){
-        let chunkChunkLists = chunkChunkListsMap.get(chunkPath);
-        if (!chunkChunkLists) {
-            chunkChunkLists = new Set([
-                chunkListPath
-            ]);
-            chunkChunkListsMap.set(chunkPath, chunkChunkLists);
-        } else {
-            chunkChunkLists.add(chunkListPath);
-        }
+    chunkListChunksMap.set(chunkListPath, new Set());
+    for (const chunk of chunkList.chunks){
+        addChunkToList(chunkListPath, getChunkPath(chunk));
     }
     if (chunkList.source === 'entry') {
         markChunkListAsRuntime(chunkListPath);

@@ -1649,12 +1649,15 @@ impl Project {
 
             if let Some(map) = self.await?.versioned_content_map {
                 // Insert the main output assets
+                let server = self.config().dev_server().await?;
                 let _ = map
                     .insert_output_assets(
                         all_output_assets_op,
                         output_root.clone(),
                         client_root.clone(),
                         client_output.clone(),
+                        server.hot.unwrap_or_default()
+                            && server.lazy_dynamic_imports.unwrap_or_default(),
                     )
                     .resolve()
                     .await?;
@@ -1700,11 +1703,16 @@ impl Project {
     pub async fn hmr_version_state(
         self: ResolvedVc<Self>,
         identifier: RcStr,
-        session: TransientInstance<()>,
+        session: TransientInstance<Option<RcStr>>,
     ) -> Result<Vc<VersionState>> {
-        // The session argument is important to avoid caching this function between
-        // sessions.
-        let _ = session;
+        // Each session owns a separate baseline. A lazy import can change the
+        // chunk list between the HTTP response and the initial subscription.
+        if let Some(expected) = session.as_ref()
+            && let Some(map) = self.await?.versioned_content_map
+            && let Some(version) = map.await?.chunk_list_version(&identifier, expected)
+        {
+            return VersionState::new(version).await;
+        }
 
         #[turbo_tasks::function(operation, root)]
         async fn hmr_version_operation(

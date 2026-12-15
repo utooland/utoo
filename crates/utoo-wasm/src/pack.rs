@@ -1647,7 +1647,7 @@ pub async fn project_hmr_events(
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
-    let session = TransientInstance::new(());
+    let session = TransientInstance::new(None);
 
     // Create channel for communication between root task and JS callback
     let (tx, mut rx) = unbounded_channel::<String>();

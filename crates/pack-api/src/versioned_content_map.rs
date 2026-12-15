@@ -4,15 +4,16 @@ use pack_core::emit_assets;
 use rustc_hash::{FxHashMap, FxHashSet};
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State,
+    NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State, TraitRef,
     TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
+use turbopack_browser::ecmascript::EcmascriptDevChunkList;
 use turbopack_core::{
     asset::Asset,
     output::{ExpandedOutputAssets, OptionOutputAsset, OutputAsset},
     source_map::{GenerateSourceMap, SourceMapType},
-    version::OptionVersionedContent,
+    version::{OptionVersionedContent, Version, VersionRef, VersionedContent},
 };
 
 #[turbo_tasks::value]
@@ -49,11 +50,17 @@ unsafe impl OperationValue for PathToOutputOperation {}
 type OutputOperationToComputeEntry =
     FxHashMap<OperationVc<ExpandedOutputAssets>, OperationVc<OptionMapEntry>>;
 
+type ChunkListVersions = FxHashMap<RcStr, Vec<(RcStr, VersionRef)>>;
+
 #[turbo_tasks::value]
 pub struct VersionedContentMap {
     // TODO: turn into a bi-directional multimap, OutputAssets -> FxIndexSet<FileSystemPath>
     map_path_to_op: State<PathToOutputOperation>,
     map_op_to_compute_entry: State<OutputOperationToComputeEntry>,
+    // Lazy imports can repartition an already served list before its WebSocket
+    // subscription arrives. Retain immutable versions for that short window.
+    #[bincode(skip)]
+    chunk_list_versions: State<ChunkListVersions>,
 }
 
 impl ValueDefault for VersionedContentMap {
@@ -69,8 +76,22 @@ impl VersionedContentMap {
         VersionedContentMap {
             map_path_to_op: State::new(PathToOutputOperation(FxHashMap::default())),
             map_op_to_compute_entry: State::new(FxHashMap::default()),
+            chunk_list_versions: State::default(),
         }
         .resolved_cell()
+    }
+
+    pub fn chunk_list_version(
+        &self,
+        path: &RcStr,
+        id: &RcStr,
+    ) -> Option<TraitRef<Box<dyn Version>>> {
+        self.chunk_list_versions
+            .get_untracked()
+            .get(path)?
+            .iter()
+            .find(|(version_id, _)| version_id == id)
+            .map(|(_, version)| version.0.clone())
     }
 }
 
@@ -86,6 +107,7 @@ impl VersionedContentMap {
         node_root: FileSystemPath,
         client_relative_path: FileSystemPath,
         client_output_path: FileSystemPath,
+        remember_chunk_lists: bool,
     ) -> Result<()> {
         let this = self.await?;
         let compute_entry = compute_entry_operation(
@@ -94,6 +116,7 @@ impl VersionedContentMap {
             node_root,
             client_relative_path,
             client_output_path,
+            remember_chunk_lists,
         );
         this.map_op_to_compute_entry.update_conditionally(|map| {
             map.insert(assets_operation, compute_entry) != Some(compute_entry)
@@ -110,12 +133,49 @@ impl VersionedContentMap {
         node_root: FileSystemPath,
         client_relative_path: FileSystemPath,
         client_output_path: FileSystemPath,
+        remember_chunk_lists: bool,
     ) -> Result<Vc<OptionMapEntry>> {
         let entries = get_entries(assets_operation)
             .read_strongly_consistent()
             .await
             // Any error should result in an empty list, which removes all assets from the map
             .ok();
+
+        if remember_chunk_lists {
+            let versions = entries
+                .iter()
+                .flatten()
+                .filter_map(|(path, asset)| {
+                    let list = ResolvedVc::try_downcast_type::<EcmascriptDevChunkList>(*asset)?;
+                    let path = RcStr::from(client_relative_path.get_path_to(path)?);
+                    Some(async move {
+                        let version = list.versioned_content().version();
+                        Ok((
+                            path,
+                            version.id().owned().await?,
+                            version.into_trait_ref().await?,
+                        ))
+                    })
+                })
+                .try_join()
+                .await?;
+            self.chunk_list_versions.update_conditionally(|history| {
+                let mut changed = false;
+                for (path, id, version) in versions {
+                    let recent = history.entry(path).or_default();
+                    if recent.last().is_some_and(|(previous, _)| previous == &id) {
+                        continue;
+                    }
+                    const MAX_VERSIONS: usize = 4;
+                    if recent.len() == MAX_VERSIONS {
+                        recent.remove(0);
+                    }
+                    recent.push((id, VersionRef(version)));
+                    changed = true;
+                }
+                changed
+            });
+        }
 
         self.map_path_to_op.update_conditionally(|map| {
             let mut changed = false;
@@ -144,6 +204,19 @@ impl VersionedContentMap {
                     .0
                     .swap_remove(&assets_operation);
                 changed = changed || res
+            }
+            if remember_chunk_lists && !stale_assets.is_empty() {
+                self.chunk_list_versions.update_conditionally(|history| {
+                    let old_len = history.len();
+                    for path in &stale_assets {
+                        if map.0[path].0.is_empty()
+                            && let Some(key) = client_relative_path.get_path_to(path)
+                        {
+                            history.remove(key);
+                        }
+                    }
+                    old_len != history.len()
+                });
             }
             changed
         });
@@ -277,11 +350,13 @@ fn compute_entry_operation(
     node_root: FileSystemPath,
     client_relative_path: FileSystemPath,
     client_output_path: FileSystemPath,
+    remember_chunk_lists: bool,
 ) -> Vc<OptionMapEntry> {
     map.compute_entry(
         assets_operation,
         node_root,
         client_relative_path,
         client_output_path,
+        remember_chunk_lists,
     )
 }

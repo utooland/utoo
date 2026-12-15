@@ -238,12 +238,12 @@ export type ProviderConfig = Record<string, string | [string, string]>;
 export interface DevServerConfig {
   /** Enable Hot Module Replacement. */
   hot?: boolean;
-  /** Register HMR chunk lists as dynamic chunks are loaded. */
+  /** Register HMR chunk lists as dynamic chunks are loaded. Defaults to lazyDynamicImports. */
   dynamicHmrChunkLists?: boolean;
   /**
    * Defer compiling the targets of client `import()` calls until the browser
-   * first requests them. Development only; pair with `dynamicHmrChunkLists`
-   * so lazily loaded modules keep receiving HMR updates.
+   * first requests them. In development this also enables dynamic HMR
+   * chunk lists by default so lazy modules keep receiving updates.
    */
   lazyDynamicImports?: boolean;
   /** Port to listen on. */

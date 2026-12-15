@@ -875,9 +875,8 @@ pub fn project_hmr_events(
 ) -> napi::Result<External<RootTask>> {
     let turbopack_ctx = project.turbopack_ctx.clone();
     let project = project.container;
-    let session = TransientInstance::new(());
     let check_expected_version = Arc::new(AtomicBool::new(expected_version.is_some()));
-    let check_expected_version_after_emit = check_expected_version.clone();
+    let session = TransientInstance::new(expected_version);
     subscribe(
         turbopack_ctx,
         &env,
@@ -885,12 +884,9 @@ pub fn project_hmr_events(
         {
             let outer_identifier = identifier.clone();
             let session = session.clone();
-            let expected_version = expected_version.clone();
-            let check_expected_version = check_expected_version.clone();
             move || {
                 let identifier: RcStr = outer_identifier.clone();
                 let session = session.clone();
-                let expected_version = expected_version.clone();
                 let check_expected_version = check_expected_version.clone();
                 async move {
                     let should_check_expected_version =
@@ -899,7 +895,7 @@ pub fn project_hmr_events(
                         project,
                         identifier.clone(),
                         session,
-                        expected_version.filter(|_| should_check_expected_version),
+                        should_check_expected_version,
                     )
                     .read_strongly_consistent()
                     .await?;
@@ -914,6 +910,9 @@ pub fn project_hmr_events(
                         issues,
                         effects: _,
                     } = &*update;
+                    // Advancing the baseline can immediately re-run this task,
+                    // before the JS callback receives the initial catch-up.
+                    check_expected_version.store(false, Ordering::Release);
                     match &**update {
                         Update::Missing | Update::None => {}
                         Update::Total(TotalUpdate { to }) => {
@@ -927,13 +926,12 @@ pub fn project_hmr_events(
                         Some(update.clone()),
                         issues.clone(),
                         subscription.version_mismatch,
-                        should_check_expected_version,
                     ))
                 }
             }
         },
         move |ctx| {
-            let (update, issues, version_mismatch, should_check_expected_version) = ctx.value;
+            let (update, issues, version_mismatch) = ctx.value;
 
             let napi_issues = issues
                 .iter()
@@ -963,13 +961,8 @@ pub fn project_hmr_events(
                 Some(Update::None) => ClientUpdateInstruction::issues(&identifier, &update_issues),
             };
 
-            let result = ctx.env.to_js_value(&update)?;
-            if should_check_expected_version {
-                check_expected_version_after_emit.store(false, Ordering::Release);
-            }
-
             Ok(TurbopackResult {
-                result,
+                result: ctx.env.to_js_value(&update)?,
                 issues: napi_issues,
             })
         },

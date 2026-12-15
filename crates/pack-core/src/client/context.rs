@@ -814,27 +814,22 @@ pub async fn get_client_chunking_context(
             .dynamic_chunk_content_loading(true);
 
         let dev_server = config.dev_server().await?;
+        let lazy = dev_server.lazy_dynamic_imports.unwrap_or_default();
         if matches!(runtime_type, RuntimeType::Development)
             && dev_server.hot.unwrap_or_default()
-            && dev_server.dynamic_hmr_chunk_lists.unwrap_or_default()
+            && dev_server.dynamic_hmr_chunk_lists.unwrap_or(lazy)
         {
             builder = builder.dynamic_hmr_chunk_lists();
         }
-        if dev_server.lazy_dynamic_imports.unwrap_or_default() {
-            // Activating a lazy import changes group membership. Keep already loaded
-            // chunks stable so their HMR subscriptions don't restart.
-            builder = builder.manifest_chunks(true);
-        } else {
-            // Group JS by the imports that use it. Leave merging disabled so even
-            // small shared modules stay reusable, and keep the dev size limit.
-            builder = builder.chunking_config(
-                Vc::<EcmascriptChunkType>::default().to_resolved().await?,
-                ChunkingConfig {
-                    max_chunk_size: 1_000_000,
-                    ..Default::default()
-                },
-            );
-        }
+        // Keep small shared modules reusable and limit fragmentation from nested imports.
+        builder = builder.manifest_chunks(lazy).chunking_config(
+            Vc::<EcmascriptChunkType>::default().to_resolved().await?,
+            ChunkingConfig {
+                group_by_direct_imports: true,
+                max_chunk_size: 1_000_000,
+                ..Default::default()
+            },
+        );
     } else {
         let optimization = config.optimization().await?;
         let minify_before_chunking = minify && optimization.minify_before_chunking.unwrap_or(true);
