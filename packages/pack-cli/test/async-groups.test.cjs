@@ -307,9 +307,9 @@ function buildDevProject(t, sources) {
 test("development keeps shared route modules together despite many nested imports", async (t) => {
   const ids = Array.from({ length: 48 }, (_, i) => i);
   const imports = ids.map((i) => `() => import("./item-${i}.js")`);
+  const routes = `globalThis.routes = [() => import("./a.js"), () => import("./b.js")];
+    globalThis.nested = () => import("./nested.js");`;
   const sources = {
-    "app.js": `globalThis.routes = [() => import("./a.js"), () => import("./b.js")];
-      globalThis.nested = () => import("./nested.js");`,
     "a.js": 'export * from "./shared.js";',
     "b.js": 'export * from "./shared.js";',
     "shared.js": ids
@@ -318,27 +318,49 @@ test("development keeps shared route modules together despite many nested import
     "nested.js": `export const loads = [${imports.join(",")}];`,
   };
   for (const i of ids) {
-    sources[`item-${i}.js`] = `export default { name: "shared item ${i}" };`;
+    sources[`item-${i}.js`] =
+      `effects.push(${i}); export default { name: "shared item ${i}" };`;
   }
-  const output = buildDevProject(t, sources);
-  const { context, scripts } = await startRuntime(output);
-  const before = scripts.length;
-  const a = await context.routes[0]();
-  const b = await context.routes[1]();
-  const routeScripts = scripts.slice(before);
-  assert.equal(
-    routeScripts.filter((code) => code.includes("shared item ")).length,
-    1,
-    "the two routes must share one script for all items",
-  );
 
-  const cold = await startRuntime(output);
-  const { loads } = await cold.context.nested();
-  for (const i of ids) {
-    const item = a[`item${i}`];
-    assert.equal(item.name, `shared item ${i}`);
-    assert.equal(b[`item${i}`], item);
-    assert.equal((await loads[i]()).default.name, item.name);
+  for (const [name, entry] of [
+    ["direct entry", { "app.js": routes }],
+    [
+      "dynamic bootstrap",
+      {
+        "app.js": 'globalThis.ready = import("./bootstrap.js");',
+        "bootstrap.js": routes,
+      },
+    ],
+  ]) {
+    await t.test(name, async (t) => {
+      const output = buildDevProject(t, { ...entry, ...sources });
+      const { context, scripts, effects } = await startRuntime(output);
+      await context.ready;
+      const before = scripts.length;
+      const itemScripts = () =>
+        scripts.slice(before).filter((code) => code.includes("shared item "))
+          .length;
+      const a = await context.routes[0]();
+      assert.equal(itemScripts(), 1, "one shared script for the first route");
+      const b = await context.routes[1]();
+      assert.equal(itemScripts(), 1, "the second route reuses the script");
+      assert.deepEqual(
+        effects.sort((a, b) => a - b),
+        ids,
+        "each shared module evaluates once",
+      );
+
+      const cold = await startRuntime(output);
+      await cold.context.ready;
+      const { loads } = await cold.context.nested();
+      for (const i of ids) {
+        const item = a[`item${i}`];
+        assert.equal(item.name, `shared item ${i}`);
+        assert.equal(b[`item${i}`], item);
+        assert.equal((await loads[i]()).default.name, item.name);
+      }
+      assert.deepEqual(cold.effects, ids);
+    });
   }
 });
 
