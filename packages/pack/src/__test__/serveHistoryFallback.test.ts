@@ -1,13 +1,13 @@
 import type { ConfigComplete } from "@utoo/pack-shared";
 import fs from "fs";
 import type { Context, Next } from "hono";
-import { syncBuiltinESMExports } from "module";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const serverMocks = vi.hoisted(() => ({
   serve: vi.fn((_options: unknown) => ({ listening: true })),
+  onFound: vi.fn<(file: string) => void>(),
   proxy: vi.fn(async () => new Response("upstream response")),
   hotReloader: {
     start: vi.fn(async () => {}),
@@ -21,6 +21,13 @@ const serverMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@hono/node-server", () => ({ serve: serverMocks.serve }));
+vi.mock(import("@hono/node-server/serve-static"), async (importOriginal) => {
+  const { serveStatic } = await importOriginal();
+  return {
+    serveStatic: (options) =>
+      serveStatic({ ...options, onFound: serverMocks.onFound }),
+  };
+});
 vi.mock("@hono/node-ws", () => ({
   createNodeWebSocket: () => ({
     injectWebSocket: vi.fn(),
@@ -135,28 +142,21 @@ describe("shared serve() history fallback option", () => {
       const replacement = `${SPA_HTML}<script>console.log("更新")</script>`;
       const candidate = path.join(distPath, "next.html");
       fs.writeFileSync(candidate, replacement);
-      const original = fs.createReadStream;
-      const open = vi
-        .spyOn(fs, "createReadStream")
-        .mockImplementation((file, options) => {
-          if (file === filename && fs.existsSync(candidate))
-            fs.renameSync(candidate, filename);
-          return original(file, options);
-        });
-      syncBuiltinESMExports();
-      try {
-        const response = await request(pathname, {
-          headers: { accept: "text/html" },
-        });
-        expect(response.status).toBe(200);
-        expect(await response.text()).toBe(replacement);
-        expect(response.headers.get("content-length")).toBe(
-          String(Buffer.byteLength(replacement)),
-        );
-      } finally {
-        open.mockRestore();
-        syncBuiltinESMExports();
-      }
+      // Hono calls onFound after setting the original Content-Length and
+      // before opening the stream. Replace the file at that exact point.
+      serverMocks.onFound.mockImplementationOnce((file) => {
+        expect(file).toBe(filename);
+        fs.renameSync(candidate, filename);
+      });
+      const response = await request(pathname, {
+        headers: { accept: "text/html" },
+      });
+      expect(serverMocks.onFound).toHaveBeenCalledOnce();
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(replacement);
+      expect(response.headers.get("content-length")).toBe(
+        String(Buffer.byteLength(replacement)),
+      );
     },
   );
   it.each([undefined, false])(

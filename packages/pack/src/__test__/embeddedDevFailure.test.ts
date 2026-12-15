@@ -69,16 +69,19 @@ it("retains both startup and cleanup failures when the Project cannot close", as
 
 it("reports a background Project failure and lets the host close", async () => {
   const error = new Error("update subscription failed");
-  const failure = Promise.withResolvers<void>();
+  let rejectUpdate!: (error: Error) => void;
+  const failure = new Promise<never>((_, reject) => {
+    rejectUpdate = reject;
+  });
   project.updateInfoSubscribe.mockImplementationOnce(() =>
     (async function* () {
-      await failure.promise;
+      await failure;
     })(),
   );
   const onFatalError = vi.fn();
   const title = process.title;
   handle = await start(onFatalError);
-  failure.reject(error);
+  rejectUpdate(error);
   await vi.waitFor(() => expect(onFatalError).toHaveBeenCalledWith(error));
   expect(process.title).toBe(title);
   await handle.close();
