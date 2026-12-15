@@ -1,19 +1,60 @@
-(globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
-    "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["3udye26vmgma0.js"],"runtimeModuleIds":[44]}
+(function(root, factory) {
+    if (typeof exports === 'object' && typeof module === 'object')
+        module.exports = factory();
+    else if (typeof exports === 'object')
+        exports["export-entry-exports"] = factory();
+    else
+        root["export-entry-exports"] = factory();
+}(typeof self !== 'undefined' ? self : this, function() {
+(globalThis.utooChunk_export_entry_exports||(globalThis.utooChunk_export_entry_exports=[])).push(["1eucqftvvlqak.js","[project]/runtime/export_entry_exports/input/index.ts [client] (ecmascript)",((__turbopack_context__) => {
+"use strict";
+
+function setTernContainer(container) {
+    console.log('Setting Tern container:', container);
+    return container;
+}
+function initializeApp(config) {
+    console.log('Initializing app with config:', config);
+    return {
+        success: true,
+        config
+    };
+}
+const APP_VERSION = '1.0.0';
+var __TURBOPACK__default__export__ = {
+    setTernContainer,
+    initializeApp,
+    version: APP_VERSION
+};
+__turbopack_context__.s([
+    "APP_VERSION",
+    0,
+    APP_VERSION,
+    "default",
+    0,
+    __TURBOPACK__default__export__,
+    "initializeApp",
+    0,
+    initializeApp,
+    "setTernContainer",
+    0,
+    setTernContainer
 ]);
+})]);;
+var __entryRegistration__ = ["object"==typeof document?document.currentScript:void 0, {"otherChunks":[],"runtimeModuleIds":["[project]/runtime/export_entry_exports/input/index.ts [client] (ecmascript)"]}];
+(globalThis["utooChunk_export_entry_exports"] || (globalThis["utooChunk_export_entry_exports"] = [])).push(__entryRegistration__);
 (() => {
-var chunksToRegister = globalThis["TURBOPACK"];
+var chunksToRegister = globalThis["utooChunk_export_entry_exports"];
 if (chunksToRegister === undefined) {
     chunksToRegister = [];
 } else if (!Array.isArray(chunksToRegister)) {
     return;
 }
 
-var CHUNK_BASE_PATH = "__AUTO_PUBLIC_PATH__";
+var CHUNK_BASE_PATH = "/";
 var WORKER_BASE_PATH = null;
 var RELATIVE_ROOT_PATH = "/ROOT";
-var RUNTIME_PUBLIC_PATH = "__AUTO_PUBLIC_PATH__";
+var RUNTIME_PUBLIC_PATH = "/";
 const SUPPORT_COMPONENT_CHUNKS = false;
 var ASSET_SUFFIX = "";
 var CROSS_ORIGIN = null;
@@ -1255,7 +1296,7 @@ function getAssetSuffixFromScriptSrc() {
  * TODO(PACK-2140): drop the decoded variant once all filenames are guaranteed
  * to be escaped.
  */ function matchesChunkUrl(value, url, decodedUrl) {
-    return value != null && (value === url || value.startsWith(url + '?') || decodedUrl != null && (value === decodedUrl || value.startsWith(decodedUrl + '?')));
+    return value != null && (value === url || value.startsWith(url + '?') || value === decodedUrl || value.startsWith(decodedUrl + '?'));
 }
 // Dynamic loads and HMR only search <head> to keep the lookup cost independent
 // of page size. Initial CSS can also be present in <body>, so it passes document.
@@ -1273,6 +1314,18 @@ function getAssetSuffixFromScriptSrc() {
         }
     }
     return result;
+}
+// A different spelling of the URL is safe to reuse only for unconditional
+// stylesheets. Keep application query parameters distinct, including in HMR.
+function matchesResolvedStylesheet(link, url) {
+    const href = link.href;
+    if (href !== url) {
+        if (!href.startsWith(url + '?')) return false;
+        const params = href.slice(url.length + 1).split('&');
+        if (!params.every((param)=>/^(ts|dpl)=[^#]*$/.test(param))) return false;
+    }
+    const media = link.getAttribute('media')?.trim().toLowerCase();
+    return !link.disabled && link.getAttribute('disabled') == null && (!media || media === 'all');
 }
 /**
  * Match the original attribute (including decoded and cache-busted forms)
@@ -1293,7 +1346,7 @@ function getAssetSuffixFromScriptSrc() {
         if (stylesheetsOnly && !stylesheet) continue;
         const href = link.getAttribute('href');
         if (href == null) continue;
-        if (matchesChunkUrl(href, url, decodedUrl) || stylesheet && resolvedUrl != null && matchesChunkUrl(link.href, resolvedUrl)) {
+        if (matchesChunkUrl(href, url, decodedUrl) || stylesheet && resolvedUrl != null && matchesResolvedStylesheet(link, resolvedUrl)) {
             result.push(link);
         }
     }
@@ -1533,9 +1586,25 @@ let BACKEND;
         return resolver.promise;
     }
 })();
-globalThis["TURBOPACK"] = { push: registerChunk };
+globalThis["utooChunk_export_entry_exports"] = {
+    push: registerChunk,
+    getEntryExports: function(registration) {
+        var chunk = registration[0];
+        var chunkPath = chunk == null ? undefined : getPathFromScript(getChunkFromRegistration(chunk));
+        var runtimeModuleIds = registration[1].runtimeModuleIds;
+        var entryModule;
+        for (var i = 0; i < runtimeModuleIds.length; i++) {
+            entryModule = getOrInstantiateRuntimeModule(chunkPath, runtimeModuleIds[i]);
+        }
+        // Async modules already expose a promise; synchronous entries keep their
+        // namespace value without an additional asynchronous boundary.
+        return entryModule && (entryModule.namespaceObject || entryModule.exports);
+    }
+};
 chunksToRegister.forEach(registerChunk);
 })();
+return globalThis["utooChunk_export_entry_exports"].getEntryExports(__entryRegistration__);
+}));
 
 
-//# sourceMappingURL=turbopack-1_2zofqcnz4vz.js.map
+//# sourceMappingURL=turbopack-3td619nngwjde.js.map

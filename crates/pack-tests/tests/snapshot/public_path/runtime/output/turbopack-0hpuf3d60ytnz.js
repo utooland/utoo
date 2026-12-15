@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["1p_nzahukmqiy.js"],"runtimeModuleIds":[59]}
+    {"otherChunks":["23ws0xf_lf0mv.js"],"runtimeModuleIds":[48]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];
@@ -10,13 +10,13 @@ if (chunksToRegister === undefined) {
     return;
 }
 
-var CHUNK_BASE_PATH = "/";
+var CHUNK_BASE_PATH = "__RUNTIME_PUBLIC_PATH__";
 var WORKER_BASE_PATH = null;
 var RELATIVE_ROOT_PATH = "/ROOT";
-var RUNTIME_PUBLIC_PATH = "/";
+var RUNTIME_PUBLIC_PATH = "__RUNTIME_PUBLIC_PATH__";
 const SUPPORT_COMPONENT_CHUNKS = false;
 var ASSET_SUFFIX = "";
-var CROSS_ORIGIN = "anonymous";
+var CROSS_ORIGIN = null;
 var CHUNK_LOAD_RETRY_MAX_ATTEMPTS = 1;
 var CHUNK_LOAD_RETRY_BASE_DELAY_MS = 200;
 var CHUNK_LOAD_RETRY_MAX_JITTER_MS = 400;
@@ -1255,7 +1255,7 @@ function getAssetSuffixFromScriptSrc() {
  * TODO(PACK-2140): drop the decoded variant once all filenames are guaranteed
  * to be escaped.
  */ function matchesChunkUrl(value, url, decodedUrl) {
-    return value != null && (value === url || value.startsWith(url + '?') || decodedUrl != null && (value === decodedUrl || value.startsWith(decodedUrl + '?')));
+    return value != null && (value === url || value.startsWith(url + '?') || value === decodedUrl || value.startsWith(decodedUrl + '?'));
 }
 // Dynamic loads and HMR only search <head> to keep the lookup cost independent
 // of page size. Initial CSS can also be present in <body>, so it passes document.
@@ -1273,6 +1273,18 @@ function getAssetSuffixFromScriptSrc() {
         }
     }
     return result;
+}
+// A different spelling of the URL is safe to reuse only for unconditional
+// stylesheets. Keep application query parameters distinct, including in HMR.
+function matchesResolvedStylesheet(link, url) {
+    const href = link.href;
+    if (href !== url) {
+        if (!href.startsWith(url + '?')) return false;
+        const params = href.slice(url.length + 1).split('&');
+        if (!params.every((param)=>/^(ts|dpl)=[^#]*$/.test(param))) return false;
+    }
+    const media = link.getAttribute('media')?.trim().toLowerCase();
+    return !link.disabled && link.getAttribute('disabled') == null && (!media || media === 'all');
 }
 /**
  * Match the original attribute (including decoded and cache-busted forms)
@@ -1293,7 +1305,7 @@ function getAssetSuffixFromScriptSrc() {
         if (stylesheetsOnly && !stylesheet) continue;
         const href = link.getAttribute('href');
         if (href == null) continue;
-        if (matchesChunkUrl(href, url, decodedUrl) || stylesheet && resolvedUrl != null && matchesChunkUrl(link.href, resolvedUrl)) {
+        if (matchesChunkUrl(href, url, decodedUrl) || stylesheet && resolvedUrl != null && matchesResolvedStylesheet(link, resolvedUrl)) {
             result.push(link);
         }
     }
@@ -1538,4 +1550,4 @@ chunksToRegister.forEach(registerChunk);
 })();
 
 
-//# sourceMappingURL=turbopack-1l0ghameo420z.js.map
+//# sourceMappingURL=turbopack-0hpuf3d60ytnz.js.map

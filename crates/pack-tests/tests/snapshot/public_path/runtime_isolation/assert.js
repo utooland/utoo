@@ -16,10 +16,10 @@ const requestedScripts = [];
 const requestedStyles = [];
 const headLinks = [];
 const bodyLinks = [];
-function existingLink(href, rel = "stylesheet") {
+function existingLink(href, rel = "stylesheet", attrs = {}) {
   return {
     href: new URL(href, document.baseURI).href,
-    getAttribute: (name) => ({ href, rel })[name],
+    getAttribute: (name) => ({ href, rel, ...attrs })[name],
   };
 }
 let context;
@@ -106,15 +106,36 @@ async function main() {
   });
   assert.deepEqual(requestedStyles, []);
 
+  // Conditional or disabled stylesheets cannot supply the initial styles.
+  headLinks.push(
+    existingLink("./print.css", "stylesheet", { media: "print" }),
+    existingLink("./disabled.css", "stylesheet", { disabled: "" }),
+    existingLink("./all.css", "stylesheet", { media: "ALL" }),
+  );
+  await context.TURBOPACK.push({
+    otherChunks: ["print.css", "disabled.css", "all.css"],
+    runtimeModuleIds: [],
+  });
+  assert.deepEqual(requestedStyles.splice(0), [
+    mainBase + "print.css",
+    mainBase + "disabled.css",
+  ]);
+
   // Lazy CSS can also be requested using the inverse spelling.
   headLinks.push(
     existingLink(mainBase + "lazy.css"),
-    existingLink("cached.css?dpl=1"),
+    existingLink("cached.css?dpl=1&ts=2"),
+    existingLink("theme.css?theme=dark"),
+    existingLink("variant.css?ts=1&theme=dark"),
+    existingLink("./same.css?v=1"),
+    existingLink("lazy-print.css", "stylesheet", { media: "print" }),
+    { ...existingLink("lazy-disabled.css"), disabled: true },
     existingLink("version.css?v=1"),
     existingLink("preload.css", "preload"),
   );
   await api.loadStyle("lazy.css");
   await api.loadStyle(mainBase + "cached.css");
+  await api.loadStyle(mainBase + "same.css?v=1");
   assert.deepEqual(requestedStyles, []);
 
   // Dynamic loads only reuse stylesheets in the head.
@@ -122,6 +143,10 @@ async function main() {
     mainBase + "lazy-body.css",
     childBase + "initial.css",
     mainBase + "version.css?v=2",
+    mainBase + "theme.css",
+    mainBase + "variant.css",
+    mainBase + "lazy-print.css",
+    mainBase + "lazy-disabled.css",
     mainBase + "preload.css",
   ]) {
     await api.loadStyle(url);
