@@ -1,0 +1,10 @@
+{
+  "runtimeType": "dummy",
+  "config": {
+    "entry": [{ "import": "input/index.js", "name": "main" }],
+    "mode": "production",
+    "resolve": { "webpackCondition": true },
+    "sourceMaps": false,
+    "optimization": { "minify": false, "moduleIds": "named" }
+  }
+}

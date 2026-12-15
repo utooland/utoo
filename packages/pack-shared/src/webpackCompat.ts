@@ -611,14 +611,19 @@ function compatModule(
   return moduleRules;
 }
 
-function compatResolve(
-  webpackResolve: WebpackResolve | undefined,
-): ConfigComplete["resolve"] {
-  if (!webpackResolve) {
-    return;
-  }
-  const { alias, extensions } = webpackResolve;
+// Keep this adapter flag out of the public native resolve options.
+type CompatResolve = NonNullable<ConfigComplete["resolve"]> & {
+  webpackCondition: boolean;
+};
+
+function compatResolve(webpackResolve?: WebpackResolve): CompatResolve {
+  const { alias, extensions, conditionNames } = webpackResolve ?? {};
   return {
+    // An explicit list replaces webpack's defaults unless it includes "...".
+    webpackCondition:
+      conditionNames === undefined ||
+      conditionNames.includes("...") ||
+      conditionNames.includes("webpack"),
     alias: alias
       ? Array.isArray(alias)
         ? alias.reduce(

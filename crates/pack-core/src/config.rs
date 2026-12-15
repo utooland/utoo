@@ -542,6 +542,9 @@ fn normalize_css_modules_pattern(pattern: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, OperationValue)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveConfig {
+    // Set by the webpack adapter after applying resolve.conditionNames.
+    #[serde(default)]
+    webpack_condition: bool,
     #[serde(rename = "alias")]
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     resolve_alias: Option<OrderedAutoMap<RcStr, JsonValue>>,
@@ -1956,6 +1959,15 @@ impl Config {
         };
         let alias_map: ResolveAliasMap = resolve_alias.try_into()?;
         Ok(alias_map.cell())
+    }
+
+    #[turbo_tasks::function]
+    pub fn webpack_condition(&self) -> Vc<bool> {
+        Vc::cell(
+            self.resolve
+                .as_ref()
+                .is_some_and(|resolve| resolve.webpack_condition),
+        )
     }
 
     #[turbo_tasks::function]
