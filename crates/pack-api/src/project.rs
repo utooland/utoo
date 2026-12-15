@@ -7,7 +7,9 @@ use pack_core::{
     client::context::{
         ClientChunkingContextOptions, get_client_chunking_context, get_client_compile_time_info,
     },
-    config::{Config, ModuleIds as ModuleIdStrategyConfig, OptionCompressOptions, Platform},
+    config::{
+        Config, DevServer, ModuleIds as ModuleIdStrategyConfig, OptionCompressOptions, Platform,
+    },
     emit_assets,
     library::contexts::{LibraryChunkingContextOptions, get_library_chunking_context},
     mode::Mode,
@@ -85,7 +87,7 @@ use crate::{
         SourceFileSystemOptions, SourceFileSystems, emit_additional_root_warnings,
         read_source_file_systems, resolve_additional_roots, source_file_systems,
     },
-    versioned_content_map::VersionedContentMap,
+    versioned_content_map::{DevAssetOptions, VersionedContentMap},
 };
 
 #[turbo_tasks::task_input]
@@ -782,6 +784,16 @@ impl ProjectContainer {
             };
         }
 
+        let dev_asset_options = if let Some(map) = self.versioned_content_map {
+            let server = config.dev_server().await?;
+            let options = dev_asset_options(&server);
+            map.await?
+                .set_chunk_list_history_enabled(options.remember_chunk_lists);
+            options
+        } else {
+            DevAssetOptions::default()
+        };
+
         Ok(Project {
             root_path,
             project_path,
@@ -789,6 +801,7 @@ impl ProjectContainer {
             config: config.to_resolved().await?,
             process_env: ResolvedVc::upcast(env_map.to_resolved().await?),
             versioned_content_map: self.versioned_content_map,
+            dev_asset_options,
             build_id,
             pack_path,
             source_file_systems,
@@ -843,6 +856,7 @@ pub struct Project {
     process_env: ResolvedVc<Box<dyn ProcessEnv>>,
 
     versioned_content_map: Option<ResolvedVc<VersionedContentMap>>,
+    dev_asset_options: DevAssetOptions,
 
     build_id: RcStr,
 
@@ -850,6 +864,16 @@ pub struct Project {
     pack_path: RcStr,
 
     source_file_systems: OperationVc<SourceFileSystems>,
+}
+
+fn dev_asset_options(server: &DevServer) -> DevAssetOptions {
+    let lazy_dynamic_imports = server.lazy_dynamic_imports.unwrap_or_default();
+    DevAssetOptions {
+        lazy_dynamic_imports,
+        remember_chunk_lists: server.dynamic_hmr_enabled()
+            && lazy_dynamic_imports
+            && server.share_async_chunks.unwrap_or_default(),
+    }
 }
 
 async fn is_client_hmr_enabled(project: &Project) -> Result<bool> {
@@ -1647,17 +1671,16 @@ impl Project {
 
             let all_output_assets_op = all_assets_from_entries_operation(output_assets);
 
-            if let Some(map) = self.await?.versioned_content_map {
+            let project = self.await?;
+            if let Some(map) = project.versioned_content_map {
                 // Insert the main output assets
-                let server = self.config().dev_server().await?;
                 let _ = map
                     .insert_output_assets(
                         all_output_assets_op,
                         output_root.clone(),
                         client_root.clone(),
                         client_output.clone(),
-                        server.hot.unwrap_or_default()
-                            && server.lazy_dynamic_imports.unwrap_or_default(),
+                        project.dev_asset_options,
                     )
                     .resolve()
                     .await?;
@@ -1708,6 +1731,7 @@ impl Project {
         // Each session owns a separate baseline. A lazy import can change the
         // chunk list between the HTTP response and the initial subscription.
         if let Some(expected) = session.as_ref()
+            && self.await?.dev_asset_options.remember_chunk_lists
             && let Some(map) = self.await?.versioned_content_map
             && let Some(version) = map.await?.chunk_list_version(&identifier, expected)
         {
@@ -2123,12 +2147,41 @@ async fn all_assets_from_entries_operation(
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        DevServer, dev_asset_options, strip_root_prefix, strip_root_prefix_for_file_system,
+        to_file_system_path,
+    };
     #[cfg(unix)]
     use super::{
         ProjectOptions, WatchOptions, normalize_project_options_paths, update_project_option_paths,
     };
-    use super::{strip_root_prefix, strip_root_prefix_for_file_system, to_file_system_path};
     use turbo_unix_path::unix_to_sys;
+
+    #[test]
+    fn only_keep_chunk_list_history_for_shared_lazy_hmr() {
+        let mut server = DevServer {
+            hot: Some(true),
+            lazy_dynamic_imports: Some(true),
+            ..DevServer::default()
+        };
+        assert!(dev_asset_options(&server).lazy_dynamic_imports);
+        assert!(!dev_asset_options(&server).remember_chunk_lists);
+        server.dynamic_hmr_chunk_lists = Some(true);
+        assert!(!dev_asset_options(&server).remember_chunk_lists);
+        server.share_async_chunks = Some(true);
+        assert!(dev_asset_options(&server).remember_chunk_lists);
+        server.dynamic_hmr_chunk_lists = None;
+        assert!(dev_asset_options(&server).remember_chunk_lists);
+        server.dynamic_hmr_chunk_lists = Some(false);
+        assert!(!dev_asset_options(&server).remember_chunk_lists);
+        server.dynamic_hmr_chunk_lists = Some(true);
+        server.hot = Some(false);
+        assert!(!dev_asset_options(&server).remember_chunk_lists);
+        server.hot = Some(true);
+        server.lazy_dynamic_imports = Some(false);
+        assert!(!dev_asset_options(&server).lazy_dynamic_imports);
+        assert!(!dev_asset_options(&server).remember_chunk_lists);
+    }
 
     #[test]
     fn strip_root_prefix_handles_separator_differences() {

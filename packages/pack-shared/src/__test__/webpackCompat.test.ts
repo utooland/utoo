@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { compatOptionsFromWebpack } from "../webpackCompat";
 
+describe("webpack dev server", () => {
+  it.each([true, false, undefined])(
+    "preserves shareAsyncChunks=%s",
+    (shareAsyncChunks) => {
+      const { config } = compatOptionsFromWebpack({
+        webpackMode: true,
+        devServer: { hot: true, shareAsyncChunks, dynamicHmrChunkLists: false },
+      });
+      expect(config.devServer).toEqual({
+        hot: true,
+        shareAsyncChunks,
+        dynamicHmrChunkLists: false,
+      });
+    },
+  );
+});
+
 describe("webpack resolve conditions", () => {
   it("enables the webpack condition without an explicit resolve config", () => {
     const { config } = compatOptionsFromWebpack({ webpackMode: true });

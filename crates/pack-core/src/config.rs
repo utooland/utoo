@@ -79,10 +79,21 @@ pub struct Entries(Vec<EntryOptions>);
 pub struct DevServer {
     pub hot: Option<bool>,
     pub dynamic_hmr_chunk_lists: Option<bool>,
+    /// Group development JavaScript by the dynamic imports that consume it.
+    pub share_async_chunks: Option<bool>,
     /// Compile client dynamic import targets when their manifest chunk is first requested.
     pub lazy_dynamic_imports: Option<bool>,
     /// Forward browser console output to the development terminal.
     pub browser_to_terminal: Option<BrowserToTerminal>,
+}
+
+impl DevServer {
+    pub fn dynamic_hmr_enabled(&self) -> bool {
+        self.hot.unwrap_or_default()
+            && self
+                .dynamic_hmr_chunk_lists
+                .unwrap_or(self.share_async_chunks.unwrap_or_default())
+    }
 }
 
 #[derive(
@@ -2328,6 +2339,30 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_hmr_defaults_to_shared_imports_only() {
+        let mut server = DevServer {
+            hot: Some(true),
+            lazy_dynamic_imports: Some(true),
+            ..Default::default()
+        };
+        assert!(!server.dynamic_hmr_enabled());
+        server.share_async_chunks = Some(false);
+        assert!(!server.dynamic_hmr_enabled());
+        server.share_async_chunks = Some(true);
+        assert!(server.dynamic_hmr_enabled());
+        server.dynamic_hmr_chunk_lists = Some(false);
+        assert!(!server.dynamic_hmr_enabled());
+        server.dynamic_hmr_chunk_lists = None;
+        server.lazy_dynamic_imports = None;
+        assert!(server.dynamic_hmr_enabled());
+        server.share_async_chunks = None;
+        server.dynamic_hmr_chunk_lists = Some(true);
+        assert!(server.dynamic_hmr_enabled());
+        server.hot = Some(false);
+        assert!(!server.dynamic_hmr_enabled());
+    }
 
     #[test]
     fn async_import_groups_reject_ambiguous_members_and_empty_names() {

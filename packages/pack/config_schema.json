@@ -735,7 +735,7 @@
           ]
         },
         "dynamicHmrChunkLists": {
-          "description": "Register HMR chunk lists as dynamic chunks are loaded",
+          "description": "Register HMR chunk lists as dynamic chunks load. Defaults to true for shared imports with HMR.",
           "type": [
             "boolean",
             "null"
@@ -750,6 +750,13 @@
         },
         "lazyDynamicImports": {
           "description": "Defer compiling client dynamic import targets until the browser requests them",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "shareAsyncChunks": {
+          "description": "Share JavaScript across dynamic imports in development (default false)",
           "type": [
             "boolean",
             "null"

@@ -108,7 +108,7 @@ async function main() {
         devServer: {
           hot: true,
           lazyDynamicImports: true,
-          dynamicHmrChunkLists: true,
+          shareAsyncChunks: true,
         },
         persistentCaching: true,
         cacheDirectory: path.join(project, ".cache"),

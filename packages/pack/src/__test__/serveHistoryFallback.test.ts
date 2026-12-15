@@ -4,6 +4,7 @@ import type { Context, Next } from "hono";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HtmlPlugin } from "../plugins/HtmlPlugin";
 
 const serverMocks = vi.hoisted(() => ({
   serve: vi.fn((_options: unknown) => ({ listening: true })),
@@ -20,6 +21,8 @@ const serverMocks = vi.hoisted(() => ({
   },
 }));
 
+// Supported Hono 4.12 releases export Context only as a type.
+vi.mock(import("hono"), async (load) => ({ Hono: (await load()).Hono }));
 vi.mock("@hono/node-server", () => ({ serve: serverMocks.serve }));
 vi.mock(import("@hono/node-server/serve-static"), async (importOriginal) => {
   const { serveStatic } = await importOriginal();
@@ -165,6 +168,84 @@ describe("shared serve() history fallback option", () => {
       );
     },
   );
+  it("uses the complete generated HTML when a read races a rewrite", async () => {
+    const request = await startServer();
+    const filename = path.join(distPath, "index.html");
+    // A libuv read can observe the brief truncation inside writeFileSync.
+    vi.spyOn(fs.promises, "readFile").mockImplementationOnce(async () => {
+      await new HtmlPlugin({ title: "Updated" }).generate(distPath, {
+        js: ["app.js"],
+        css: [],
+      });
+      return Buffer.alloc(0);
+    });
+    const response = await request("/");
+    const updated = fs.readFileSync(filename, "utf8");
+    expect(updated).toContain("Updated");
+    expect(await response.text()).toBe(updated);
+    expect(response.headers.get("content-length")).toBe(
+      String(Buffer.byteLength(updated)),
+    );
+    // A later read must still see changes made outside the plugin.
+    fs.writeFileSync(filename, OTHER_HTML);
+    expect(await (await request("/")).text()).toBe(OTHER_HTML);
+  });
+
+  it.each([
+    ["b_123.js", "", JS_ASSET],
+    ["b_123.js", JS_ASSET.repeat(3), JS_ASSET],
+    ["b_123.css", "body{}", "body{color:red}"],
+  ])(
+    "streams the current lazy asset %s when replaced between stat and open",
+    async (name, previous, replacement) => {
+      const request = await startServer({
+        devServer: { lazyDynamicImports: true },
+      });
+      // These follow-up requests use ordinary asset filenames. Activating a
+      // sibling route can rewrite one after Hono has already taken its stat.
+      const file = path.join(distPath, name);
+      fs.writeFileSync(file, previous);
+      serverMocks.onFound.mockImplementationOnce((resolved) => {
+        expect(resolved).toBe(file);
+        fs.writeFileSync(file, replacement);
+      });
+      const response = await request(`/${name}`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(replacement);
+      expect(response.headers.get("content-length")).toBe(
+        String(Buffer.byteLength(replacement)),
+      );
+    },
+  );
+
+  it("closes the lazy asset file when a streaming response is cancelled", async () => {
+    const request = await startServer({
+      devServer: { lazyDynamicImports: true },
+    });
+    fs.writeFileSync(path.join(distPath, "large.js"), JS_ASSET.repeat(32_768));
+    const open = vi.spyOn(fs.promises, "open");
+    const response = await request("/large.js");
+    expect(open).toHaveBeenCalledOnce();
+    const file = await open.mock.results[0].value;
+    await response.body?.cancel();
+    await vi.waitFor(() => expect(file.fd).toBe(-1));
+  });
+
+  it("preserves HEAD and range lengths for lazy scripts", async () => {
+    const request = await startServer({
+      devServer: { lazyDynamicImports: true },
+    });
+    const head = await request("/app.js", { method: "HEAD" });
+    expect(head.headers.get("content-length")).toBe(String(JS_ASSET.length));
+    expect(await head.text()).toBe("");
+    const partial = await request("/app.js", {
+      headers: { range: "bytes=0-6" },
+    });
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("content-length")).toBe("7");
+    expect(await partial.text()).toBe(JS_ASSET.slice(0, 7));
+  });
+
   it("keeps simultaneous document reads separate and respects byte ranges", async () => {
     const request = await startServer();
     const [index, other, partial] = await Promise.all([

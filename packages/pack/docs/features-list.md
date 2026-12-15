@@ -87,6 +87,7 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 | Dev Server | HTTP / HTTPS / proxy | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Configurable port/host, HTTPS and HTTP proxy rules with path rewriting |
 |  | `browserToTerminal` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Forward browser console output with `devServer.browserToTerminal`: `"error"`, `"warn"` or `true`; disabled by default |
 |  | Dependency watching | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Watch selected node_modules packages with `watch.nodeModulesRegexes` or negated `watch.ignored` patterns |
+|  | `shareAsyncChunks` | ✅ | [Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development) | Opt in to shared JavaScript across dynamic imports in development |
 |  | `lazyDynamicImports` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Compile client `import()` targets on first browser request in development; disabled by default. Pair with HMR and `dynamicHmrChunkLists` |
 | Webpack partially compatible mode |  | ✅ | [Webpack compat example](https://github.com/utooland/utoo/tree/next/examples/webpack-compat) | Subset of Webpack configuration, loader and plugin APIs for migration; unsupported options may be ignored or warned about |
 | Node Polyfill | `nodePolyfill` | ✅ | [Webpack Node Polyfill Plugin](https://github.com/Richienb/node-polyfill-webpack-plugin) | Opt-in Node.js built-in polyfills for browser builds; disabled by default |

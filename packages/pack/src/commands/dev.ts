@@ -3,6 +3,7 @@
  * Keeps the same public API as dev.ts; do not remove dev.ts until this is verified.
  */
 
+import { Readable } from "node:stream";
 import { serve as honoServe } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createNodeWebSocket } from "@hono/node-ws";
@@ -26,6 +27,7 @@ import {
 } from "../core/hmr";
 import { createHttpProxyMiddleware } from "../core/proxyHono";
 import type { Project } from "../core/types";
+import { readDevHtml } from "../plugins/HtmlPlugin";
 import { getOutputPath } from "../utils/cleanOutput";
 import { blockStdout, getPackPath } from "../utils/common";
 import { resolveRootPath } from "../utils/findRoot";
@@ -99,6 +101,7 @@ function isRuntimeResolvedPublicPath(publicPath: string | undefined): boolean {
 
 function serveDevFile(
   options: Parameters<typeof serveStatic>[0],
+  lazyDynamicImports = false,
 ): MiddlewareHandler {
   const files = new WeakMap<Context, string>();
   const serve = serveStatic({
@@ -109,23 +112,57 @@ function serveDevFile(
     },
   });
   return async (context, next) => {
-    const response = await serve(context, next);
-    if (context.req.method !== "GET" || response?.status !== 200)
-      return response;
-    const mediaType = response.headers.get("content-type")?.split(";", 1)[0];
-    if (mediaType !== "text/html" && mediaType !== "application/xhtml+xml")
-      return response;
+    if (context.req.method !== "GET" || context.req.header("range"))
+      return serve(context, next);
 
-    // serveStatic can cap the stream at the size from its earlier stat. A
-    // rebuild can replace the document with a longer one before the open.
-    // Read the file Hono resolved without that stale upper bound.
-    const file = files.get(context);
-    if (!file) return response;
-    await response.body?.cancel();
-    const body = await fs.promises.readFile(file);
+    const pathname = options?.path ?? tryDecodeURI(context.req.path);
+    if (
+      !pathname.endsWith("/") &&
+      path.posix.extname(pathname) &&
+      !/\.(?:html?|xhtml)$/i.test(pathname) &&
+      !(lazyDynamicImports && /\.(?:[cm]?js|css)$/i.test(pathname))
+    ) {
+      return serve(context, next);
+    }
+
+    // Reuse Hono's path validation, index resolution, and MIME handling without
+    // opening its size-capped GET stream. A sibling lazy activation can replace
+    // the manifest or HMR list between Hono's initial stat and the actual open.
+    // Older supported Hono versions export Context only as a type.
+    const RequestContext = context.constructor as typeof Context;
+    const head = new RequestContext(
+      new Request(context.req.url, { method: "HEAD" }),
+      {
+        env: context.env,
+        path: context.req.path,
+      },
+    );
+    const response = await serve(head, next);
+    const file = files.get(head);
+    if (!file || response?.status !== 200) return response;
+
     const headers = new Headers(response.headers);
-    headers.set("Content-Length", String(body.byteLength));
-    return new Response(body, { headers });
+    const mediaType = headers.get("content-type")?.split(";", 1)[0];
+    if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
+      const body = await readDevHtml(file);
+      headers.set("Content-Length", String(body.byteLength));
+      return context.body(body, { status: 200, headers });
+    }
+
+    // Stat and stream one open file so the response describes one generation.
+    const handle = await fs.promises.open(file, "r");
+    try {
+      const { size, mtime } = await handle.stat();
+      headers.set("Content-Length", String(size));
+      headers.set("Last-Modified", mtime.toUTCString());
+      const stream = Readable.toWeb(handle.createReadStream(), {
+        strategy: { highWaterMark: 1 },
+      });
+      return context.body(stream as ReadableStream, { status: 200, headers });
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
   };
 }
 
@@ -601,10 +638,10 @@ async function runDev(
     // GET handles HEAD automatically in Hono; serveStatic serves both
     app.get(
       "/*",
-      serveDevFile({
-        root: distRoot,
-        rewriteRequestPath,
-      }),
+      serveDevFile(
+        { root: distRoot, rewriteRequestPath },
+        bundleOptions.config?.devServer?.lazyDynamicImports,
+      ),
     );
 
     // Framework integrations keep their own routing unless they explicitly opt in.

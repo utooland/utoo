@@ -806,6 +806,9 @@ function compatDevServer(devServer: any): ConfigComplete["devServer"] {
   if (!devServer) return undefined;
   const result: NonNullable<ConfigComplete["devServer"]> = {};
   if (typeof devServer.hot !== "undefined") result.hot = !!devServer.hot;
+  if (typeof devServer.shareAsyncChunks === "boolean") {
+    result.shareAsyncChunks = devServer.shareAsyncChunks;
+  }
   if (typeof devServer.dynamicHmrChunkLists !== "undefined") {
     result.dynamicHmrChunkLists = !!devServer.dynamicHmrChunkLists;
   }

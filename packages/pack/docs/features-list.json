@@ -572,6 +572,12 @@
           "remarks": "Watch selected node_modules packages with `watch.nodeModulesRegexes` or negated `watch.ignored` patterns"
         },
         {
+          "featureLevel2": "`shareAsyncChunks`",
+          "featureStatus": "✅",
+          "featureDetails": "[Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development)",
+          "remarks": "Opt in to shared JavaScript across dynamic imports in development"
+        },
+        {
           "featureLevel2": "`lazyDynamicImports`",
           "featureStatus": "✅",
           "featureDetails": "[Shared configuration types](../../pack-shared/src/config.ts)",
