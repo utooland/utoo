@@ -1,0 +1,95 @@
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/input/shared.js
+  s_7fd6ebb35163fb::t_6a6cbfe1bd8c03 1
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/input/lazy.js
+  s_7fd6ebb35163fb::t_6a6cbfe1bd8c03 1-3
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/input/index.js
+  s_7fd6ebb35163fb::t_6a6cbfe1bd8c03 4-7
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/input/other.js
+  s_7fd6ebb35163fb::t_6a6cbfe1bd8c03 1-3
+crates/pack-core/src/client/context.rs
+  s_7fd6ebb35163fb::t_9da2c75534d5e7 823-836
+  s_ca4476d95b586a::t_2272b03e743c94 837
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/assert.js
+  s_7fd6ebb35163fb::t_882c174c0b6788 21-24
+  s_7fd6ebb35163fb::t_6a6cbfe1bd8c03 4,7-16,18-20,25,27,29-35
+crates/pack-tests/tests/snapshot/basic/js_filename_dev/output/chunks/input_index_11lo8plvb-si2.dev.js
+  s_ca4476d95b586a::t_a239e9ec9a4120 3
+crates/pack-tests/tests/snapshot/basic/js_filename_dev/output/scripts/main.dev.js
+  s_ca4476d95b586a::t_ab99dc8fc85933 3
+crates/pack-tests/tests/snapshot/basic/public_hmr_api/output/input_index_11lo8plvb-si2.js
+  s_ca4476d95b586a::t_b45121e93bdfbc 3
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_02ce5tmhpz-hg.js
+  s_29527ad7f1a841::t_61c432a755c9a4 6,13-24
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_index_11lo8plvb-si2.js
+  s_29527ad7f1a841::t_9a3a538d147d2e 3,5
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_index_11siso2q6koc5.js
+  s_7fd6ebb35163fb::t_dc075964398687 6-8,13-15
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_lazy_0letvnbk_h8fx.js
+  s_29527ad7f1a841::t_aa9147041bd009 3,5
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_lazy_1veq68xo0p9ov.js
+  s_29527ad7f1a841::t_24957b05fd7781 8-10
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_other_02gak-6wmlq42.js
+  s_29527ad7f1a841::t_b4abd93c96b3bf 1-11
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_other_0letvnbk_h8fx.js
+  s_29527ad7f1a841::t_66889cc80bb65d 1-6
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_shared_13ifteajtpxnh.js
+  s_29527ad7f1a841::t_380066b4271317 1-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "13287795b20379a09b674cf22e64ee4a8d01af81",
+  "prompts": {},
+  "sessions": {
+    "s_29527ad7f1a841": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7ed-f015-7590-81f3-d562f309751d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_ca4476d95b586a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795b-de29-76d2-8e39-e13dd086a85d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02f9f68e24b166": 3,
+    "t_1af32bb27c0b42": 2,
+    "t_1c16d0a8214d1f": 2,
+    "t_431f220898fc4c": 2,
+    "t_43e847a2d8b53c": 2,
+    "t_6784d53479fbb0": 2,
+    "t_6a6cbfe1bd8c03": 2,
+    "t_6ae849fe3f84cd": 3,
+    "t_740231f221bc20": 2,
+    "t_82c140dcfe96c2": 2,
+    "t_882c174c0b6788": 2,
+    "t_8b5a762cecd2c7": 2,
+    "t_8d8224819a96e6": 2,
+    "t_943e8de3f65679": 2,
+    "t_9da2c75534d5e7": 2,
+    "t_b26f58756bebbc": 2,
+    "t_b4806605c8e660": 2,
+    "t_bbce9218670e0a": 2,
+    "t_cca8d8bc1e4b86": 3,
+    "t_d181ba56f37c0f": 4,
+    "t_d3015d66729613": 2,
+    "t_e7eac3a146b95f": 3,
+    "t_ed723c2f427a04": 2,
+    "t_fdf3749eb1525a": 2
+  }
+}
