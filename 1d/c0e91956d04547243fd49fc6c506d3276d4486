@@ -1,0 +1,33 @@
+.github/workflows/pack-integration.yml
+  s_5a39492986cb75::t_585f1786fd6b0d 94,96
+next.js
+  s_876d054abaec02::t_7c9601f1f4761e 1
+packages/pack/src/__test__/loaderCacheable.test.ts
+  s_5a39492986cb75::t_5818c933f0a8fd 1-85
+packages/pack/src/__test__/loaderCacheableChild.ts
+  s_5a39492986cb75::t_b5159834593bad 1-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1dc0e91956d04547243fd49fc6c506d3276d4486",
+  "prompts": {},
+  "sessions": {
+    "s_5a39492986cb75": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277cc-65c6-7ab3-876a-52f5cd7db724",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
