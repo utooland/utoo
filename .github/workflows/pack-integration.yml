@@ -91,8 +91,9 @@ jobs:
 
           node --test packages/pack-cli/test/*.test.cjs
 
-          # Exercise worker output, HMR delivery and document serving against this build.
+          # Exercise loader caching, worker output, HMR delivery and document serving.
           npm test --workspace @utoo/pack -- \
+            src/__test__/loaderCacheable.test.ts \
             src/__test__/workerContentHash.test.ts \
             src/__test__/serveClientPaths.test.ts \
             src/__test__/serveHistoryFallback.test.ts
