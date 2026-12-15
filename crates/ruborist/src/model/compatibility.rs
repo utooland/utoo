@@ -26,27 +26,41 @@ pub enum PlatformConstraint {
 }
 
 impl PlatformConstraint {
-    fn entries(&self) -> impl Iterator<Item = &str> {
-        let slice = match self {
+    fn as_slice(&self) -> &[String] {
+        match self {
             Self::One(s) => std::slice::from_ref(s),
             Self::Many(v) => v.as_slice(),
-        };
-        slice.iter().map(String::as_str)
+        }
     }
 
-    /// npm's `checkList` semantics: when any negation (`!x`) is present,
-    /// negations veto — compatible iff no negation matches the platform.
-    /// Otherwise at least one positive entry must match.
+    /// npm's `checkList` semantics:
+    /// - Empty lists and single-entry `"any"` match every platform.
+    /// - Any matching negation (`!x`) immediately rejects the platform.
+    /// - If positive entries exist, at least one positive entry must match.
+    /// - If only negations exist and none match, the platform is allowed.
     fn allows(&self, matches: impl Fn(&str) -> bool) -> bool {
-        let has_negations = self.entries().any(|e| e.starts_with('!'));
-        if has_negations {
-            !self
-                .entries()
-                .filter_map(|e| e.strip_prefix('!'))
-                .any(&matches)
-        } else {
-            self.entries().any(&matches)
+        let entries = self.as_slice();
+        if entries.is_empty() || (entries.len() == 1 && entries[0].eq_ignore_ascii_case("any")) {
+            return true;
         }
+
+        let mut has_positive = false;
+        let mut matched_positive = false;
+
+        for entry in entries {
+            if let Some(negated) = entry.strip_prefix('!') {
+                if matches(negated) {
+                    return false;
+                }
+            } else {
+                has_positive = true;
+                if matches(entry) {
+                    matched_positive = true;
+                }
+            }
+        }
+
+        !has_positive || matched_positive
     }
 }
 
@@ -243,6 +257,42 @@ mod tests {
                 Some(&pc(json!(["linux"]))),
                 Some(&pc(json!(["arm64"])))
             ));
+        }
+    }
+
+    #[test]
+    fn test_is_os_compatible_any_and_empty() {
+        assert!(is_os_compatible(&pc(json!([]))));
+        assert!(is_os_compatible(&pc(json!("any"))));
+        assert!(is_os_compatible(&pc(json!(["any"]))));
+        assert!(is_os_compatible(&pc(json!(["ANY"]))));
+        assert!(is_cpu_compatible(&pc(json!([]))));
+        assert!(is_cpu_compatible(&pc(json!("any"))));
+        assert!(is_cpu_compatible(&pc(json!(["any"]))));
+    }
+
+    #[test]
+    fn test_is_os_compatible_mixed_positive_and_negation() {
+        #[cfg(target_os = "macos")]
+        {
+            // Positive entry doesn't match macOS even though negation doesn't match either.
+            assert!(!is_os_compatible(&pc(json!(["linux", "!win32"]))));
+            // Positive entry matches and negation doesn't veto.
+            assert!(is_os_compatible(&pc(json!(["darwin", "!win32"]))));
+            // Matching negation always vetoes even when positive matches.
+            assert!(!is_os_compatible(&pc(json!(["darwin", "!darwin"]))));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert!(is_os_compatible(&pc(json!(["linux", "!win32"]))));
+            assert!(!is_os_compatible(&pc(json!(["darwin", "!win32"]))));
+            assert!(!is_os_compatible(&pc(json!(["linux", "!linux"]))));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert!(!is_os_compatible(&pc(json!(["linux", "!win32"]))));
+            assert!(!is_os_compatible(&pc(json!(["win32", "!win32"]))));
+            assert!(is_os_compatible(&pc(json!(["win32", "!linux"]))));
         }
     }
 

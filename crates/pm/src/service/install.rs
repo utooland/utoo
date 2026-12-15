@@ -29,7 +29,7 @@ use crate::util::logger::{
 };
 use crate::util::proxy_env::print_proxy_env_hint_once;
 use utoo_ruborist::builder::DevDeps;
-use utoo_ruborist::compat::{is_cpu_compatible, is_os_compatible};
+use utoo_ruborist::compat::{PlatformConstraint, is_cpu_compatible, is_os_compatible};
 use utoo_ruborist::manifest::PackageJson;
 use utoo_ruborist::progress::PackageTarballInfo;
 
@@ -95,27 +95,23 @@ fn classify_lock_entry(package: &Package, omit: &HashSet<OmitType>) -> LockEntry
     }
 }
 
-/// Check whether a lockfile package is compatible with the current platform.
-///
-/// - Returns `Ok(true)` when the package is compatible and should be installed.
-/// - Returns `Ok(false)` when an optional package is incompatible and should be skipped.
-/// - Returns `Err` (`EBADPLATFORM`) when a non-optional package has an incompatible `os`/`cpu`.
-fn check_platform_compatibility(path: &str, package: &Package) -> Result<bool> {
-    let incompatible_os = package.os.as_ref().filter(|os| !is_os_compatible(os));
-    let incompatible_cpu = package.cpu.as_ref().filter(|cpu| !is_cpu_compatible(cpu));
+/// Reject a required package whose `os`/`cpu` constraints exclude the current platform.
+fn ensure_platform_compatible(
+    name: &str,
+    version: Option<&str>,
+    os: Option<&PlatformConstraint>,
+    cpu: Option<&PlatformConstraint>,
+) -> Result<()> {
+    let incompatible_os = os.filter(|os| !is_os_compatible(os));
+    let incompatible_cpu = cpu.filter(|cpu| !is_cpu_compatible(cpu));
 
     if incompatible_os.is_none() && incompatible_cpu.is_none() {
-        return Ok(true);
+        return Ok(());
     }
 
-    if package.is_optional() {
-        return Ok(false);
-    }
-
-    let name = package.get_name(path);
-    let pkg_label = match package.version.as_deref() {
+    let pkg_label = match version {
         Some(version) if !version.is_empty() => format!("{name}@{version}"),
-        _ => name,
+        _ => name.to_string(),
     };
 
     let mut wanted = Vec::new();
@@ -139,8 +135,36 @@ fn check_platform_compatibility(path: &str, package: &Package) -> Result<bool> {
     .into())
 }
 
+/// Check whether a lockfile package is compatible with the current platform.
+///
+/// - Returns `Ok(true)` when the package is compatible and should be installed.
+/// - Returns `Ok(false)` when an optional package is incompatible and should be skipped.
+/// - Returns `Err` (`EBADPLATFORM`) when a non-optional package has an incompatible `os`/`cpu`.
+fn check_platform_compatibility(path: &str, package: &Package) -> Result<bool> {
+    let incompatible_os = package.os.as_ref().filter(|os| !is_os_compatible(os));
+    let incompatible_cpu = package.cpu.as_ref().filter(|cpu| !is_cpu_compatible(cpu));
+
+    if incompatible_os.is_none() && incompatible_cpu.is_none() {
+        return Ok(true);
+    }
+
+    if package.is_optional() {
+        return Ok(false);
+    }
+
+    let name = package.get_name(path);
+    ensure_platform_compatible(
+        &name,
+        package.version.as_deref(),
+        package.os.as_ref(),
+        package.cpu.as_ref(),
+    )?;
+    Ok(true)
+}
+
 /// Fail fast before mutating `node_modules` if any non-optional, non-omitted
-/// dependency is incompatible with the current platform.
+/// dependency (including `file:` directory links) is incompatible with the
+/// current platform.
 fn validate_required_platforms(
     groups: &HashMap<usize, Vec<(String, Package)>>,
     omit: &HashSet<OmitType>,
@@ -153,7 +177,7 @@ fn validate_required_platforms(
     entries.sort_unstable_by_key(|(path, _)| *path);
 
     for (path, package) in entries {
-        if !matches!(classify_lock_entry(package, omit), LockEntryAction::Clone) {
+        if matches!(classify_lock_entry(package, omit), LockEntryAction::Skip) {
             continue;
         }
         check_platform_compatibility(path, package)?;
@@ -249,6 +273,14 @@ async fn reify_packages(
                         }
                         _ => resolved.clone(),
                     };
+                    // Skip optional packages (including `file:` directory links)
+                    // when cpu or os is not compatible; reject non-optional
+                    // platform mismatches with EBADPLATFORM before creating links.
+                    if !check_platform_compatibility(path, package)? {
+                        PROGRESS_BAR.inc(1);
+                        continue;
+                    }
+
                     if matches!(action, LockEntryAction::Link) {
                         let link_name = extract_package_name(path);
                         if link_name.is_empty() {
@@ -258,13 +290,6 @@ async fn reify_packages(
                         link(Path::new(&resolved), Path::new(path))
                             .await
                             .with_context(|| format!("Link failed: {resolved} -> {path}"))?;
-                        PROGRESS_BAR.inc(1);
-                        continue;
-                    }
-
-                    // Skip optional packages when cpu or os is not compatible;
-                    // reject non-optional platform mismatches with EBADPLATFORM.
-                    if !check_platform_compatibility(path, package)? {
                         PROGRESS_BAR.inc(1);
                         continue;
                     }
@@ -533,6 +558,14 @@ impl InstallService {
         print_proxy_env_hint_once();
         install_progress::start_install_run();
         let resolved = resolve_package_spec_details(npm_spec).await?;
+        // Reject incompatible registry tools before touching any files under
+        // `<prefix>/lib/node_modules/<name>`.
+        ensure_platform_compatible(
+            &resolved.name,
+            Some(&resolved.version),
+            resolved.os.as_ref(),
+            resolved.cpu.as_ref(),
+        )?;
         let global_node_modules = get_global_package_dir(prefix)?;
         let root_path = global_install_root(prefix, &resolved.name)?;
         fs::create_dir_all(&global_node_modules).await?;
@@ -571,6 +604,18 @@ impl InstallService {
             let mut pkg: PackageJson = crate::util::json::load_package_json(&root_path)
                 .await
                 .context("Failed to load installed global tool")?;
+            // Re-check against the materialized package.json so non-registry
+            // specs (git/github) whose manifests aren't known upfront are also
+            // rejected cleanly without leaving an incompatible tool on disk.
+            if let Err(err) = ensure_platform_compatible(
+                &pkg.name,
+                Some(&pkg.version),
+                pkg.os.as_ref(),
+                pkg.cpu.as_ref(),
+            ) {
+                let _ = fs::remove_dir_all(&root_path).await;
+                return Err(err);
+            }
             // Published packages are installed as dependencies, never as
             // workspace roots. Keep package.json intact; only the in-memory
             // resolution view suppresses workspace discovery.
@@ -599,6 +644,10 @@ impl InstallService {
             // lock beneath its own node_modules; sibling global tools are
             // outside `root_path` and cannot be pruned or overwritten.
             let groups = group_by_depth(&lock.packages);
+            if let Err(err) = validate_required_platforms(&groups, &HashSet::new()) {
+                let _ = fs::remove_dir_all(&root_path).await;
+                return Err(err);
+            }
             if !lock.packages.is_empty() {
                 start_progress_bar();
                 PROGRESS_BAR.set_length(lock.packages.len() as u64);
@@ -955,5 +1004,100 @@ mod tests {
         let omit_dev = HashSet::from([OmitType::Dev]);
         assert!(validate_required_platforms(&groups, &omit_dev).is_ok());
         assert!(validate_required_platforms(&groups, &HashSet::new()).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_file_directory_link_platform_validation_and_skip() {
+        let bad_os = PlatformConstraint::Many(vec!["never-matching-os".to_string()]);
+        let temp = tempdir().unwrap();
+        let source_dir = temp.path().join("sub");
+        fs::create_dir_all(&source_dir).await.unwrap();
+
+        // Required `file:` directory link with incompatible os must fail fast
+        // in both `validate_required_platforms` and `reify_packages` before
+        // creating any symlink.
+        let required_link = Package {
+            name: Some("local-native".to_string()),
+            link: Some(true),
+            resolved: Some("sub".to_string()),
+            os: Some(bad_os.clone()),
+            ..Package::default()
+        };
+        let mut required_groups = HashMap::new();
+        required_groups.insert(
+            1,
+            vec![("node_modules/local-native".to_string(), required_link)],
+        );
+        let err = validate_required_platforms(&required_groups, &HashSet::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("EBADPLATFORM"), "got: {err}");
+        assert!(err.contains("local-native"), "got: {err}");
+
+        let scheduler_handle = super::super::install_scheduler::InstallSchedulerHandle::start();
+        let scheduler = scheduler_handle.scheduler();
+
+        let reify_err = reify_packages(
+            &required_groups,
+            temp.path(),
+            &HashSet::new(),
+            &scheduler,
+            ReifyMode::Incremental,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(reify_err.contains("EBADPLATFORM"), "got: {reify_err}");
+        assert!(!temp.path().join("node_modules/local-native").exists());
+
+        // Optional `file:` directory link with incompatible os must be skipped
+        // without creating a symlink.
+        let optional_link = Package {
+            name: Some("opt-local-native".to_string()),
+            link: Some(true),
+            optional: Some(true),
+            resolved: Some("sub".to_string()),
+            os: Some(bad_os),
+            ..Package::default()
+        };
+        let mut optional_groups = HashMap::new();
+        optional_groups.insert(
+            1,
+            vec![("node_modules/opt-local-native".to_string(), optional_link)],
+        );
+        assert!(validate_required_platforms(&optional_groups, &HashSet::new()).is_ok());
+        reify_packages(
+            &optional_groups,
+            temp.path(),
+            &HashSet::new(),
+            &scheduler,
+            ReifyMode::Incremental,
+        )
+        .await
+        .unwrap();
+        assert!(!temp.path().join("node_modules/opt-local-native").exists());
+
+        scheduler_handle.shutdown().await;
+    }
+
+    #[test]
+    fn test_ensure_platform_compatible_for_global_package() {
+        let bad_os = PlatformConstraint::Many(vec!["never-matching-os".to_string()]);
+        let err = ensure_platform_compatible(
+            "platform-specifying-test-package",
+            Some("1.0.0"),
+            Some(&bad_os),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("EBADPLATFORM"), "got: {err}");
+        assert!(
+            err.contains("platform-specifying-test-package@1.0.0"),
+            "got: {err}"
+        );
+
+        let any_os = PlatformConstraint::Many(vec!["any".to_string()]);
+        assert!(ensure_platform_compatible("any-tool", Some("1.0.0"), Some(&any_os), None).is_ok());
     }
 }

@@ -207,6 +207,8 @@ test_install_success() {
 test_install_failure() {
   local name="$1"
   local reason="$2"
+  shift 2
+  local expected_patterns=("$@")
   local dir="$ARBORIST_DIR/$name"
 
   if [ ! -f "$dir/package.json" ]; then
@@ -222,9 +224,19 @@ test_install_failure() {
   cd "$dir"
   clean_fixture .
 
-  if utoo install 2>&1; then
+  local output
+  if output=$(utoo install 2>&1); then
+    echo "$output"
     fail "$name (should have failed: $reason)"
   else
+    echo "$output"
+    local pattern
+    for pattern in "${expected_patterns[@]}"; do
+      if ! printf '%s\n' "$output" | grep -qF -- "$pattern"; then
+        fail "$name (failed without expected output '$pattern': $reason)"
+        return
+      fi
+    done
     pass "$name (correctly failed: $reason)"
   fi
 }
@@ -569,7 +581,7 @@ done
 for name in \
   platform-specification \
 ; do
-  should_run "$name" && test_install_failure "$name" "platform mismatch"
+  should_run "$name" && test_install_failure "$name" "platform mismatch" "EBADPLATFORM" "platform-specifying-test-package"
 done
 
 # ================================================================
