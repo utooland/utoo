@@ -9,7 +9,7 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import type { DevServerConfig } from "@utoo/pack-shared";
 import fs from "fs";
 import getPort from "get-port";
-import { Hono, type MiddlewareHandler } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { parseAccept } from "hono/utils/accept";
 import { tryDecodeURI } from "hono/utils/url";
 import https from "https";
@@ -100,7 +100,14 @@ function isRuntimeResolvedPublicPath(publicPath: string | undefined): boolean {
 function serveDevFile(
   options: Parameters<typeof serveStatic>[0],
 ): MiddlewareHandler {
-  const serve = serveStatic(options);
+  const files = new WeakMap<Context, string>();
+  const serve = serveStatic({
+    ...options,
+    onFound(file, context) {
+      files.set(context, file);
+      return options?.onFound?.(file, context);
+    },
+  });
   return async (context, next) => {
     const response = await serve(context, next);
     if (context.req.method !== "GET" || response?.status !== 200)
@@ -109,9 +116,13 @@ function serveDevFile(
     if (mediaType !== "text/html" && mediaType !== "application/xhtml+xml")
       return response;
 
-    // A rebuild may replace the document between serveStatic's stat and open.
-    // Frame the response using the bytes the selected stream actually read.
-    const body = await response.arrayBuffer();
+    // serveStatic can cap the stream at the size from its earlier stat. A
+    // rebuild can replace the document with a longer one before the open.
+    // Read the file Hono resolved without that stale upper bound.
+    const file = files.get(context);
+    if (!file) return response;
+    await response.body?.cancel();
+    const body = await fs.promises.readFile(file);
     const headers = new Headers(response.headers);
     headers.set("Content-Length", String(body.byteLength));
     return new Response(body, { headers });

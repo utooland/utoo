@@ -25,7 +25,13 @@ vi.mock(import("@hono/node-server/serve-static"), async (importOriginal) => {
   const { serveStatic } = await importOriginal();
   return {
     serveStatic: (options) =>
-      serveStatic({ ...options, onFound: serverMocks.onFound }),
+      serveStatic({
+        ...options,
+        onFound(file, context) {
+          serverMocks.onFound(file);
+          return options?.onFound?.(file, context);
+        },
+      }),
   };
 });
 vi.mock("@hono/node-ws", () => ({
@@ -159,6 +165,20 @@ describe("shared serve() history fallback option", () => {
       );
     },
   );
+  it("keeps simultaneous document reads separate and respects byte ranges", async () => {
+    const request = await startServer();
+    const [index, other, partial] = await Promise.all([
+      request("/index.html"),
+      request("/other.html"),
+      request("/index.html", { headers: { range: "bytes=0-8" } }),
+    ]);
+    expect(await index.text()).toBe(SPA_HTML);
+    expect(await other.text()).toBe(OTHER_HTML);
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("content-length")).toBe("9");
+    expect(await partial.text()).toBe(SPA_HTML.slice(0, 9));
+  });
+
   it.each([undefined, false])(
     "preserves unmatched navigation and API responses when fallback is %s",
     async (historyApiFallback) => {
@@ -318,7 +338,7 @@ describe("dev server SPA history fallback", () => {
 
   it("supports HEAD navigation under output.publicPath", async () => {
     const request = await startServer({ output: { publicPath: "/app/" } });
-    const snapshots = vi.spyOn(Response.prototype, "arrayBuffer");
+    const snapshots = vi.spyOn(fs.promises, "readFile");
     const page = await request("/app/home/settings?tab=details", {
       headers: { accept: "text/html" },
     });
@@ -339,6 +359,7 @@ describe("dev server SPA history fallback", () => {
 
     const asset = await request("/app/app.js");
     expect(await asset.text()).toBe(JS_ASSET);
+    expect(snapshots).not.toHaveBeenCalled();
   });
 
   it.each([
