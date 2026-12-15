@@ -1,11 +1,12 @@
 use anyhow::{Result, bail};
 use bincode::{Decode, Encode};
 use pack_core::emit_assets;
+use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State, TraitRef,
-    TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
+    Completion, NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State,
+    TraitRef, TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
 use turbopack_browser::ecmascript::EcmascriptDevChunkList;
@@ -13,7 +14,7 @@ use turbopack_core::{
     asset::Asset,
     output::{ExpandedOutputAssets, OptionOutputAsset, OutputAsset},
     source_map::{GenerateSourceMap, SourceMapType},
-    version::{OptionVersionedContent, Version, VersionRef, VersionedContent},
+    version::{OptionVersionedContent, Version, VersionedContent},
 };
 
 #[turbo_tasks::value]
@@ -50,17 +51,20 @@ unsafe impl OperationValue for PathToOutputOperation {}
 type OutputOperationToComputeEntry =
     FxHashMap<OperationVc<ExpandedOutputAssets>, OperationVc<OptionMapEntry>>;
 
-type ChunkListVersions = FxHashMap<RcStr, Vec<(RcStr, VersionRef)>>;
+type ChunkListVersions = FxHashMap<RcStr, Vec<(RcStr, TraitRef<Box<dyn Version>>)>>;
 
-#[turbo_tasks::value]
+#[turbo_tasks::value(evict = "never", eq = "manual", cell = "new")]
 pub struct VersionedContentMap {
     // TODO: turn into a bi-directional multimap, OutputAssets -> FxIndexSet<FileSystemPath>
     map_path_to_op: State<PathToOutputOperation>,
     map_op_to_compute_entry: State<OutputOperationToComputeEntry>,
     // Lazy imports can repartition an already served list before its WebSocket
     // subscription arrives. Retain immutable versions for that short window.
+    // This cache is only consulted at subscription time. It must neither
+    // invalidate active subscriptions nor require a task context to restore.
+    #[turbo_tasks(debug_ignore)]
     #[bincode(skip)]
-    chunk_list_versions: State<ChunkListVersions>,
+    chunk_list_versions: Mutex<ChunkListVersions>,
 }
 
 impl ValueDefault for VersionedContentMap {
@@ -76,7 +80,7 @@ impl VersionedContentMap {
         VersionedContentMap {
             map_path_to_op: State::new(PathToOutputOperation(FxHashMap::default())),
             map_op_to_compute_entry: State::new(FxHashMap::default()),
-            chunk_list_versions: State::default(),
+            chunk_list_versions: Mutex::default(),
         }
         .resolved_cell()
     }
@@ -87,11 +91,11 @@ impl VersionedContentMap {
         id: &RcStr,
     ) -> Option<TraitRef<Box<dyn Version>>> {
         self.chunk_list_versions
-            .get_untracked()
+            .lock()
             .get(path)?
             .iter()
             .find(|(version_id, _)| version_id == id)
-            .map(|(_, version)| version.0.clone())
+            .map(|(_, version)| version.clone())
     }
 }
 
@@ -142,6 +146,8 @@ impl VersionedContentMap {
             .ok();
 
         if remember_chunk_lists {
+            // Refill the in-memory history even when the asset graph is restored.
+            Completion::session_dependent().await?;
             let versions = entries
                 .iter()
                 .flatten()
@@ -159,22 +165,18 @@ impl VersionedContentMap {
                 })
                 .try_join()
                 .await?;
-            self.chunk_list_versions.update_conditionally(|history| {
-                let mut changed = false;
-                for (path, id, version) in versions {
-                    let recent = history.entry(path).or_default();
-                    if recent.last().is_some_and(|(previous, _)| previous == &id) {
-                        continue;
-                    }
-                    const MAX_VERSIONS: usize = 4;
-                    if recent.len() == MAX_VERSIONS {
-                        recent.remove(0);
-                    }
-                    recent.push((id, VersionRef(version)));
-                    changed = true;
+            let mut history = self.chunk_list_versions.lock();
+            for (path, id, version) in versions {
+                let recent = history.entry(path).or_default();
+                if recent.last().is_some_and(|(previous, _)| previous == &id) {
+                    continue;
                 }
-                changed
-            });
+                const MAX_VERSIONS: usize = 4;
+                if recent.len() == MAX_VERSIONS {
+                    recent.remove(0);
+                }
+                recent.push((id, version));
+            }
         }
 
         self.map_path_to_op.update_conditionally(|map| {
@@ -206,17 +208,14 @@ impl VersionedContentMap {
                 changed = changed || res
             }
             if remember_chunk_lists && !stale_assets.is_empty() {
-                self.chunk_list_versions.update_conditionally(|history| {
-                    let old_len = history.len();
-                    for path in &stale_assets {
-                        if map.0[path].0.is_empty()
-                            && let Some(key) = client_relative_path.get_path_to(path)
-                        {
-                            history.remove(key);
-                        }
+                let mut history = self.chunk_list_versions.lock();
+                for path in &stale_assets {
+                    if map.0[path].0.is_empty()
+                        && let Some(key) = client_relative_path.get_path_to(path)
+                    {
+                        history.remove(key);
                     }
-                    old_len != history.len()
-                });
+                }
             }
             changed
         });

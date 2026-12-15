@@ -83,7 +83,7 @@ async function checkUpdates(
   }
 }
 
-async function main() {
+function writeProject() {
   fs.writeFileSync(
     path.join(project, "index.js"),
     'globalThis.routes = [() => import("./b"), () => import("./c")];',
@@ -94,9 +94,14 @@ async function main() {
   );
   writeRoute("b");
   writeRoute("c");
+}
 
+async function main() {
+  const seed = process.argv[3] === "seed";
+  if (seed) writeProject();
   const handle = await serve(
     {
+      buildId: "serve-lazy-hmr",
       config: {
         entry: [{ import: "./index.js", name: "main" }],
         output: { path: "./dist", clean: true },
@@ -105,7 +110,8 @@ async function main() {
           lazyDynamicImports: true,
           dynamicHmrChunkLists: true,
         },
-        persistentCaching: false,
+        persistentCaching: true,
+        cacheDirectory: path.join(project, ".cache"),
         sourceMaps: false,
         stats: false,
       },
@@ -121,6 +127,7 @@ async function main() {
     },
   );
   try {
+    if (seed) return;
     const origin = `http://127.0.0.1:${handle.port}`;
     async function get(file: string) {
       const response = await fetch(`${origin}/${file}`);
