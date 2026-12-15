@@ -445,6 +445,7 @@ export default {
   access,
   accessSync,
   existsSync,
+  getMutationVersion,
   promises,
   constants,
 };

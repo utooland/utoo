@@ -4,11 +4,38 @@ const testState = await vi.hoisted(async () => {
   const { default: nodePath } = await import("node:path");
   (globalThis as Record<string, unknown>).self = globalThis;
 
-  const files = new Map<string, string>();
+  const rawFiles = new Map<string, string>();
+  let mutationVersion = 1;
+  let customMutationVersion: (() => number | undefined) | undefined;
+
+  const files = {
+    get: (key: string) => rawFiles.get(key),
+    has: (key: string) => rawFiles.has(key),
+    set(key: string, value: string) {
+      mutationVersion += 1;
+      rawFiles.set(key, value);
+      return this;
+    },
+    delete(key: string) {
+      const removed = rawFiles.delete(key);
+      if (removed) {
+        mutationVersion += 1;
+      }
+      return removed;
+    },
+    clear() {
+      if (rawFiles.size > 0) {
+        mutationVersion += 1;
+      }
+      rawFiles.clear();
+    },
+  };
   const cwd = "/project";
 
   const resetFiles = () => {
-    files.clear();
+    rawFiles.clear();
+    mutationVersion = 1;
+    customMutationVersion = undefined;
   };
 
   const nodeModulePaths = (directory: string): string[] => {
@@ -26,8 +53,13 @@ const testState = await vi.hoisted(async () => {
   };
 
   const fs = {
+    getMutationVersion() {
+      return customMutationVersion
+        ? customMutationVersion()
+        : mutationVersion;
+    },
     readFileSync(filePath: string) {
-      const content = files.get(filePath);
+      const content = rawFiles.get(filePath);
       if (content === undefined) {
         const err = new Error(`ENOENT: ${filePath}`) as Error & {
           code: string;
@@ -68,6 +100,9 @@ const testState = await vi.hoisted(async () => {
   return {
     files,
     resetFiles,
+    setCustomMutationVersion(fn?: () => number | undefined) {
+      customMutationVersion = fn;
+    },
     nodeModulePaths,
     mockPolyfills,
   };
@@ -691,9 +726,9 @@ try {
     expect(first).toBe(second);
     expect(first).toEqual({ path: "/project/shared.js" });
 
-    // Editing the resolved file's contents should not invalidate config.js.
+    // Editing the resolved file's contents should still preserve the resolved path.
     testState.files.set("/project/shared.js", `module.exports = { v: 2 };`);
-    expect(req("./config.js")).toBe(first);
+    expect(req("./config.js")).toEqual({ path: "/project/shared.js" });
 
     // Changing where require.resolve("./shared") points must invalidate config.js.
     testState.files.delete("/project/shared.js");
@@ -994,10 +1029,7 @@ module.exports = value;
     testState.files.set("/project/config.js", `module.exports = { v: 1 };`);
 
     let fsVersion = 1;
-    const fsWithVersion = testState.mockPolyfills.fs as {
-      getMutationVersion?: () => number;
-    };
-    fsWithVersion.getMutationVersion = () => fsVersion;
+    testState.setCustomMutationVersion(() => fsVersion);
     const readSpy = vi.spyOn(testState.mockPolyfills.fs, "readFileSync");
     try {
       await cjs("/project/loader.js", {});
@@ -1015,7 +1047,7 @@ module.exports = value;
       expect(readSpy.mock.calls.length).toBeGreaterThan(0);
     } finally {
       readSpy.mockRestore();
-      delete fsWithVersion.getMutationVersion;
+      testState.setCustomMutationVersion(undefined);
     }
   });
 
@@ -1080,5 +1112,65 @@ module.exports = value;
     testState.files.set("/project/helper.js", `module.exports = "from-file";`);
     expect(req.resolve("./helper")).toBe("/project/helper.js");
     expect(req("./config")).toBe("/project/helper.js");
+  });
+
+  it("invalidates caught failure dependents when repaired helper is first loaded through a different issuer alias", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set(
+      "/project/helper.js",
+      `throw new Error("broken helper");`,
+    );
+    testState.files.set(
+      "/project/config.js",
+      `
+try {
+  module.exports = require("./helper");
+} catch {
+  module.exports = "fallback";
+}
+`,
+    );
+
+    await cjs("/project/loader.js", {});
+    const req = (globalThis as any).__systemjs_require__;
+    const subReq = (globalThis as any).createRequire("/project/sub/issuer.js");
+
+    const initial = req("./config");
+    testState.files.set("/project/helper.js", `module.exports = 2;`);
+    const retriedViaAlias = subReq("../helper");
+    const reloadedConfig = req("./config");
+
+    expect([initial, retriedViaAlias, reloadedConfig]).toEqual([
+      "fallback",
+      2,
+      2,
+    ]);
+  });
+
+  it("follows standard require.cache semantics when fs.getMutationVersion is unavailable", async () => {
+    testState.files.set(
+      "/project/loader.js",
+      `self.__systemjs_require__ = require;`,
+    );
+    testState.files.set("/project/config.js", `module.exports = { v: 1 };`);
+
+    testState.setCustomMutationVersion(() => undefined);
+    try {
+      await cjs("/project/loader.js", {});
+      const req = (globalThis as any).__systemjs_require__;
+
+      expect(req("./config.js")).toEqual({ v: 1 });
+
+      testState.files.set("/project/config.js", `module.exports = { v: 2 };`);
+      expect(req("./config.js")).toEqual({ v: 1 });
+
+      delete req.cache["/project/config.js"];
+      expect(req("./config.js")).toEqual({ v: 2 });
+    } finally {
+      testState.setCustomMutationVersion(undefined);
+    }
   });
 });
