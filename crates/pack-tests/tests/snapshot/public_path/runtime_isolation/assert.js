@@ -13,9 +13,21 @@ const mainBase = "https://main.example/assets/";
 const childBase = "https://child.example/assets/";
 const overrideBase = "https://main.example/new-assets/";
 const requestedScripts = [];
+const requestedStyles = [];
+const headLinks = [];
+const bodyLinks = [];
+function existingLink(href, rel = "stylesheet") {
+  return {
+    href: new URL(href, document.baseURI).href,
+    getAttribute: (name) => ({ href, rel })[name],
+  };
+}
 let context;
 
 const document = {
+  baseURI: mainBase + "index.html",
+  getElementsByTagName: (tag) =>
+    tag === "link" ? [...headLinks, ...bodyLinks] : [],
   currentScript: null,
   querySelectorAll: () => [],
   createElement(tagName) {
@@ -29,8 +41,13 @@ const document = {
     };
   },
   head: {
-    getElementsByTagName: () => [],
+    getElementsByTagName: (tag) => (tag === "link" ? headLinks : []),
     appendChild(element) {
+      if (element.tagName === "link") {
+        requestedStyles.push(element.href);
+        element.onload();
+        return;
+      }
       if (element.tagName !== "script") {
         throw new Error(`unexpected element: ${element.tagName}`);
       }
@@ -79,6 +96,37 @@ async function main() {
   const api = await waitForEntry();
   const initialRequestCount = requestedScripts.length;
   assert.ok(initialRequestCount > 0, "expected the entry chunk to load");
+
+  // The initial HTML uses a relative URL. The runtime sees an absolute one.
+  headLinks.push(existingLink("./initial.css"));
+  bodyLinks.push(existingLink("initial-body.css"), existingLink("lazy-body.css"));
+  await context.TURBOPACK.push({
+    otherChunks: ["initial.css", "initial-body.css"],
+    runtimeModuleIds: [],
+  });
+  assert.deepEqual(requestedStyles, []);
+
+  // Lazy CSS can also be requested using the inverse spelling.
+  headLinks.push(
+    existingLink(mainBase + "lazy.css"),
+    existingLink("cached.css?dpl=1"),
+    existingLink("version.css?v=1"),
+    existingLink("preload.css", "preload"),
+  );
+  await api.loadStyle("lazy.css");
+  await api.loadStyle(mainBase + "cached.css");
+  assert.deepEqual(requestedStyles, []);
+
+  // Dynamic loads only reuse stylesheets in the head.
+  for (const url of [
+    mainBase + "lazy-body.css",
+    childBase + "initial.css",
+    mainBase + "version.css?v=2",
+    mainBase + "preload.css",
+  ]) {
+    await api.loadStyle(url);
+    assert.equal(requestedStyles.at(-1), url);
+  }
 
   context.publicPath = childBase;
   const first = await api.loadFirst();

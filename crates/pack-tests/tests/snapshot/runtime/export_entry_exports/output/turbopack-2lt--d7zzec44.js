@@ -1,19 +1,60 @@
-(globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
-    "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["27zl4s739yazy.js"],"runtimeModuleIds":[70]}
+(function(root, factory) {
+    if (typeof exports === 'object' && typeof module === 'object')
+        module.exports = factory();
+    else if (typeof exports === 'object')
+        exports["export-entry-exports"] = factory();
+    else
+        root["export-entry-exports"] = factory();
+}(typeof self !== 'undefined' ? self : this, function() {
+(globalThis.utooChunk_export_entry_exports||(globalThis.utooChunk_export_entry_exports=[])).push(["1eucqftvvlqak.js","[project]/runtime/export_entry_exports/input/index.ts [client] (ecmascript)",((__turbopack_context__) => {
+"use strict";
+
+function setTernContainer(container) {
+    console.log('Setting Tern container:', container);
+    return container;
+}
+function initializeApp(config) {
+    console.log('Initializing app with config:', config);
+    return {
+        success: true,
+        config
+    };
+}
+const APP_VERSION = '1.0.0';
+var __TURBOPACK__default__export__ = {
+    setTernContainer,
+    initializeApp,
+    version: APP_VERSION
+};
+__turbopack_context__.s([
+    "APP_VERSION",
+    0,
+    APP_VERSION,
+    "default",
+    0,
+    __TURBOPACK__default__export__,
+    "initializeApp",
+    0,
+    initializeApp,
+    "setTernContainer",
+    0,
+    setTernContainer
 ]);
+})]);;
+var __entryRegistration__ = ["object"==typeof document?document.currentScript:void 0, {"otherChunks":[],"runtimeModuleIds":["[project]/runtime/export_entry_exports/input/index.ts [client] (ecmascript)"]}];
+(globalThis["utooChunk_export_entry_exports"] || (globalThis["utooChunk_export_entry_exports"] = [])).push(__entryRegistration__);
 (() => {
-var chunksToRegister = globalThis["TURBOPACK"];
+var chunksToRegister = globalThis["utooChunk_export_entry_exports"];
 if (chunksToRegister === undefined) {
     chunksToRegister = [];
 } else if (!Array.isArray(chunksToRegister)) {
     return;
 }
 
-var CHUNK_BASE_PATH = "__RUNTIME_PUBLIC_PATH__";
+var CHUNK_BASE_PATH = "/";
 var WORKER_BASE_PATH = null;
 var RELATIVE_ROOT_PATH = "/ROOT";
-var RUNTIME_PUBLIC_PATH = "__RUNTIME_PUBLIC_PATH__";
+var RUNTIME_PUBLIC_PATH = "/";
 const SUPPORT_COMPONENT_CHUNKS = false;
 var ASSET_SUFFIX = "";
 var CROSS_ORIGIN = null;
@@ -1255,18 +1296,11 @@ function getAssetSuffixFromScriptSrc() {
  * TODO(PACK-2140): drop the decoded variant once all filenames are guaranteed
  * to be escaped.
  */ function matchesChunkUrl(value, url, decodedUrl) {
-    return value != null && (value === url || value.startsWith(url + '?') || value === decodedUrl || value.startsWith(decodedUrl + '?'));
+    return value != null && (value === url || value.startsWith(url + '?') || decodedUrl != null && (value === decodedUrl || value.startsWith(decodedUrl + '?')));
 }
-// These lookups only search `<head>`: the runtime inserts its chunk tags there,
-// and chunk tags rendered into the HTML are expected there too. Tags in
-// `<body>` are deliberately ignored, so that the cost of a lookup does not grow
-// with the size of the page content. A chunk whose tag is only in `<body>` is
-// loaded again through a new tag in `<head>`, and unloading a chunk leaves its
-// `<body>` tags in place.
-//
-// They iterate the tag collection and compare attribute values as plain
-// strings. `querySelectorAll` with attribute selectors would need the URL to be
-// CSS-escaped.
+// Dynamic loads and HMR only search <head> to keep the lookup cost independent
+// of page size. Initial CSS can also be present in <body>, so it passes document.
+// Compare attribute values directly to avoid interpolating URLs into selectors.
 /**
  * Returns all `<script>` elements in `<head>` whose `src` refers to `url`.
  */ function findChunkScripts(url) {
@@ -1282,26 +1316,32 @@ function getAssetSuffixFromScriptSrc() {
     return result;
 }
 /**
- * Returns all `<link>` elements in `<head>` whose `href` refers to `url`.
- * With `stylesheetsOnly`, only links whose `rel` is exactly `stylesheet`
- * (ASCII case-insensitive) are returned.
- */ function findChunkLinks(url, stylesheetsOnly = false) {
+ * Match the original attribute (including decoded and cache-busted forms)
+ * and the URL the browser resolves against the document's base.
+ */ function findChunkLinks(url, stylesheetsOnly = false, root = document.head) {
     const decodedUrl = decodeURI(url);
-    const links = document.head.getElementsByTagName('link');
+    const links = root.getElementsByTagName('link');
     const result = [];
+    let resolvedUrl;
+    try {
+        resolvedUrl = new URL(url, document.baseURI).href;
+    } catch  {
+    // Relative URLs may have no usable base, for example in about:blank.
+    }
     for(let i = 0; i < links.length; i++){
         const link = links[i];
-        if ((!stylesheetsOnly || link.getAttribute('rel')?.toLowerCase() === 'stylesheet') && matchesChunkUrl(link.getAttribute('href'), url, decodedUrl)) {
+        const stylesheet = link.getAttribute('rel')?.toLowerCase() === 'stylesheet';
+        if (stylesheetsOnly && !stylesheet) continue;
+        const href = link.getAttribute('href');
+        if (href == null) continue;
+        if (matchesChunkUrl(href, url, decodedUrl) || stylesheet && resolvedUrl != null && matchesChunkUrl(link.href, resolvedUrl)) {
             result.push(link);
         }
     }
     return result;
 }
-/**
- * Returns all `<link rel=stylesheet>` elements in `<head>` whose `href`
- * refers to `url`.
- */ function findChunkStylesheets(url) {
-    return findChunkLinks(url, true);
+function findChunkStylesheets(url, root) {
+    return findChunkLinks(url, true, root);
 }
 let BACKEND;
 /**
@@ -1420,8 +1460,7 @@ let BACKEND;
             resolver.loadingStarted = true;
             if (isCss(chunkUrl)) {
                 if (typeof importScripts !== 'function') {
-                    const decodedChunkUrl = decodeURI(chunkUrl);
-                    const previousLinks = document.querySelectorAll(`link[rel=stylesheet][href="${chunkUrl}"],link[rel=stylesheet][href^="${chunkUrl}?"],link[rel=stylesheet][href="${decodedChunkUrl}"],link[rel=stylesheet][href^="${decodedChunkUrl}?"]`);
+                    const previousLinks = findChunkStylesheets(chunkUrl, document);
                     if (previousLinks.length === 0) {
                         const link = document.createElement('link');
                         link.rel = 'stylesheet';
@@ -1535,9 +1574,25 @@ let BACKEND;
         return resolver.promise;
     }
 })();
-globalThis["TURBOPACK"] = { push: registerChunk };
+globalThis["utooChunk_export_entry_exports"] = {
+    push: registerChunk,
+    getEntryExports: function(registration) {
+        var chunk = registration[0];
+        var chunkPath = chunk == null ? undefined : getPathFromScript(getChunkFromRegistration(chunk));
+        var runtimeModuleIds = registration[1].runtimeModuleIds;
+        var entryModule;
+        for (var i = 0; i < runtimeModuleIds.length; i++) {
+            entryModule = getOrInstantiateRuntimeModule(chunkPath, runtimeModuleIds[i]);
+        }
+        // Async modules already expose a promise; synchronous entries keep their
+        // namespace value without an additional asynchronous boundary.
+        return entryModule && (entryModule.namespaceObject || entryModule.exports);
+    }
+};
 chunksToRegister.forEach(registerChunk);
 })();
+return globalThis["utooChunk_export_entry_exports"].getEntryExports(__entryRegistration__);
+}));
 
 
-//# sourceMappingURL=turbopack-0xc_gpgl0ontd.js.map
+//# sourceMappingURL=turbopack-2lt--d7zzec44.js.map

@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["styles/input_initial_0aet3oohzznpd.53738803.css","chunks/input_0k9fsnd80f1d4.207c8f2e.async.js"],"runtimeModuleIds":["[project]/basic/sourcemap_filename_hash/input/index.js [client] (ecmascript)"]}
+    {"otherChunks":["1x3xekt-h3qeh.js"],"runtimeModuleIds":[4]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];
@@ -10,10 +10,10 @@ if (chunksToRegister === undefined) {
     return;
 }
 
-var CHUNK_BASE_PATH = "/";
+var CHUNK_BASE_PATH = "https://cdn.example.com/assets/";
 var WORKER_BASE_PATH = null;
 var RELATIVE_ROOT_PATH = "/ROOT";
-var RUNTIME_PUBLIC_PATH = "/";
+var RUNTIME_PUBLIC_PATH = "https://cdn.example.com/assets/";
 const SUPPORT_COMPONENT_CHUNKS = false;
 var ASSET_SUFFIX = "";
 var CROSS_ORIGIN = null;
@@ -1255,18 +1255,11 @@ function getAssetSuffixFromScriptSrc() {
  * TODO(PACK-2140): drop the decoded variant once all filenames are guaranteed
  * to be escaped.
  */ function matchesChunkUrl(value, url, decodedUrl) {
-    return value != null && (value === url || value.startsWith(url + '?') || value === decodedUrl || value.startsWith(decodedUrl + '?'));
+    return value != null && (value === url || value.startsWith(url + '?') || decodedUrl != null && (value === decodedUrl || value.startsWith(decodedUrl + '?')));
 }
-// These lookups only search `<head>`: the runtime inserts its chunk tags there,
-// and chunk tags rendered into the HTML are expected there too. Tags in
-// `<body>` are deliberately ignored, so that the cost of a lookup does not grow
-// with the size of the page content. A chunk whose tag is only in `<body>` is
-// loaded again through a new tag in `<head>`, and unloading a chunk leaves its
-// `<body>` tags in place.
-//
-// They iterate the tag collection and compare attribute values as plain
-// strings. `querySelectorAll` with attribute selectors would need the URL to be
-// CSS-escaped.
+// Dynamic loads and HMR only search <head> to keep the lookup cost independent
+// of page size. Initial CSS can also be present in <body>, so it passes document.
+// Compare attribute values directly to avoid interpolating URLs into selectors.
 /**
  * Returns all `<script>` elements in `<head>` whose `src` refers to `url`.
  */ function findChunkScripts(url) {
@@ -1282,26 +1275,32 @@ function getAssetSuffixFromScriptSrc() {
     return result;
 }
 /**
- * Returns all `<link>` elements in `<head>` whose `href` refers to `url`.
- * With `stylesheetsOnly`, only links whose `rel` is exactly `stylesheet`
- * (ASCII case-insensitive) are returned.
- */ function findChunkLinks(url, stylesheetsOnly = false) {
+ * Match the original attribute (including decoded and cache-busted forms)
+ * and the URL the browser resolves against the document's base.
+ */ function findChunkLinks(url, stylesheetsOnly = false, root = document.head) {
     const decodedUrl = decodeURI(url);
-    const links = document.head.getElementsByTagName('link');
+    const links = root.getElementsByTagName('link');
     const result = [];
+    let resolvedUrl;
+    try {
+        resolvedUrl = new URL(url, document.baseURI).href;
+    } catch  {
+    // Relative URLs may have no usable base, for example in about:blank.
+    }
     for(let i = 0; i < links.length; i++){
         const link = links[i];
-        if ((!stylesheetsOnly || link.getAttribute('rel')?.toLowerCase() === 'stylesheet') && matchesChunkUrl(link.getAttribute('href'), url, decodedUrl)) {
+        const stylesheet = link.getAttribute('rel')?.toLowerCase() === 'stylesheet';
+        if (stylesheetsOnly && !stylesheet) continue;
+        const href = link.getAttribute('href');
+        if (href == null) continue;
+        if (matchesChunkUrl(href, url, decodedUrl) || stylesheet && resolvedUrl != null && matchesChunkUrl(link.href, resolvedUrl)) {
             result.push(link);
         }
     }
     return result;
 }
-/**
- * Returns all `<link rel=stylesheet>` elements in `<head>` whose `href`
- * refers to `url`.
- */ function findChunkStylesheets(url) {
-    return findChunkLinks(url, true);
+function findChunkStylesheets(url, root) {
+    return findChunkLinks(url, true, root);
 }
 let BACKEND;
 /**
@@ -1420,8 +1419,7 @@ let BACKEND;
             resolver.loadingStarted = true;
             if (isCss(chunkUrl)) {
                 if (typeof importScripts !== 'function') {
-                    const decodedChunkUrl = decodeURI(chunkUrl);
-                    const previousLinks = document.querySelectorAll(`link[rel=stylesheet][href="${chunkUrl}"],link[rel=stylesheet][href^="${chunkUrl}?"],link[rel=stylesheet][href="${decodedChunkUrl}"],link[rel=stylesheet][href^="${decodedChunkUrl}?"]`);
+                    const previousLinks = findChunkStylesheets(chunkUrl, document);
                     if (previousLinks.length === 0) {
                         const link = document.createElement('link');
                         link.rel = 'stylesheet';
@@ -1540,4 +1538,4 @@ chunksToRegister.forEach(registerChunk);
 })();
 
 
-//# sourceMappingURL=main.cfd9f10a.js.map
+//# sourceMappingURL=turbopack-3uitgu27io-6t.js.map
