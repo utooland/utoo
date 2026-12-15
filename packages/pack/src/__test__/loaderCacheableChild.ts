@@ -22,12 +22,8 @@ async function main() {
         output: { path: "dist", clean: true },
         module: {
           rules: {
-            "*.volatile": {
-              loaders: [path.join(project, "volatile.cjs")],
-              as: "*.js",
-            },
-            "*.stable": {
-              loaders: [path.join(project, "stable.cjs")],
+            "*.fixture": {
+              loaders: [path.join(project, "loader.cjs")],
               as: "*.js",
             },
           },

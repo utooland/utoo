@@ -14,28 +14,35 @@ it("respects loader cacheable(false) across production builds without invalidati
   fs.mkdirSync(target, { recursive: true });
   const project = fs.mkdtempSync(path.join(target, "loader-cacheable-"));
   const dist = path.join(project, "dist");
+  const registry = path.join(project, "registry.json");
   try {
     fs.writeFileSync(
       path.join(project, "index.js"),
-      'import a from "./a.volatile"; import b from "./b.stable"; console.log(a, b);',
+      'import a from "./a.fixture"; import b from "./b.fixture"; console.log(a, b);',
     );
-    fs.writeFileSync(path.join(project, "a.volatile"), "volatile");
-    fs.writeFileSync(path.join(project, "b.stable"), "stable");
-    for (const name of ["volatile", "stable"]) {
-      fs.writeFileSync(
-        path.join(project, name + ".cjs"),
-        `const fs = require("node:fs");
+    fs.writeFileSync(path.join(project, "a.fixture"), "volatile");
+    fs.writeFileSync(path.join(project, "b.fixture"), "stable");
+    fs.writeFileSync(
+      path.join(project, "loader.cjs"),
+      `const fs = require("node:fs");
 module.exports = function (source) {
-  ${name === "volatile" ? "this.cacheable(false);" : ""}
   const counter = __dirname + "/" + source + ".runs";
   fs.appendFileSync(counter, "x");
-  return "export default " + JSON.stringify(source + "-" + fs.statSync(counter).size);
+  const run = fs.statSync(counter).size;
+  if (source === "volatile") {
+    this.cacheable(false);
+    fs.mkdirSync(__dirname + "/dist", { recursive: true });
+    fs.writeFileSync(__dirname + "/dist/icon.svg", "<svg/>");
+    fs.writeFileSync(__dirname + "/registry.json", JSON.stringify({ file: "icon.svg", run }));
+  }
+  return "export default " + JSON.stringify(source + "-" + run);
 };`,
-      );
-    }
+    );
 
     // Only the on-disk cache survives between builds.
     for (const run of [1, 2, 3]) {
+      fs.rmSync(dist, { recursive: true, force: true });
+      fs.rmSync(registry, { force: true });
       await execute(
         process.execPath,
         [
@@ -57,6 +64,13 @@ module.exports = function (source) {
       );
       expect(fs.statSync(path.join(project, "volatile.runs")).size).toBe(run);
       expect(fs.statSync(path.join(project, "stable.runs")).size).toBe(1);
+      expect(fs.readFileSync(path.join(dist, "icon.svg"), "utf8")).toBe(
+        "<svg/>",
+      );
+      expect(JSON.parse(fs.readFileSync(registry, "utf8"))).toEqual({
+        file: "icon.svg",
+        run,
+      });
       const js = fs
         .readdirSync(dist)
         .filter((name) => name.endsWith(".js"))
