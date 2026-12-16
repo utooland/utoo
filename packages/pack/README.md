@@ -360,26 +360,26 @@ when `output.entryRootExport` is set.
 
 ### Share JavaScript across routes in development
 
-Use `devServer.shareAsyncChunks` when many routes load the same libraries.
+By default, the development server groups JavaScript by the dynamic imports
+that use it. When many routes load the same libraries, this can reduce
+duplicate code, source maps and downloads. A single route can request more
+code or more files, depending on the import graph. Set
+`devServer.shareAsyncChunks` to `false` to restore the previous grouping.
 
 ```json
 {
-  "devServer": { "shareAsyncChunks": true }
+  "devServer": { "shareAsyncChunks": false }
 }
 ```
 
-This changes how the development server groups JavaScript requested by
-dynamic imports. It can reduce duplicate modules, source maps and downloads
-across routes. The size and number of requests for a single route depend on
-the import graph. Omit the option or set it to `false` to keep the default
-grouping. CSS and production builds keep their existing splitting rules.
+CSS and production builds keep their existing splitting rules.
 
-With HMR, shared chunks register their update lists as routes load. This
-can add one small request per dynamic import group. It allows edits that
-add dependencies from unvisited routes to update in place. Set
-`dynamicHmrChunkLists` to `false` to keep a single entry list. That can
-require a full page reload when an edit introduces a shared module from
-a route you have not visited yet. Lazy compilation remains independent.
+Chunk sharing is independent of `devServer.dynamicHmrChunkLists`. With HMR,
+the server normally uses a single update list per entry. Enabling
+`devServer.lazyDynamicImports` switches to registering lists as chunks load.
+This keeps lazy routes up to date and can add a request per import group.
+Set `dynamicHmrChunkLists` explicitly to override that choice. Forcing a
+single list during lazy compilation can cause page reloads as routes activate.
 
 ### Group dynamic imports
 

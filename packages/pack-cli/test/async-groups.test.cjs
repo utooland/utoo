@@ -305,7 +305,7 @@ function buildDevProject(t, sources, devServer) {
   );
 }
 
-test("development keeps the legacy split unless shared chunks are enabled", async (t) => {
+test("development shares async chunks by default and supports opting out", async (t) => {
   const sources = {
     "app.js": 'globalThis.routes = [() => import("./a.js"), () => import("./b.js")];',
     "a.js": 'export { token } from "./shared.js"; export const route = "a";',
@@ -325,7 +325,7 @@ test("development keeps the legacy split unless shared chunks are enabled", asyn
     assert.deepEqual(effects, ["shared-module"]);
     assert.equal(
       scripts.filter((code) => code.includes("shared-module")).length,
-      shareAsyncChunks ? 1 : 2,
+      shareAsyncChunks === false ? 2 : 1,
       `shareAsyncChunks=${shareAsyncChunks}`,
     );
   }

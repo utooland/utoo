@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["2_9ztmb6l1tzn.js"],"runtimeModuleIds":[47]}
+    {"otherChunks":["2fh9le5lx2ox-.js"],"runtimeModuleIds":[70]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];
@@ -10,10 +10,10 @@ if (chunksToRegister === undefined) {
     return;
 }
 
-var CHUNK_BASE_PATH = "/";
+var CHUNK_BASE_PATH = "__RUNTIME_PUBLIC_PATH__";
 var WORKER_BASE_PATH = null;
 var RELATIVE_ROOT_PATH = "/ROOT";
-var RUNTIME_PUBLIC_PATH = "/";
+var RUNTIME_PUBLIC_PATH = "__RUNTIME_PUBLIC_PATH__";
 const SUPPORT_COMPONENT_CHUNKS = false;
 var ASSET_SUFFIX = "";
 var CROSS_ORIGIN = null;
@@ -596,11 +596,11 @@ contextPrototype.f = moduleContextFactory;
 // Load the CompressedModuleFactories of a chunk into the `moduleFactories` Map.
 // The flat format alternates one or more module IDs with their factory function.
 // Strict factories can be prepended as a nested array.
-function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
+function installCompressedModuleFactories(chunkModules, offset, registerModuleId) {
     let i = offset;
     const strictFactories = chunkModules[i];
     if (Array.isArray(strictFactories)) {
-        installCompressedModuleFactories(strictFactories, 0, newModuleId);
+        installCompressedModuleFactories(strictFactories, 0, registerModuleId);
         i++;
     }
     while(i < chunkModules.length){
@@ -638,8 +638,9 @@ function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
                     didInstallFactory = true;
                 }
                 moduleFactories.set(id, factoryToInstall);
-                newModuleId?.(id);
             }
+            // HMR tracks all chunks containing an ID, even when they share one factory.
+            registerModuleId?.(id);
         }
         i = end + 1;
     }
@@ -1550,4 +1551,4 @@ chunksToRegister.forEach(registerChunk);
 })();
 
 
-//# sourceMappingURL=turbopack-298pugfsjj7_-.js.map
+//# sourceMappingURL=turbopack-424a_0jqshdl_.js.map

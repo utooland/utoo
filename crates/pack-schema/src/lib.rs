@@ -267,11 +267,11 @@ pub struct SchemaDevServer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hot: Option<bool>,
 
-    /// Share JavaScript across dynamic imports in development (default false)
+    /// Share JavaScript across dynamic imports in development (default true)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_async_chunks: Option<bool>,
 
-    /// Register HMR chunk lists as dynamic chunks load. Defaults to true for shared imports with HMR.
+    /// Register HMR chunk lists as dynamic chunks load. Defaults to true for lazy imports with HMR.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dynamic_hmr_chunk_lists: Option<bool>,
 

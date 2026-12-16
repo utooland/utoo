@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["styles/input_initial_0aet3oohzznpd.53738803.css","chunks/input_0k9fsnd80f1d4.207c8f2e.async.js"],"runtimeModuleIds":["[project]/basic/sourcemap_filename_hash/input/index.js [client] (ecmascript)"]}
+    {"otherChunks":["1x3xekt-h3qeh.js"],"runtimeModuleIds":[4]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];
@@ -10,10 +10,10 @@ if (chunksToRegister === undefined) {
     return;
 }
 
-var CHUNK_BASE_PATH = "/";
+var CHUNK_BASE_PATH = "https://cdn.example.com/assets/";
 var WORKER_BASE_PATH = null;
 var RELATIVE_ROOT_PATH = "/ROOT";
-var RUNTIME_PUBLIC_PATH = "/";
+var RUNTIME_PUBLIC_PATH = "https://cdn.example.com/assets/";
 const SUPPORT_COMPONENT_CHUNKS = false;
 var ASSET_SUFFIX = "";
 var CROSS_ORIGIN = null;
@@ -596,11 +596,11 @@ contextPrototype.f = moduleContextFactory;
 // Load the CompressedModuleFactories of a chunk into the `moduleFactories` Map.
 // The flat format alternates one or more module IDs with their factory function.
 // Strict factories can be prepended as a nested array.
-function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
+function installCompressedModuleFactories(chunkModules, offset, registerModuleId) {
     let i = offset;
     const strictFactories = chunkModules[i];
     if (Array.isArray(strictFactories)) {
-        installCompressedModuleFactories(strictFactories, 0, newModuleId);
+        installCompressedModuleFactories(strictFactories, 0, registerModuleId);
         i++;
     }
     while(i < chunkModules.length){
@@ -638,8 +638,9 @@ function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
                     didInstallFactory = true;
                 }
                 moduleFactories.set(id, factoryToInstall);
-                newModuleId?.(id);
             }
+            // HMR tracks all chunks containing an ID, even when they share one factory.
+            registerModuleId?.(id);
         }
         i = end + 1;
     }
@@ -1550,4 +1551,4 @@ chunksToRegister.forEach(registerChunk);
 })();
 
 
-//# sourceMappingURL=main.6608683e.js.map
+//# sourceMappingURL=turbopack-1yrgj_tvirgi6.js.map

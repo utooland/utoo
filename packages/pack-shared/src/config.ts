@@ -240,12 +240,12 @@ export interface DevServerConfig {
   hot?: boolean;
   /**
    * Share client JavaScript across dynamic imports during development.
-   * May increase the size of the first route. Defaults to false.
+   * May increase the size of the first route. Defaults to true.
    */
   shareAsyncChunks?: boolean;
   /**
    * Register HMR chunk lists as dynamic chunks load. Enabled by default
-   * with HMR when shareAsyncChunks is true.
+   * with HMR when lazyDynamicImports is true.
    */
   dynamicHmrChunkLists?: boolean;
   /**

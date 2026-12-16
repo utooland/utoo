@@ -600,11 +600,11 @@ contextPrototype.f = moduleContextFactory;
 // Load the CompressedModuleFactories of a chunk into the `moduleFactories` Map.
 // The flat format alternates one or more module IDs with their factory function.
 // Strict factories can be prepended as a nested array.
-function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
+function installCompressedModuleFactories(chunkModules, offset, registerModuleId) {
     let i = offset;
     const strictFactories = chunkModules[i];
     if (Array.isArray(strictFactories)) {
-        installCompressedModuleFactories(strictFactories, 0, newModuleId);
+        installCompressedModuleFactories(strictFactories, 0, registerModuleId);
         i++;
     }
     while(i < chunkModules.length){
@@ -642,8 +642,9 @@ function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
                     didInstallFactory = true;
                 }
                 moduleFactories.set(id, factoryToInstall);
-                newModuleId?.(id);
             }
+            // HMR tracks all chunks containing an ID, even when they share one factory.
+            registerModuleId?.(id);
         }
         i = end + 1;
     }
@@ -2222,6 +2223,9 @@ function applyChunkListUpdate(chunkListPath, update) {
         }
     }
 }
+// The same edit can arrive in separate messages from different chunk lists.
+// Compare the active factory's code, since each chunk can give it a different URL.
+const hotFactorySources = new WeakMap();
 function applyEcmascriptMergedUpdate(chunkListPath, update) {
     // Browser-specific chunk management phase
     const { entries = {}, chunks = {} } = update;
@@ -2238,13 +2242,33 @@ function applyEcmascriptMergedUpdate(chunkListPath, update) {
             }
         }
     }
+    for (const id of Object.keys(entries)){
+        const entry = entries[id];
+        const factory = moduleFactories.get(id);
+        if (entry.fallback != null) {
+            // The entry list includes unvisited routes. When an import starts using
+            // one of their chunks, install missing factories without invalidating
+            // any modules already running. Record moves before deleting old owners.
+            addModuleToChunk(id, entry.fallback);
+            modified.delete(id);
+            if (factory) added.delete(id);
+            else added.set(id, entry);
+        } else if (factory && hotFactorySources.get(factory) === entry.code) {
+            added.delete(id);
+            modified.delete(id);
+        }
+    }
     const { disposedModules } = updateChunksPhase(chunksAdded, chunksDeleted);
     // Use shared HMR update implementation
     applyEcmascriptMergedUpdateShared({
         added,
         modified,
         disposedModules,
-        evalModuleEntry: _eval,
+        evalModuleEntry (entry) {
+            const factory = _eval(entry);
+            hotFactorySources.set(factory, entry.code);
+            return factory;
+        },
         instantiateModule,
         applyModuleFactoryName,
         autoAcceptRootModules: false

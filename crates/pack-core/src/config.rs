@@ -88,11 +88,15 @@ pub struct DevServer {
 }
 
 impl DevServer {
+    pub fn share_async_chunks_enabled(&self) -> bool {
+        self.share_async_chunks.unwrap_or(true)
+    }
+
     pub fn dynamic_hmr_enabled(&self) -> bool {
         self.hot.unwrap_or_default()
             && self
                 .dynamic_hmr_chunk_lists
-                .unwrap_or(self.share_async_chunks.unwrap_or_default())
+                .unwrap_or(self.lazy_dynamic_imports.unwrap_or_default())
     }
 }
 
@@ -2341,27 +2345,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dynamic_hmr_defaults_to_shared_imports_only() {
-        let mut server = DevServer {
-            hot: Some(true),
-            lazy_dynamic_imports: Some(true),
-            ..Default::default()
-        };
-        assert!(!server.dynamic_hmr_enabled());
-        server.share_async_chunks = Some(false);
-        assert!(!server.dynamic_hmr_enabled());
-        server.share_async_chunks = Some(true);
-        assert!(server.dynamic_hmr_enabled());
-        server.dynamic_hmr_chunk_lists = Some(false);
-        assert!(!server.dynamic_hmr_enabled());
-        server.dynamic_hmr_chunk_lists = None;
-        server.lazy_dynamic_imports = None;
-        assert!(server.dynamic_hmr_enabled());
-        server.share_async_chunks = None;
-        server.dynamic_hmr_chunk_lists = Some(true);
-        assert!(server.dynamic_hmr_enabled());
-        server.hot = Some(false);
-        assert!(!server.dynamic_hmr_enabled());
+    fn dynamic_hmr_follows_lazy_compilation_independently_of_chunk_sharing() {
+        for share_async_chunks in [None, Some(false), Some(true)] {
+            let mut server = DevServer {
+                hot: Some(true),
+                share_async_chunks,
+                ..Default::default()
+            };
+            assert_eq!(
+                server.share_async_chunks_enabled(),
+                share_async_chunks != Some(false)
+            );
+            assert!(!server.dynamic_hmr_enabled());
+            server.dynamic_hmr_chunk_lists = Some(true);
+            assert!(server.dynamic_hmr_enabled());
+            server.dynamic_hmr_chunk_lists = None;
+            server.lazy_dynamic_imports = Some(true);
+            assert!(server.dynamic_hmr_enabled());
+            server.dynamic_hmr_chunk_lists = Some(false);
+            assert!(!server.dynamic_hmr_enabled());
+            server.hot = Some(false);
+            server.dynamic_hmr_chunk_lists = Some(true);
+            assert!(!server.dynamic_hmr_enabled());
+        }
     }
 
     #[test]

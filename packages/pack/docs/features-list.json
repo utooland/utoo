@@ -546,7 +546,7 @@
           "featureLevel2": "",
           "featureStatus": "✅",
           "featureDetails": "",
-          "remarks": "React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and opt-in `devServer.dynamicHmrChunkLists`"
+          "remarks": "React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and configurable `devServer.dynamicHmrChunkLists`"
         }
       ]
     },
@@ -575,13 +575,13 @@
           "featureLevel2": "`shareAsyncChunks`",
           "featureStatus": "✅",
           "featureDetails": "[Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development)",
-          "remarks": "Opt in to shared JavaScript across dynamic imports in development"
+          "remarks": "Share JavaScript across dynamic imports by default in development"
         },
         {
           "featureLevel2": "`lazyDynamicImports`",
           "featureStatus": "✅",
           "featureDetails": "[Shared configuration types](../../pack-shared/src/config.ts)",
-          "remarks": "Compile client `import()` targets on first browser request in development; disabled by default. Pair with HMR and `dynamicHmrChunkLists`"
+          "remarks": "Compile client `import()` targets on first request in development. Off by default. Enables dynamic chunk lists with HMR unless overridden"
         }
       ]
     },

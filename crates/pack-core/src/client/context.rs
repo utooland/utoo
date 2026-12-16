@@ -819,7 +819,7 @@ pub async fn get_client_chunking_context(
             builder = builder.dynamic_hmr_chunk_lists();
         }
         builder = builder.manifest_chunks(lazy);
-        if dev_server.share_async_chunks.unwrap_or_default() {
+        if dev_server.share_async_chunks_enabled() {
             // Grouping by consumers can trade a larger first route for fewer repeated downloads.
             builder = builder.chunking_config(
                 Vc::<EcmascriptChunkType>::default().to_resolved().await?,

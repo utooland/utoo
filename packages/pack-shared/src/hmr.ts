@@ -44,7 +44,14 @@ export interface HmrIssueSource {
 export interface EcmascriptMergedUpdate {
   type: "EcmascriptMergedUpdate";
   chunks: { [moduleName: string]: { type: "partial" } };
-  entries: { [moduleName: string]: { code: string; map: string; url: string } };
+  entries: {
+    [moduleName: string]: {
+      code: string;
+      map: string;
+      url: string;
+      fallback?: string;
+    };
+  };
 }
 
 export interface BaseUpdate {

@@ -872,7 +872,7 @@ fn dev_asset_options(server: &DevServer) -> DevAssetOptions {
         lazy_dynamic_imports,
         remember_chunk_lists: server.dynamic_hmr_enabled()
             && lazy_dynamic_imports
-            && server.share_async_chunks.unwrap_or_default(),
+            && server.share_async_chunks_enabled(),
     }
 }
 
@@ -2165,6 +2165,8 @@ mod tests {
             ..DevServer::default()
         };
         assert!(dev_asset_options(&server).lazy_dynamic_imports);
+        assert!(dev_asset_options(&server).remember_chunk_lists);
+        server.share_async_chunks = Some(false);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
         server.dynamic_hmr_chunk_lists = Some(true);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
