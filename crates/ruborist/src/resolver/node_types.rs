@@ -71,6 +71,9 @@ fn update_node_type_from_resolved_edge(
         to_node.is_peer,
     );
 
+    let target_is_required_dev = to_node.is_dev && !to_node.is_optional;
+    let source_is_required_dev = source_flags.is_dev && !source_flags.is_optional;
+
     if optional_peer {
         // Optional peer edges opportunistically bind to a package supplied
         // elsewhere; they must not promote an optional package to required
@@ -104,31 +107,30 @@ fn update_node_type_from_resolved_edge(
                 }
             }
         }
-    } else {
-        // Propagate types from non-importer nodes
-        // 1. Source's dev status propagates to target
-        // 2. If edge is Optional, target gets optional flag (unless already prod)
-        if source_flags.is_dev && !to_node.is_prod {
+    } else if source_flags.is_prod && *edge_type != EdgeType::Optional {
+        // Prod source with non-optional edge -> target becomes required prod
+        to_node.is_prod = true;
+        to_node.is_dev = false;
+        to_node.is_optional = false;
+        to_node.is_peer = false;
+    } else if source_is_required_dev && *edge_type != EdgeType::Optional {
+        // Required dev source with non-optional edge -> target becomes required dev
+        // (clears any earlier optional mark so traversal order cannot leave stale optional=true)
+        if !to_node.is_prod {
             to_node.is_dev = true;
-        }
-
-        // Handle edge type
-        if *edge_type == EdgeType::Optional && !to_node.is_prod {
-            // Optional edge -> target is optional
-            to_node.is_optional = true;
-        } else if source_flags.is_prod && *edge_type != EdgeType::Optional {
-            // Prod source with non-optional edge -> target becomes prod
-            to_node.is_prod = true;
-            to_node.is_dev = false;
             to_node.is_optional = false;
-            to_node.is_peer = false;
-        } else if source_flags.is_optional && !to_node.is_prod {
-            // Optional source propagates optional status
-            // Note: don't check !is_dev here - devOptional packages should propagate both flags
-            to_node.is_optional = true;
-        } else if source_flags.is_peer && !to_node.is_prod && !to_node.is_dev {
-            to_node.is_peer = true;
         }
+    } else if *edge_type == EdgeType::Optional || source_flags.is_optional {
+        // Optional edge or optional/devOptional source -> target is optional
+        // unless already required (prod or required dev)
+        if !to_node.is_prod && !target_is_required_dev {
+            to_node.is_optional = true;
+            if source_flags.is_dev {
+                to_node.is_dev = true;
+            }
+        }
+    } else if source_flags.is_peer && !to_node.is_prod && !to_node.is_dev {
+        to_node.is_peer = true;
     }
 
     (
@@ -161,7 +163,7 @@ pub fn compute_node_types(graph: &mut DependencyGraph) {
     // their direct deps, and the fixpoint re-queues every changed node's
     // children, so the whole reachable graph is covered without visiting leaves
     // that have nothing to propagate.
-    let mut queued: HashSet<NodeIndex> = graph
+    let mut worklist: VecDeque<NodeIndex> = graph
         .graph
         .node_indices()
         .filter(|&i| {
@@ -170,7 +172,7 @@ pub fn compute_node_types(graph: &mut DependencyGraph) {
                 .is_some_and(|n| n.is_root() || n.is_workspace())
         })
         .collect();
-    let mut worklist: VecDeque<NodeIndex> = queued.iter().copied().collect();
+    let mut queued: HashSet<NodeIndex> = worklist.iter().copied().collect();
 
     while let Some(src) = worklist.pop_front() {
         queued.remove(&src);
@@ -536,5 +538,97 @@ mod tests {
         let (packages, _) = graph.serialize_to_packages_pruned(root_path);
         assert_eq!(packages["node_modules/native"].optional, None);
         assert_eq!(packages["node_modules/native"].dev, None);
+    }
+
+    #[test]
+    fn required_dev_dominates_optional_regardless_of_edge_order() {
+        // Both direct importer Dev edges and transitive required-dev Prod edges
+        // must produce `(dev=true, optional=false)` regardless of whether the
+        // optional edge or the required-dev edge is processed first.
+        for reverse in [false, true] {
+            let root_pkg = PackageJson::new("root", "1.0.0");
+            let mut graph = DependencyGraph::from_package_json(PathBuf::from("."), root_pkg);
+            let root = graph.root_index;
+
+            let dev_tool = graph.add_node(PackageNode::from_version_manifest(
+                "dev-tool".to_string(),
+                PathBuf::from("node_modules/dev-tool"),
+                Arc::new(create_version_manifest("dev-tool", "1.0.0")),
+            ));
+            let dev_opt_holder = graph.add_node(PackageNode::from_version_manifest(
+                "dev-opt-holder".to_string(),
+                PathBuf::from("node_modules/dev-opt-holder"),
+                Arc::new(create_version_manifest("dev-opt-holder", "1.0.0")),
+            ));
+            let shared_direct = graph.add_node(PackageNode::from_version_manifest(
+                "shared-direct".to_string(),
+                PathBuf::from("node_modules/shared-direct"),
+                Arc::new(create_version_manifest("shared-direct", "1.0.0")),
+            ));
+            let shared_transitive = graph.add_node(PackageNode::from_version_manifest(
+                "shared-transitive".to_string(),
+                PathBuf::from("node_modules/shared-transitive"),
+                Arc::new(create_version_manifest("shared-transitive", "1.0.0")),
+            ));
+
+            graph.get_node_mut(dev_tool).unwrap().is_dev = true;
+            graph.get_node_mut(dev_opt_holder).unwrap().is_dev = true;
+
+            if reverse {
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_direct,
+                    &EdgeType::Optional,
+                );
+                update_node_type_from_edge(&mut graph, root, shared_direct, &EdgeType::Dev);
+
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_transitive,
+                    &EdgeType::Optional,
+                );
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_tool,
+                    shared_transitive,
+                    &EdgeType::Prod,
+                );
+            } else {
+                update_node_type_from_edge(&mut graph, root, shared_direct, &EdgeType::Dev);
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_direct,
+                    &EdgeType::Optional,
+                );
+
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_tool,
+                    shared_transitive,
+                    &EdgeType::Prod,
+                );
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_transitive,
+                    &EdgeType::Optional,
+                );
+            }
+
+            let d = graph.get_node(shared_direct).unwrap();
+            assert!(
+                !d.is_prod && d.is_dev && !d.is_optional,
+                "reverse={reverse}"
+            );
+
+            let t = graph.get_node(shared_transitive).unwrap();
+            assert!(
+                !t.is_prod && t.is_dev && !t.is_optional,
+                "reverse={reverse}"
+            );
+        }
     }
 }
