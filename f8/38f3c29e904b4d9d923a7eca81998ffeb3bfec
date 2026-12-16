@@ -1,0 +1,171 @@
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/turbopack-2anf2-6t17z19.js
+  s_7fd6ebb35163fb::t_fb5c217e9b8d1a 1
+crates/pack-tests/tests/snapshot/basic/multi_server_entries_sourcemap/output/server/stats.json
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 88,100,112,172,184,196,208,220,232
+crates/pack-tests/tests/snapshot/runtime/browser_library_promise_external/output/main.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 588,592,631-632
+crates/pack-tests/tests/snapshot/basic/multi_server_entries_sourcemap/output/server/entries/server.4d3628fe.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 588,592,631-632
+crates/pack-api/src/project.rs
+  s_7fd6ebb35163fb::t_cf0b4a12bb3493 875,2168-2169
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.e29c1fac.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 2
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/main.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 603,607,646-647,2226-2228,2245-2260,2267-2271
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-0b1_pojv818y5.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 1-1554
+packages/pack/src/__test__/serveLazyHmrChild.ts
+  s_7fd6ebb35163fb::t_d65af8440eeb66 123-126,133-134,137-138
+  s_7fd6ebb35163fb::t_7577900d766584 30,62-66,69-70,78,136,225
+  s_7fd6ebb35163fb::t_fd0c290ccb0ee5 31-45,54,60,79-111,113-122,127-132,135,139-149,152-154,158,166-167,174-177,196-200,218
+  s_7fd6ebb35163fb::t_68f9d745fe77ae 112
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-2mjfthsrf7dmj.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 1-1762
+crates/pack-tests/tests/snapshot/runtime/library_build_runtime_legacy/output/main.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 838,842,881-882
+crates/pack-schema/src/lib.rs
+  s_7fd6ebb35163fb::t_1c94d7fc21c574 270,274
+crates/pack-core/src/config.rs
+  s_7fd6ebb35163fb::t_cf0b4a12bb3493 91-94,99,2348-2370
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.1320182c.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 1-1554
+crates/pack-tests/tests/snapshot/module_references/node/output/main.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 588,592,631-632
+packages/pack/src/__test__/serveLazyHmr.test.ts
+  s_7fd6ebb35163fb::t_11b78592065e3a 12,18-35,37-42,45-48
+  s_7fd6ebb35163fb::t_7577900d766584 6,17,43-44,49-57
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-32wiykik--4kq.js
+  s_7fd6ebb35163fb::t_fb5c217e9b8d1a 1-1554
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-424a_0jqshdl_.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 1-1554
+packages/pack-shared/src/config.ts
+  s_7fd6ebb35163fb::t_1c94d7fc21c574 243,248
+crates/pack-tests/tests/snapshot/runtime/browser_library_commonjs_external/output/main.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 588,592,631-632
+crates/pack-tests/tests/snapshot/runtime/target_node_runtime/output/_turbopack__runtime.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 579,583,622-623
+crates/pack-tests/tests/snapshot/basic/multi_server_entries/output/server/entries/server.d94fbf77.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 588,592,631-632
+crates/pack-tests/tests/snapshot/basic/public_hmr_api/output/input_index_11lo8plvb-si2.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 3,5
+packages/pack/README.md
+  s_7fd6ebb35163fb::t_1c94d7fc21c574 363-367,371,375-382
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/stats.json
+  s_7fd6ebb35163fb::t_fb5c217e9b8d1a 9,22,31,41,112,116,183,190
+crates/pack-tests/tests/snapshot/basic/js_filename_dev/output/chunks/input_index_11lo8plvb-si2.dev.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 3
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-3j5f16mka_he-.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 1-1611
+crates/pack-tests/tests/snapshot/runtime/script_external_reexport/output/main.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 858,862,901-902
+crates/pack-tests/tests/snapshot/basic/js_filename_dev/output/scripts/main.dev.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 3
+crates/pack-tests/tests/snapshot/runtime/library_build_runtime/output/main.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 588,592,631-632
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-1crrfglbb94yp.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 1-1554
+crates/pack-tests/tests/snapshot/library/extract-comments/output/main.9ca1daa4.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 2
+crates/pack-tests/tests/snapshot/module_references/browser/output/main.js
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 588,592,631-632
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-1hlthc2hqg8z9.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 1-2960
+crates/pack-core/src/client/context.rs
+  s_7fd6ebb35163fb::t_cf0b4a12bb3493 822
+packages/pack-shared/src/hmr.ts
+  s_7fd6ebb35163fb::t_1c94d7fc21c574 47-54
+crates/pack-tests/tests/snapshot/basic/multi_server_entries/output/server/stats.json
+  s_7fd6ebb35163fb::t_2f7ac6329b0b24 88,100,112,148,160,172
+packages/pack-cli/test/async-groups.test.cjs
+  s_7fd6ebb35163fb::t_cf0b4a12bb3493 308,328
+packages/pack/config_schema.json
+  s_7fd6ebb35163fb::t_1c94d7fc21c574 738,759
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-0k05w66z04_2o.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 1-1554
+crates/pack-tests/tests/snapshot/runtime/node_library_build_runtime/output/main.js
+  s_7fd6ebb35163fb::t_a45ece071f1c1f 588,592,631-632
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-1yrgj_tvirgi6.js
+  s_7fd6ebb35163fb::t_fb5c217e9b8d1a 1-1554
+crates/pack-tests/tests/snapshot/basic/multi_server_entries_sourcemap/output/server/entries/server.4d3628fe.js.map
+  s_7fd6ebb35163fb::t_8ed59ea66b1635 5-9
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.1320182c.js.map
+  s_7fd6ebb35163fb::t_e038d0addd3551 5-8
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-2mjfthsrf7dmj.js.map
+  s_7fd6ebb35163fb::t_6b9434b0ab9313 5-10
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.e29c1fac.js.map
+  s_7fd6ebb35163fb::t_7a2e796935b2d9 5
+crates/pack-tests/tests/snapshot/library/inline_css_minified_no_maps/output/main.min.js
+  s_7fd6ebb35163fb::t_77975376a37e56 1
+crates/pack-tests/tests/snapshot/module_references/browser/output/main.js.map
+  s_7fd6ebb35163fb::t_10998d430fb04b 5-11
+crates/pack-tests/tests/snapshot/module_references/node/output/main.js.map
+  s_7fd6ebb35163fb::t_406ffe5bd1402d 5-9
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-32wiykik--4kq.js.map
+  s_7fd6ebb35163fb::t_8ca019d2d96698 5-8
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-1yrgj_tvirgi6.js.map
+  s_7fd6ebb35163fb::t_31762167e32929 5-8
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-1crrfglbb94yp.js.map
+  s_7fd6ebb35163fb::t_2808824bfe8d45 5-8
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-424a_0jqshdl_.js.map
+  s_7fd6ebb35163fb::t_2eef7856c64ddc 1-9
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-0k05w66z04_2o.js.map
+  s_7fd6ebb35163fb::t_0badf937d90ed7 1-9
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-1hlthc2hqg8z9.js.map
+  s_7fd6ebb35163fb::t_fead1f09d71464 5-12
+crates/pack-tests/tests/snapshot/runtime/browser_library_commonjs_external/output/main.js.map
+  s_7fd6ebb35163fb::t_9b3f15066c60df 5-9
+crates/pack-tests/tests/snapshot/runtime/browser_library_promise_external/output/main.js.map
+  s_7fd6ebb35163fb::t_ca9c347c319695 5-10
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-0b1_pojv818y5.js.map
+  s_7fd6ebb35163fb::t_8c21921b49a5ca 1-9
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-3j5f16mka_he-.js.map
+  s_7fd6ebb35163fb::t_23898732f171f9 6-9
+crates/pack-tests/tests/snapshot/runtime/library_build_runtime/output/main.js.map
+  s_7fd6ebb35163fb::t_2980e2a391a444 5-10
+crates/pack-tests/tests/snapshot/runtime/node_library_build_runtime/output/main.js.map
+  s_7fd6ebb35163fb::t_a76c8691a8d9f1 5-10
+crates/pack-tests/tests/snapshot/runtime/target_node_runtime/output/_turbopack__runtime.js.map
+  s_7fd6ebb35163fb::t_9837db5734de81 5-9
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/_root-of-the-server___144rmk6z_rwo0.js
+  s_7fd6ebb35163fb::t_43538a26f5d034 1049-1050,1052-1063
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/input_index_mjs_11lo8plvb-si2.js
+  s_7fd6ebb35163fb::t_144ba19fcd7b59 5
+next.js
+  s_7fd6ebb35163fb::t_0572f6f16e94ce 1
+packages/pack/docs/features-list.json
+  s_7fd6ebb35163fb::t_c68b8fd0e865af 549,578,584
+packages/pack/docs/features-list.md
+  s_7fd6ebb35163fb::t_b20032aad802d0 86,90-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f838f3c29e904b4d9d923a7eca81998ffeb3bfec",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0761dee8d9e498": 4,
+    "t_11b78592065e3a": 4,
+    "t_1c94d7fc21c574": 18,
+    "t_210405e4245c87": 4,
+    "t_2f7ac6329b0b24": 18,
+    "t_49270945d53203": 4,
+    "t_57de9331bf80ca": 4,
+    "t_7577900d766584": 4,
+    "t_a45ece071f1c1f": 18,
+    "t_b94914784cd73e": 4,
+    "t_cf0b4a12bb3493": 18,
+    "t_d65af8440eeb66": 4,
+    "t_fb5c217e9b8d1a": 18,
+    "t_fd0c290ccb0ee5": 4
+  }
+}
