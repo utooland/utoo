@@ -1,4 +1,5 @@
 globalThis.__runtimePublicPathTest = {
+  loadStyle: (url) => __turbopack_load_by_url__(url),
   loadFirst: () => import("./first.js"),
   loadSecond: () => import("./second.js"),
   setPublicPath(path) {

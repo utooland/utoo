@@ -273,6 +273,14 @@ async function run() {
 }
 ```
 
+In Webpack compatibility mode, browser builds include the `webpack` condition
+when resolving package `exports` and `imports`. This lets packages such as
+`@swc/helpers` share one implementation between `import` and `require`.
+Package key order determines which matching entry wins. An explicit
+`resolve.conditionNames` list omitting both `"webpack"` and `"..."` disables
+this condition. Other custom condition names are not forwarded. Native
+Utoopack builds and Node.js resolution keep their existing defaults.
+
 Production browser builds reuse Webpack's `optimization.splitChunks.cacheGroups.common`
 only when `optimization.splitChunks.chunks` is `"initial"`. A group-level
 `chunks: "initial"` alone preserves the default CSS behavior. The group must

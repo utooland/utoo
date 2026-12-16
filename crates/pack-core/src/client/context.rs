@@ -599,7 +599,10 @@ pub async fn get_client_resolve_options_context(
     )
     .to_resolved()
     .await?;
-    let custom_conditions = vec![mode.await?.condition().into()];
+    let mut custom_conditions = vec![mode.await?.condition().into()];
+    if *config.webpack_condition().await? {
+        custom_conditions.push(rcstr!("webpack"));
+    }
     let resolve_options_context = ResolveOptionsContext {
         enable_node_modules: Some(project_path.root().owned().await?),
         server_relative_root: Some(project_path.clone()),

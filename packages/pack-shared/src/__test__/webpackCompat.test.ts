@@ -1,6 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { compatOptionsFromWebpack } from "../webpackCompat";
 
+describe("webpack resolve conditions", () => {
+  it("enables the webpack condition without an explicit resolve config", () => {
+    const { config } = compatOptionsFromWebpack({ webpackMode: true });
+    expect(config.resolve).toMatchObject({ webpackCondition: true });
+  });
+
+  it.each([
+    { conditionNames: ["custom", "..."], enabled: true },
+    { conditionNames: ["webpack"], enabled: true },
+    { conditionNames: ["browser", "production"], enabled: false },
+    { conditionNames: [], enabled: false },
+  ])(
+    "respects conditionNames $conditionNames",
+    ({ conditionNames, enabled }) => {
+      const { config } = compatOptionsFromWebpack({
+        webpackMode: true,
+        resolve: {
+          alias: { example$: "./example.js" },
+          extensions: [".js"],
+          conditionNames,
+        },
+      });
+      expect(JSON.parse(JSON.stringify(config.resolve))).toEqual({
+        alias: { example: "./example.js" },
+        extensions: [".js"],
+        webpackCondition: enabled,
+      });
+    },
+  );
+});
+
 function convert(
   splitChunks: unknown,
   mode: "production" | "development" = "production",

@@ -10,6 +10,7 @@ __turbopack_context__.v((parentImport) => {
 }),70,((__turbopack_context__, module, exports) => {
 
 globalThis.__runtimePublicPathTest = {
+    loadStyle: (url)=>/*TURBOPACK member replacement*/ __turbopack_context__.L(url),
     loadFirst: ()=>__turbopack_context__.A(47),
     loadSecond: ()=>__turbopack_context__.A(24),
     setPublicPath (path) {
@@ -30,4 +31,4 @@ __turbopack_context__.v((parentImport) => {
 });
 })]);
 
-//# sourceMappingURL=27zl4s739yazy.js.map
+//# sourceMappingURL=2fh9le5lx2ox-.js.map

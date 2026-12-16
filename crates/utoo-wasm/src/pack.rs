@@ -223,7 +223,6 @@ pub struct PackProject {
     pub output_paths: Vec<PathBuf>,
     pub config_json: String,
     pub watch_ignored: Vec<RcStr>,
-    pub user_watch_ignored: Vec<RcStr>,
 }
 
 /// Options for the build operation, exposed to JS with auto-generated typings.
@@ -757,7 +756,6 @@ struct EffectivePackConfig {
     output_paths: Vec<PathBuf>,
     output_clean: bool,
     watch_ignored: Vec<RcStr>,
-    user_watch_ignored: Vec<RcStr>,
 }
 
 fn extract_output_settings(config: &Value) -> Result<(String, bool, Option<String>)> {
@@ -868,37 +866,17 @@ async fn load_effective_config(
         }
     };
 
+    // `pack-api` already denies exact root-relative output directories via `denied_paths`,
+    // so output dir names must not be added to component-matched `watch_ignored` (which would
+    // hide unrelated source subdirectories like `src/build/foo.ts`).
     push_ignored("node_modules");
     push_ignored(".git");
-    for out_path in &output_paths {
-        if out_path != root_path {
-            if let Ok(rel_output) = out_path.strip_prefix(root_path) {
-                let mut components = rel_output.components();
-                if let (Some(Component::Normal(seg)), None) = (components.next(), components.next())
-                {
-                    if let Some(seg_str) = seg.to_str() {
-                        push_ignored(seg_str);
-                    }
-                }
-            }
-        }
-    }
-    let mut seen_user_ignored = HashSet::<String>::new();
-    let mut user_watch_ignored = Vec::<RcStr>::new();
     for entry in config_ignored {
         push_ignored(&entry);
-        let trimmed = entry.trim().trim_start_matches("./").trim_end_matches('/');
-        if !trimmed.is_empty() && seen_user_ignored.insert(trimmed.to_string()) {
-            user_watch_ignored.push(RcStr::from(trimmed.to_string()));
-        }
     }
     if let Some(extra) = extra_watch_ignored {
         for entry in extra {
             push_ignored(&entry);
-            let trimmed = entry.trim().trim_start_matches("./").trim_end_matches('/');
-            if !trimmed.is_empty() && seen_user_ignored.insert(trimmed.to_string()) {
-                user_watch_ignored.push(RcStr::from(trimmed.to_string()));
-            }
         }
     }
 
@@ -911,7 +889,6 @@ async fn load_effective_config(
         output_paths,
         output_clean,
         watch_ignored,
-        user_watch_ignored,
     })
 }
 
@@ -1005,7 +982,6 @@ async fn create_pack_project(
     .into();
     let config_json = effective.config_json.clone();
     let watch_ignored = effective.watch_ignored.clone();
-    let user_watch_ignored = effective.user_watch_ignored.clone();
     let output_path = effective.output_path.clone();
     let output_paths = effective.output_paths.clone();
 
@@ -1032,7 +1008,6 @@ async fn create_pack_project(
             output_paths,
             config_json,
             watch_ignored,
-            user_watch_ignored,
         })
     });
     let _operation = OperationGuard::track_tokio(&init_task);
@@ -1062,7 +1037,6 @@ async fn create_shared_pack_project(
     let owner_container = source_owner.container;
     let config_json = effective.config_json.clone();
     let watch_ignored = effective.watch_ignored.clone();
-    let user_watch_ignored = effective.user_watch_ignored.clone();
     let output_path = effective.output_path.clone();
     let output_paths = effective.output_paths.clone();
 
@@ -1092,7 +1066,6 @@ async fn create_shared_pack_project(
             output_paths,
             config_json,
             watch_ignored,
-            user_watch_ignored,
         })
     });
     let _operation = OperationGuard::track_tokio(&init_task);
@@ -1276,12 +1249,12 @@ fn watch_ignored_equivalent(a: &[RcStr], b: &[RcStr]) -> bool {
 
 fn acquire_shared_owner_for_build(
     project_root: &str,
-    user_watch_ignored: &[RcStr],
+    watch_ignored: &[RcStr],
 ) -> Option<SharedRuntimeLease> {
     let dev_guard = GLOBAL_DEV_PROJECT.read();
     let owner = dev_guard.as_ref().filter(|dev| {
         dev.project_root == project_root
-            && watch_ignored_equivalent(&dev.user_watch_ignored, user_watch_ignored)
+            && watch_ignored_equivalent(&dev.watch_ignored, watch_ignored)
     })?;
     let mut leases = SHARED_RUNTIME_LEASES.write();
     let id = NEXT_LEASE_ID.fetch_add(1, Ordering::Relaxed);
@@ -1296,12 +1269,12 @@ fn acquire_shared_owner_for_build(
 
 fn acquire_shared_owner_for_dev(
     project_root: &str,
-    user_watch_ignored: &[RcStr],
+    watch_ignored: &[RcStr],
 ) -> Option<SharedRuntimeLease> {
     let build_guard = GLOBAL_BUILD_PROJECT.read();
     let owner = build_guard.as_ref().filter(|build| {
         build.project_root == project_root
-            && watch_ignored_equivalent(&build.user_watch_ignored, user_watch_ignored)
+            && watch_ignored_equivalent(&build.watch_ignored, watch_ignored)
     })?;
     let mut leases = SHARED_RUNTIME_LEASES.write();
     let id = NEXT_LEASE_ID.fetch_add(1, Ordering::Relaxed);
@@ -1318,7 +1291,7 @@ async fn init_and_store_build_project(
     project_root: String,
     effective: &EffectivePackConfig,
 ) -> Result<(Arc<PackProject>, bool)> {
-    let mut lease = acquire_shared_owner_for_build(&project_root, &effective.user_watch_ignored);
+    let mut lease = acquire_shared_owner_for_build(&project_root, &effective.watch_ignored);
     let (created, reused_output_fs) = match lease.as_ref() {
         Some(active_lease) => {
             match create_shared_pack_project(active_lease.owner(), project_root, effective, false)
@@ -1475,8 +1448,7 @@ pub async fn project_entrypoints_subscribe(
         .read()
         .iter()
         .any(|r| r.kind == ReservationKind::Build);
-    let mut build_lease =
-        acquire_shared_owner_for_dev(&project_root, &effective.user_watch_ignored);
+    let mut build_lease = acquire_shared_owner_for_dev(&project_root, &effective.watch_ignored);
     if build_lease.is_none() && !has_in_flight_build {
         stop_build_project()
             .await

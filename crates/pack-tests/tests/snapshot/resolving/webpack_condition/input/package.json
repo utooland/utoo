@@ -1,0 +1,10 @@
+{
+  "name": "conditional-package",
+  "exports": {
+    "./helper": {
+      "webpack": "./shared.mjs",
+      "import": "./shared.mjs",
+      "default": "./fallback.cjs"
+    }
+  }
+}
