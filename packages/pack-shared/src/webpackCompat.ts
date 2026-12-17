@@ -730,7 +730,7 @@ function compatSplitChunks(
   splitChunks: WebpackOptimization["splitChunks"],
 ): CompatSplitChunks | undefined {
   // Framework defaults can include an initial common group under "all".
-  // Opt into common-first CSS only for an initial split policy.
+  // Only an explicit initial split policy enables shared entry grouping.
   if (splitChunks?.chunks !== "initial") return;
   const common = splitChunks.cacheGroups?.common;
   if (

@@ -49,12 +49,12 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `minify` | ✅ | [Webpack `optimization.minimize`](https://webpack.js.org/configuration/optimization/#optimizationminimize) |  |
 |  | `treeShaking` | ✅ | [Webpack `tree-shaking` guide](https://webpack.js.org/guides/tree-shaking/#root) | ESM and CommonJS tree shaking |
 |  | `asyncGroups` | ✅ | [Group dynamic imports](../README.md#group-dynamic-imports) | Group literal dynamic imports by exact package specifier in browser builds |
-|  | `splitChunks` | 🟠 | [Pack configuration](../config_schema.json) | Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. Webpack CSS grouping requires `splitChunks.chunks` set to `"initial"` and a matching `cacheGroups.common`. |
+|  | `splitChunks` | 🟠 | [Pack configuration](../config_schema.json) | Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. An explicit `splitChunks.chunks: "initial"` with a matching `cacheGroups.common` preserves CSS order and limits JS duplication. |
 |  | `modularizeImports` | ✅ | [UmiJS `babel-plugin-import`](https://github.com/umijs/babel-plugin-import) |  |
 |  | `packageImports` | ✅ | [Next.js `optimizePackageImports`](https://nextjs.org/docs/app/api-reference/config/next-config-js/optimizePackageImports) | Configured packages are merged with the built-in optimization list |
 |  | `transpilePackages` | ✅ | [Next.js `transpilePackages`](https://nextjs.org/docs/app/api-reference/config/next-config-js/transpilePackages) |  |
 |  | `removeConsole` | ✅ | [terser `drop_console`](https://github.com/terser/terser/blob/da1e6fb2acd90e62bac69967718b89d6f00aab79/README.md?plain=1#L734) |  |
-|  | `cssChunking` | ✅ | [Pack configuration](../config_schema.json) | Production CSS grouping with `true`, `loose` or `graph`; graph supports `requestCost` and `weightDistribution`. `false` and `strict` are unsupported |
+|  | `cssChunking` | ✅ | [Pack configuration](../config_schema.json) | Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported. |
 |  | `inferModuleSideEffects` | ✅ | [Pack configuration](../config_schema.json) | Infer side-effect-free modules when package metadata is absent; enabled by default |
 |  | `removeUnusedExports` & `removeUnusedImports` | ✅ | [Pack configuration](../config_schema.json) | Remove unused exports and imports across modules; enabled by default in production |
 |  | `compress` & `noMangling` | ✅ | [Pack configuration](../config_schema.json) | Compression options and control over local/export name mangling |

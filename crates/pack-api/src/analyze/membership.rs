@@ -139,7 +139,19 @@ async fn chunk_item_load_candidates(
         .collect())
 }
 
-async fn browser_chunk_content(
+pub(super) async fn browser_chunks(
+    asset: ResolvedVc<Box<dyn OutputAsset>>,
+) -> Result<Vec<ResolvedVc<EcmascriptBrowserChunk>>> {
+    if let Some(chunk) = ResolvedVc::try_downcast_type::<EcmascriptBrowserChunk>(asset) {
+        return Ok(vec![chunk]);
+    }
+    if let Some(entry) = ResolvedVc::try_downcast_type::<EcmascriptBrowserEvaluateChunk>(asset) {
+        return Ok(entry.await?.embedded_chunks.to_vec());
+    }
+    Ok(Vec::new())
+}
+
+pub(super) async fn browser_chunk_content(
     browser_chunk: ResolvedVc<EcmascriptBrowserChunk>,
 ) -> Result<Vc<turbopack_ecmascript::chunk::EcmascriptChunkContent>> {
     let chunk: ResolvedVc<Box<dyn Chunk>> = browser_chunk.chunk().to_resolved().await?;
@@ -167,18 +179,13 @@ pub(super) async fn output_chunk_modules(
     let mut async_loaders = FxIndexSet::default();
     let mut candidates = Vec::new();
     let mut enumerated = true;
-    let mut contents = Vec::new();
-    if let Some(browser_chunk) = ResolvedVc::try_downcast_type::<EcmascriptBrowserChunk>(asset) {
-        contents.push(browser_chunk_content(browser_chunk).await?);
-    } else if let Some(entry) =
-        ResolvedVc::try_downcast_type::<EcmascriptBrowserEvaluateChunk>(asset)
-    {
-        for &chunk in &entry.await?.embedded_chunks {
-            contents.push(browser_chunk_content(chunk).await?);
-        }
-    } else if let Some(node_chunk) =
-        ResolvedVc::try_downcast_type::<EcmascriptBuildNodeChunk>(asset)
-    {
+    let mut contents = browser_chunks(asset)
+        .await?
+        .into_iter()
+        .map(browser_chunk_content)
+        .try_join()
+        .await?;
+    if let Some(node_chunk) = ResolvedVc::try_downcast_type::<EcmascriptBuildNodeChunk>(asset) {
         contents.push(node_chunk.chunk_content());
     } else if let Some(entry_chunk) =
         ResolvedVc::try_downcast_type::<EcmascriptLibraryEvaluateChunk>(asset)

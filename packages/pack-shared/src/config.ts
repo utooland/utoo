@@ -375,6 +375,7 @@ export interface ConfigComplete {
       };
       css?: SplitChunkConfig;
     };
+    /** Use "strict" to preserve per-entry stylesheet order and scope. The boolean false is unsupported. */
     cssChunking?: CssChunkingConfig;
     modularizeImports?: Record<
       string,

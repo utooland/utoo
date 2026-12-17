@@ -35,6 +35,7 @@ import {
 } from "@/lib/treemap-layout";
 import { useSidebarResize } from "@/lib/use-sidebar-resize";
 import { formatBytes, jsonFetcher } from "@/lib/utils";
+import { DuplicateModules } from "./duplicate-modules";
 import { type Entry, EntryPicker } from "./entry-picker";
 
 const dataPath = "./data";
@@ -227,6 +228,9 @@ function Analyzer() {
               />
               Initial modules only
             </label>
+            {environment === "client" && (
+              <DuplicateModules url={`${dataPath}/duplicate-modules.json`} />
+            )}
           </>
         ) : null}
       </header>

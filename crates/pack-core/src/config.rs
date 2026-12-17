@@ -689,13 +689,24 @@ impl OptimizationConfig {
         Ok(ResolvedVc::cell(requests))
     }
 
+    pub(crate) fn client_js_chunking_config(&self, minified_items: bool) -> ChunkingConfig {
+        let split = self.split_chunks.as_ref();
+        ChunkingConfig {
+            shared_entry_min_chunks: split.and_then(SplitChunksConfig::initial_common_min_chunks),
+            ..split
+                .and_then(|sc| sc.js)
+                .unwrap_or_default()
+                .chunking_config(minified_items)
+        }
+    }
+
     pub(crate) fn client_css_chunking_algorithm(&self) -> Result<StyleGroupsAlgorithm> {
         // Explicit native CSS grouping takes precedence over webpack compatibility.
         if self.css_chunking.is_none()
             && let Some(min_chunks) = self
                 .split_chunks
                 .as_ref()
-                .and_then(SplitChunksConfig::common_css_min_chunks)
+                .and_then(SplitChunksConfig::initial_common_min_chunks)
         {
             return Ok(StyleGroupsAlgorithm::EntryCommon { min_chunks });
         }
@@ -708,18 +719,12 @@ impl OptimizationConfig {
         };
 
         match config {
-            CssChunkingConfig::Boolean(false)
-            | CssChunkingConfig::Mode(CssChunkingMode::Strict) => {
-                anyhow::bail!(
-                    "`optimization.cssChunking: false` and `\"strict\"` are not supported by \
-                     utoopack"
-                )
+            CssChunkingConfig::Boolean(false) => {
+                anyhow::bail!("`optimization.cssChunking: false` is not supported by utoopack")
             }
-            CssChunkingConfig::Object(CssChunkingObject::Strict) => {
-                anyhow::bail!(
-                    "`optimization.cssChunking: {{ type: \"strict\" }}` is not supported by \
-                     utoopack"
-                )
+            CssChunkingConfig::Mode(CssChunkingMode::Strict)
+            | CssChunkingConfig::Object(CssChunkingObject::Strict) => {
+                Ok(StyleGroupsAlgorithm::Strict)
             }
             CssChunkingConfig::Boolean(true)
             | CssChunkingConfig::Mode(CssChunkingMode::Loose)
@@ -1352,7 +1357,7 @@ pub struct SplitChunksConfig {
 }
 
 impl SplitChunksConfig {
-    fn common_css_min_chunks(&self) -> Option<usize> {
+    fn initial_common_min_chunks(&self) -> Option<usize> {
         let common = self.cache_groups.as_ref()?.get("common")?;
         // A group-level override alone is common in framework defaults.
         if self.chunks.as_deref() != Some("initial")
@@ -2396,7 +2401,34 @@ mod tests {
     }
 
     #[test]
-    fn group_only_initial_rule_preserves_default_css_grouping() {
+    fn explicit_strict_css_takes_precedence_over_the_common_rule() {
+        for mode in [
+            serde_json::json!("strict"),
+            serde_json::json!({"type": "strict"}),
+        ] {
+            let config: OptimizationConfig = serde_json::from_value(serde_json::json!({
+                "cssChunking": mode,
+                "splitChunks": {
+                    "chunks": "initial",
+                    "cacheGroups": { "common": { "name": "common", "minChunks": 3 } }
+                }
+            }))
+            .unwrap();
+            assert_eq!(
+                config.client_css_chunking_algorithm().unwrap(),
+                StyleGroupsAlgorithm::Strict
+            );
+            assert_eq!(
+                config
+                    .client_js_chunking_config(false)
+                    .shared_entry_min_chunks,
+                Some(3)
+            );
+        }
+    }
+
+    #[test]
+    fn group_only_initial_rule_preserves_default_grouping() {
         let config: OptimizationConfig = serde_json::from_value(serde_json::json!({
             "splitChunks": {
                 "chunks": "all",
@@ -2406,6 +2438,12 @@ mod tests {
             }
         }))
         .unwrap();
+        assert_eq!(
+            config
+                .client_js_chunking_config(true)
+                .shared_entry_min_chunks,
+            None
+        );
         assert_eq!(
             config.client_css_chunking_algorithm().unwrap(),
             StyleGroupsAlgorithm::Default

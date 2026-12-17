@@ -13,6 +13,7 @@ describe("native bundle analyzer", () => {
   it.each([
     "single",
     "mpa",
+    "shared-entry-js",
     "html",
     "node",
     "mixed",

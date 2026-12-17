@@ -292,7 +292,7 @@
           "featureLevel2": "`splitChunks`",
           "featureStatus": "🟠",
           "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. Webpack CSS grouping requires `splitChunks.chunks` set to `\"initial\"` and a matching `cacheGroups.common`."
+          "remarks": "Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. An explicit `splitChunks.chunks: \"initial\"` with a matching `cacheGroups.common` preserves CSS order and limits JS duplication."
         },
         {
           "featureLevel2": "`modularizeImports`",
@@ -322,7 +322,7 @@
           "featureLevel2": "`cssChunking`",
           "featureStatus": "✅",
           "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Production CSS grouping with `true`, `loose` or `graph`; graph supports `requestCost` and `weightDistribution`. `false` and `strict` are unsupported"
+          "remarks": "Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported."
         },
         {
           "featureLevel2": "`inferModuleSideEffects`",
