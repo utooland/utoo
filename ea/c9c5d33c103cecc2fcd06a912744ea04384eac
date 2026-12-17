@@ -63,6 +63,20 @@ packages/pack/src/__test__/styleOrder.test.ts
   s_876d054abaec02::t_a7531b02b6745e 1-35
 packages/pack/src/__test__/styleOrderChild.ts
   s_876d054abaec02::t_39343754bf0d5c 1-158
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/2qujog_cxyzgn.css
+  s_876d054abaec02::t_c3062637c10864 1-5
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/1e5kkptyosh-2.css
+  s_876d054abaec02::t_c3062637c10864 1-4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/2pd1eeib998th.css
+  s_876d054abaec02::t_c3062637c10864 1-4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/3r1phlrg09vj6.css
+  s_876d054abaec02::t_c3062637c10864 1-4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/0yf51hb3su8n1.css
+  s_876d054abaec02::t_c3062637c10864 1-4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/1dsduunif85j0.css
+  s_876d054abaec02::t_c3062637c10864 1-4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/0l85bzz0fxeuz.css
+  s_876d054abaec02::t_c3062637c10864 1-4
 ---
 {
   "schema_version": "authorship/3.0.0",
@@ -107,7 +121,9 @@ packages/pack/src/__test__/styleOrderChild.ts
     "t_0418885dc6c03d": 2,
     "t_84747dc90b8093": 2,
     "t_8a435e2908735b": 2,
+    "t_c3062637c10864": 51,
     "t_e5015db04f3bdf": 48,
-    "t_e8871a72f472da": 2
+    "t_e8871a72f472da": 2,
+    "t_f0d6d508db302f": 2
   }
 }
