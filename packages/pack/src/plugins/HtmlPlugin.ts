@@ -3,6 +3,24 @@ import fs from "fs";
 import path from "path";
 import { HtmlConfig } from "../config/types";
 
+// Only retain readers while their filesystem work is in flight. A libuv read
+// may otherwise observe a document between truncation and the synchronous write.
+type DevHtmlRead = { file: string; replacement?: string };
+const pendingReads = new Set<DevHtmlRead>();
+
+export async function readDevHtml(file: string) {
+  const read: DevHtmlRead = { file: path.resolve(file) };
+  pendingReads.add(read);
+  try {
+    const body = await fs.promises.readFile(file);
+    return read.replacement === undefined
+      ? body
+      : Buffer.from(read.replacement);
+  } finally {
+    pendingReads.delete(read);
+  }
+}
+
 function normalizeHtmlPublicPath(globalPublicPath: string | undefined): string {
   return globalPublicPath === "runtime" || globalPublicPath === "auto"
     ? ""
@@ -125,6 +143,13 @@ export class HtmlPlugin {
     const filename = this.config.filename || "index.html";
     const finalOutputDir = this.config.output?.path ?? outputDir;
     fs.mkdirSync(finalOutputDir, { recursive: true });
-    fs.writeFileSync(path.join(finalOutputDir, filename), finalHtml);
+    const file = path.join(finalOutputDir, filename);
+    fs.writeFileSync(file, finalHtml);
+    if (pendingReads.size) {
+      const written = path.resolve(file);
+      for (const read of pendingReads) {
+        if (read.file === written) read.replacement = finalHtml;
+      }
+    }
   }
 }

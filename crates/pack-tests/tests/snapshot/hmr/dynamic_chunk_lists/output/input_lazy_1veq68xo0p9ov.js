@@ -5,5 +5,7 @@ __turbopack_context__.s([
     "value",
     ()=>value
 ]);
-const value = "lazy";
+var __TURBOPACK__imported__module__$5b$project$5d2f$hmr$2f$dynamic_chunk_lists$2f$input$2f$shared$2e$js__$5b$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/hmr/dynamic_chunk_lists/input/shared.js [client] (ecmascript)");
+;
+const value = "lazy:" + __TURBOPACK__imported__module__$5b$project$5d2f$hmr$2f$dynamic_chunk_lists$2f$input$2f$shared$2e$js__$5b$client$5d$__$28$ecmascript$29$__["shared"];
 })]);

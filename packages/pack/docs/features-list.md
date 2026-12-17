@@ -83,11 +83,12 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `webpackIgnore` | ✅ | [Ignore-comment snapshot](../../../crates/pack-tests/tests/snapshot/ignore_comments) | Supported for `import()`, `require()` and URL references |
 | SWC Transform Plugin | `swcPlugins` | ✅ | [SWC ECMAScript Plugins](https://swc.rs/docs/plugin/ecmascript/getting-started) | Custom SWC ECMAScript transform plugins |
 | Module Federation |  | ❓ |  | No built-in Module Federation integration |
-| HMR |  | ✅ |  | React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and opt-in `devServer.dynamicHmrChunkLists` |
+| HMR |  | ✅ |  | React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and configurable `devServer.dynamicHmrChunkLists` |
 | Dev Server | HTTP / HTTPS / proxy | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Configurable port/host, HTTPS and HTTP proxy rules with path rewriting |
 |  | `browserToTerminal` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Forward browser console output with `devServer.browserToTerminal`: `"error"`, `"warn"` or `true`; disabled by default |
 |  | Dependency watching | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Watch selected node_modules packages with `watch.nodeModulesRegexes` or negated `watch.ignored` patterns |
-|  | `lazyDynamicImports` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Compile client `import()` targets on first browser request in development; disabled by default. Pair with HMR and `dynamicHmrChunkLists` |
+|  | `shareAsyncChunks` | ✅ | [Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development) | Share JavaScript across dynamic imports by default in development |
+|  | `lazyDynamicImports` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Compile client `import()` targets on first request in development. Off by default. Enables dynamic chunk lists with HMR unless overridden |
 | Webpack partially compatible mode |  | ✅ | [Webpack compat example](https://github.com/utooland/utoo/tree/next/examples/webpack-compat) | Subset of Webpack configuration, loader and plugin APIs for migration; unsupported options may be ignored or warned about |
 | Node Polyfill | `nodePolyfill` | ✅ | [Webpack Node Polyfill Plugin](https://github.com/Richienb/node-polyfill-webpack-plugin) | Opt-in Node.js built-in polyfills for browser builds; disabled by default |
 | CSR |  | ✅ |  |  |

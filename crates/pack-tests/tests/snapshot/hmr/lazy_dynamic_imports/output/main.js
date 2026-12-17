@@ -2179,21 +2179,21 @@ const DUMMY_REFRESH_CONTEXT = {
         disposedModules
     };
 }
-function applyUpdate(update) {
+function applyUpdate(chunkListPath, update) {
     switch(update.type){
         case 'ChunkListUpdate':
-            applyChunkListUpdate(update);
+            applyChunkListUpdate(chunkListPath, update);
             break;
         default:
             invariant(update, (update)=>`Unknown update type: ${update.type}`);
     }
 }
-function applyChunkListUpdate(update) {
+function applyChunkListUpdate(chunkListPath, update) {
     if (update.merged != null) {
         for (const merged of update.merged){
             switch(merged.type){
                 case 'EcmascriptMergedUpdate':
-                    applyEcmascriptMergedUpdate(merged);
+                    applyEcmascriptMergedUpdate(chunkListPath, merged);
                     break;
                 default:
                     invariant(merged, (merged)=>`Unknown merged type: ${merged.type}`);
@@ -2222,17 +2222,56 @@ function applyChunkListUpdate(update) {
         }
     }
 }
-function applyEcmascriptMergedUpdate(update) {
+// The same edit can arrive in separate messages from different chunk lists.
+// Compare the active factory's code, since each chunk can give it a different URL.
+const hotFactorySources = new WeakMap();
+function applyEcmascriptMergedUpdate(chunkListPath, update) {
     // Browser-specific chunk management phase
     const { entries = {}, chunks = {} } = update;
     const { added, modified, chunksAdded, chunksDeleted } = computeChangedModules(entries, chunks, chunkModulesMap);
+    // A deleted chunk left this list. Other loaded lists can still use it.
+    // Partial updates, in contrast, change the contents of the chunk itself.
+    for (const path of chunksAdded.keys()){
+        if (chunks[path].type === 'added') addChunkToList(chunkListPath, path);
+    }
+    for (const path of chunksDeleted.keys()){
+        if (chunks[path].type === 'deleted') {
+            if (!removeChunkFromList(chunkListPath, path)) {
+                chunksDeleted.delete(path);
+            }
+        }
+    }
+    for (const id of Object.keys(entries)){
+        const entry = entries[id];
+        const factory = moduleFactories.get(id);
+        if (entry.fallback != null) {
+            // The entry list includes unvisited routes. When an import starts using
+            // one of their chunks, install missing factories without invalidating
+            // any modules already running. Record moves before deleting old owners.
+            addModuleToChunk(id, entry.fallback);
+            modified.delete(id);
+            if (factory) added.delete(id);
+            else added.set(id, entry);
+        } else if (added.has(id) && moduleCache.has(id)) {
+            // Another list already runs this module. Only its edit can invalidate
+            // the instance. Replacing the factory here would mask that edit.
+            added.delete(id);
+        } else if (factory && hotFactorySources.get(factory) === entry.code) {
+            added.delete(id);
+            modified.delete(id);
+        }
+    }
     const { disposedModules } = updateChunksPhase(chunksAdded, chunksDeleted);
     // Use shared HMR update implementation
     applyEcmascriptMergedUpdateShared({
         added,
         modified,
         disposedModules,
-        evalModuleEntry: _eval,
+        evalModuleEntry (entry) {
+            const factory = _eval(entry);
+            hotFactorySources.set(factory, entry.code);
+            return factory;
+        },
         instantiateModule,
         applyModuleFactoryName,
         autoAcceptRootModules: false
@@ -2242,8 +2281,7 @@ function handleApply(chunkListPath, update) {
     switch(update.type){
         case 'partial':
             {
-                // This indicates that the update is can be applied to the current state of the application.
-                applyUpdate(update.instruction);
+                applyUpdate(chunkListPath, update.instruction);
                 break;
             }
         case 'restart':
@@ -2275,8 +2313,9 @@ function handleApply(chunkListPath, update) {
  * Removes a module from a chunk.
  * Returns `true` if there are no remaining chunks including this module.
  */ function removeModuleFromChunk(moduleId, chunkPath) {
+    // Multiple lists can report the same partial update.
     const moduleChunks = moduleChunksMap.get(moduleId);
-    moduleChunks.delete(chunkPath);
+    if (!moduleChunks?.delete(chunkPath)) return false;
     const chunkModules = chunkModulesMap.get(chunkPath);
     chunkModules.delete(moduleId);
     const noRemainingModules = chunkModules.size === 0;
@@ -2289,6 +2328,19 @@ function handleApply(chunkListPath, update) {
     }
     return noRemainingChunks;
 }
+function addChunkToList(list, chunk) {
+    chunkListChunksMap.get(list).add(chunk);
+    let lists = chunkChunkListsMap.get(chunk);
+    if (!lists) chunkChunkListsMap.set(chunk, lists = new Set());
+    lists.add(list);
+}
+/** Returns true when the chunk no longer belongs to any loaded list. */ function removeChunkFromList(list, chunk) {
+    chunkListChunksMap.get(list)?.delete(chunk);
+    const lists = chunkChunkListsMap.get(chunk);
+    if (!lists?.delete(list) || lists.size > 0) return false;
+    chunkChunkListsMap.delete(chunk);
+    return true;
+}
 /**
  * Disposes of a chunk list and its corresponding exclusive chunks.
  */ function disposeChunkList(chunkListPath) {
@@ -2296,15 +2348,12 @@ function handleApply(chunkListPath, update) {
     if (chunkPaths == null) {
         return false;
     }
-    chunkListChunksMap.delete(chunkListPath);
     for (const chunkPath of chunkPaths){
-        const chunkChunkLists = chunkChunkListsMap.get(chunkPath);
-        chunkChunkLists.delete(chunkListPath);
-        if (chunkChunkLists.size === 0) {
-            chunkChunkListsMap.delete(chunkPath);
+        if (removeChunkFromList(chunkListPath, chunkPath)) {
             disposeChunk(chunkPath);
         }
     }
+    chunkListChunksMap.delete(chunkListPath);
     // We must also dispose of the chunk list's chunk itself to ensure it may
     // be reloaded properly in the future.
     const chunkListUrl = getChunkRelativeUrl(chunkListPath);
@@ -2324,7 +2373,7 @@ function handleApply(chunkListPath, update) {
     if (chunkModules == null) {
         return false;
     }
-    chunkModules.delete(chunkPath);
+    chunkModulesMap.delete(chunkPath);
     for (const moduleId of chunkModules){
         const moduleChunks = moduleChunksMap.get(moduleId);
         moduleChunks.delete(chunkPath);
@@ -2366,6 +2415,15 @@ function handleApply(chunkListPath, update) {
  */ function markChunkListAsRuntime(chunkListPath) {
     runtimeChunkLists.add(chunkListPath);
 }
+// A factory is installed once, but HMR must track every chunk that owns it.
+// Strict-mode factories can be nested at the start of the registration.
+function registerChunkModules(path, factories, offset) {
+    for(let i = offset; i < factories.length; i++){
+        const item = factories[i];
+        if (Array.isArray(item)) registerChunkModules(path, item, 0);
+        else if (typeof item !== 'function') addModuleToChunk(item, path);
+    }
+}
 function registerChunk(registration) {
     // An inlined entry-only registration is a bare params object (no source chunk).
     if (!Array.isArray(registration)) {
@@ -2375,16 +2433,13 @@ function registerChunk(registration) {
     if (SUPPORT_COMPONENT_CHUNKS) {
         markChunkComponentsAvailable(chunk);
     }
-    let runtimeParams;
-    // When bootstrapping we are passed a single runtimeParams object so we can distinguish purely based on length
-    if (registration.length === 2) {
-        runtimeParams = registration[1];
-    } else {
-        let chunkPath = getPathFromScript(chunk);
-        runtimeParams = undefined;
-        installCompressedModuleFactories(registration, /* offset= */ 1, (id)=>addModuleToChunk(id, chunkPath));
+    if (registration.length === 2 && !Array.isArray(registration[1])) {
+        return BACKEND.registerChunk(chunk, registration[1]);
     }
-    return BACKEND.registerChunk(chunk, runtimeParams);
+    const factories = registration;
+    installCompressedModuleFactories(factories, 1);
+    registerChunkModules(getPathFromScript(chunk), factories, 1);
+    return BACKEND.registerChunk(chunk);
 }
 /**
  * Subscribes to chunk list updates from the update server and applies them.
@@ -2399,18 +2454,9 @@ function registerChunk(registration) {
         chunkList.version
     ]);
     // Adding chunks to chunk lists and vice versa.
-    const chunkPaths = new Set(chunkList.chunks.map(getChunkPath));
-    chunkListChunksMap.set(chunkListPath, chunkPaths);
-    for (const chunkPath of chunkPaths){
-        let chunkChunkLists = chunkChunkListsMap.get(chunkPath);
-        if (!chunkChunkLists) {
-            chunkChunkLists = new Set([
-                chunkListPath
-            ]);
-            chunkChunkListsMap.set(chunkPath, chunkChunkLists);
-        } else {
-            chunkChunkLists.add(chunkListPath);
-        }
+    chunkListChunksMap.set(chunkListPath, new Set());
+    for (const chunk of chunkList.chunks){
+        addChunkToList(chunkListPath, getChunkPath(chunk));
     }
     if (chunkList.source === 'entry') {
         markChunkListAsRuntime(chunkListPath);

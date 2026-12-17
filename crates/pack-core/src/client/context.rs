@@ -814,14 +814,26 @@ pub async fn get_client_chunking_context(
             .dynamic_chunk_content_loading(true);
 
         let dev_server = config.dev_server().await?;
-        if matches!(runtime_type, RuntimeType::Development)
-            && dev_server.hot.unwrap_or_default()
-            && dev_server.dynamic_hmr_chunk_lists.unwrap_or_default()
-        {
+        let lazy = dev_server.lazy_dynamic_imports.unwrap_or_default();
+        if matches!(runtime_type, RuntimeType::Development) && dev_server.dynamic_hmr_enabled() {
             builder = builder.dynamic_hmr_chunk_lists();
         }
-        // A manifest chunk keeps a lazily compiled import's URL stable across activation.
-        builder = builder.manifest_chunks(dev_server.lazy_dynamic_imports.unwrap_or_default());
+        builder = builder.manifest_chunks(lazy);
+        if dev_server.share_async_chunks_enabled() {
+            // Grouping by consumers can trade a larger first route for fewer repeated downloads.
+            builder = builder.dev_chunking_config(
+                Vc::<EcmascriptChunkType>::default().to_resolved().await?,
+                ChunkingConfig {
+                    group_by_direct_imports: true,
+                    min_chunk_size: 10_000,
+                    max_chunk_count_per_group: 60,
+                    max_merge_chunk_size: 100_000,
+                    max_chunk_size: 1_000_000,
+                    request_cost: Some(10_000),
+                    ..Default::default()
+                },
+            );
+        }
     } else {
         let optimization = config.optimization().await?;
         let minify_before_chunking = minify && optimization.minify_before_chunking.unwrap_or(true);

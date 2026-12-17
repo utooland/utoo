@@ -96,6 +96,7 @@ jobs:
             src/__test__/loaderCacheable.test.ts \
             src/__test__/workerContentHash.test.ts \
             src/__test__/serveClientPaths.test.ts \
+            src/__test__/serveLazyHmr.test.ts \
             src/__test__/serveHistoryFallback.test.ts
 
           # Regression coverage for independent PostCSS and loader evaluator graphs sharing one

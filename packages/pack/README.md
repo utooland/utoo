@@ -358,6 +358,34 @@ exceed `optimization.splitChunks.js.maxChunkSize`. The option defaults to
 `false` and has no effect in development, in Node.js or library builds, or
 when `output.entryRootExport` is set.
 
+### Share JavaScript across routes in development
+
+By default, the development server groups JavaScript by the dynamic imports
+that use it. When many routes load the same libraries, this can reduce
+duplicate code, source maps and downloads. A single route can request more
+code or more files, depending on the import graph. Set
+`devServer.shareAsyncChunks` to `false` to restore the previous grouping.
+
+```json
+{
+  "devServer": { "shareAsyncChunks": false }
+}
+```
+
+The development server splits application and vendor code within each group
+of consumers. If a group has more than 60 candidate chunks, the server can
+combine small chunks to reduce requests. Chunks used by three or more
+consumers stay separate from chunks with different consumers. The request
+count can still exceed 60. CSS and production builds keep their existing
+splitting rules.
+
+Chunk sharing is independent of `devServer.dynamicHmrChunkLists`. With HMR,
+the server normally uses a single update list per entry. Enabling
+`devServer.lazyDynamicImports` switches to registering lists as chunks load.
+This keeps lazy routes up to date and can add a request per import group.
+Set `dynamicHmrChunkLists` explicitly to override that choice. Forcing a
+single list during lazy compilation can cause page reloads as routes activate.
+
 ### Group dynamic imports
 
 In browser applications, literal dynamic imports with the same group name

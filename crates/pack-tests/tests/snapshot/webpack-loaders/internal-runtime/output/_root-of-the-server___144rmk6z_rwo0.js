@@ -1046,10 +1046,21 @@ function mergeChunkListEcmascriptMergedUpdates(mergedA, mergedB) {
     };
 }
 function mergeEcmascriptChunkEntries(entriesA, entriesB) {
-    return {
-        ...entriesA,
-        ...entriesB
+    const entries = {
+        ...entriesA
     };
+    if (entriesB) {
+        for (const id of Object.keys(entriesB)){
+            const entry = entriesB[id];
+            // A later fallback must not turn a pending edit into a no-op.
+            const previous = entries[id];
+            if (entry.fallback != null && previous && previous.fallback == null) {
+                continue;
+            }
+            entries[id] = entry;
+        }
+    }
+    return entries;
 }
 function mergeEcmascriptChunksUpdates(chunksA, chunksB) {
     if (chunksA == null) {

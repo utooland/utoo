@@ -24,17 +24,17 @@ pub struct HmrSubscriptionState {
 pub async fn hmr_subscription_state_operation(
     container: ResolvedVc<ProjectContainer>,
     identifier: RcStr,
-    session: TransientInstance<()>,
-    expected_version: Option<RcStr>,
+    session: TransientInstance<Option<RcStr>>,
+    check_expected_version: bool,
 ) -> Result<Vc<HmrSubscriptionState>> {
     let project = container.project().to_resolved().await?;
     let state = project
-        .hmr_version_state(identifier, session)
+        .hmr_version_state(identifier, session.clone())
         .to_resolved()
         .await?;
-    let version_mismatch = match expected_version {
-        Some(expected) => state.get().id().owned().await? != expected,
-        None => false,
+    let version_mismatch = match session.as_ref() {
+        Some(expected) if check_expected_version => &*state.get().id().await? != expected,
+        _ => false,
     };
     Ok(HmrSubscriptionState {
         project,
