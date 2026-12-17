@@ -1,0 +1,23 @@
+crates/pack-api/src/app.rs
+  s_876d054abaec02::t_b7359cdb521c92 795-796,798
+crates/pack-core/src/server_reference/server_reference_transition.rs
+  s_876d054abaec02::t_f6ed8a37ca5dd9 67
+packages/pack/src/__test__/nativeAnalyzerChild.ts
+  s_876d054abaec02::t_375aec8c06d532 1345-1355
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5f415c160939bb56ffbef107d800646a8eec94f1",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
