@@ -2028,12 +2028,23 @@ const devContextPrototype = Context.prototype;
 runtimeModules = new Set();
 // Set flag to indicate we use ModuleWithDirection
 createModuleWithDirectionFlag = true;
-function getRefreshBoundaryExports(exports) {
+function unwrapAsyncExports(exports) {
     if (typeof isAsyncModuleExt === 'function' && exports != null && typeof exports === 'object' && isAsyncModuleExt(exports)) {
         return exports[turbopackExports];
     }
     return exports;
 }
+// A facade can outlive its self-accepted locals. Its normal import handles
+// evaluation and top-level await. Getters need the current exports synchronously.
+devContextPrototype.H = function(id, original) {
+    // Reading an old namespace after disposal must not re-create a removed module.
+    if (!this.m.hot.active) return original;
+    if (original === undefined) {
+        // A cycle can read this getter before the facade's import has run.
+        return unwrapAsyncExports(getOrInstantiateModuleFromParent(id, this.m).exports);
+    }
+    return unwrapAsyncExports(getCachedModule(moduleCache, id)?.exports ?? original);
+};
 /**
  * Map from module ID to the chunks that contain this module.
  *
@@ -2115,7 +2126,7 @@ const DUMMY_REFRESH_CONTEXT = {
 /**
  * This is adapted from https://github.com/vercel/next.js/blob/3466862d9dc9c8bb3131712134d38757b918d1c0/packages/react-refresh-utils/internal/ReactRefreshModule.runtime.ts
  */ function registerExportsAndSetupBoundaryForReactRefresh(module, helpers) {
-    const currentExports = getRefreshBoundaryExports(module.exports);
+    const currentExports = unwrapAsyncExports(module.exports);
     const prevExports = module.hot.data.prevExports ?? null;
     helpers.registerExportsForReactRefresh(currentExports, module.id);
     // A module can be accepted automatically based on its exports, e.g. when
@@ -2966,4 +2977,4 @@ chunkListsToRegister.forEach(registerChunkList);
 })();
 
 
-//# sourceMappingURL=turbopack-1s01caq1dau-a.js.map
+//# sourceMappingURL=turbopack-25-5h90_4xg05.js.map
