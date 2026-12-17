@@ -372,7 +372,12 @@ code or more files, depending on the import graph. Set
 }
 ```
 
-CSS and production builds keep their existing splitting rules.
+The development server splits application and vendor code within each group
+of consumers. If a group has more than 60 candidate chunks, the server can
+combine small chunks to reduce requests. Chunks used by three or more
+consumers stay separate from chunks with different consumers. The request
+count can still exceed 60. CSS and production builds keep their existing
+splitting rules.
 
 Chunk sharing is independent of `devServer.dynamicHmrChunkLists`. With HMR,
 the server normally uses a single update list per entry. Enabling

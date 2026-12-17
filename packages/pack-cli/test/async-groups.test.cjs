@@ -331,6 +331,63 @@ test("development shares async chunks by default and supports opting out", async
   }
 });
 
+async function loadSharedItems(t, count) {
+  // Each item is shared by main and its own route. The other route also
+  // uses item 0, giving that small module three distinct consumers.
+  const ids = Array.from({ length: count }, (_, i) => i);
+  const payload = "large-shared-marker".repeat(1500);
+  const sources = {
+    "app.js": `globalThis.main = () => import("./main.js");
+      globalThis.other = () => import("./other.js");
+      globalThis.items = [${ids.map((i) => `() => import("./route-${i}.js")`).join(",")}];`,
+    "main.js": [
+      'export { token } from "./large.js";',
+      ...ids.map(
+        (i) => `export { default as item${i} } from "./item-${i}.js";`,
+      ),
+    ].join("\n"),
+    "large.js": `export const token = { text: "${payload}" };`,
+    "other.js": `export { token } from "./large.js";
+      export { default as item0 } from "./item-0.js";`,
+  };
+  for (const i of ids) {
+    sources[`route-${i}.js`] = `export { default } from "./item-${i}.js";`;
+    sources[`item-${i}.js`] = `export default { id: "tiny-item[${i}]" };`;
+  }
+  const { context, scripts } = await startRuntime(buildDevProject(t, sources));
+  const before = scripts.length;
+  const main = await context.main();
+  const requests = scripts.length - before;
+  const other = await context.other();
+  assert.equal(main.token.text, payload);
+  assert.equal(other.token, main.token);
+  assert.equal(other.item0, main.item0);
+  assert.equal(scripts.filter((code) => code.includes(payload)).length, 1);
+  for (const i of ids) {
+    assert.equal(main[`item${i}`].id, `tiny-item[${i}]`);
+    assert.equal((await context.items[i]()).default, main[`item${i}`]);
+  }
+  // The runtime can cache a single object even when scripts duplicate its code.
+  const copies = ids.map(
+    (i) => scripts.filter((code) => code.includes(`tiny-item[${i}]`)).length,
+  );
+  return { requests, copies };
+}
+
+test("development keeps small shared modules reusable at the request budget", async (t) => {
+  // The 58 items, main and the large shared module make 60 candidates.
+  const { copies } = await loadSharedItems(t, 58);
+  for (const [i, count] of copies.entries()) {
+    assert.equal(count, 1, `copies of item ${i}`);
+  }
+});
+
+test("development merges small chunks under request pressure and keeps large or widely shared code reusable", async (t) => {
+  const { requests, copies } = await loadSharedItems(t, 64);
+  assert.ok(requests < copies.length, "small chunks should merge");
+  assert.equal(copies[0], 1, "the three routes should reuse item 0");
+});
+
 test("development keeps shared route modules together despite many nested imports", async (t) => {
   const ids = Array.from({ length: 48 }, (_, i) => i);
   const imports = ids.map((i) => `() => import("./item-${i}.js")`);

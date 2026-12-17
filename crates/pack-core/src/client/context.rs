@@ -821,11 +821,15 @@ pub async fn get_client_chunking_context(
         builder = builder.manifest_chunks(lazy);
         if dev_server.share_async_chunks_enabled() {
             // Grouping by consumers can trade a larger first route for fewer repeated downloads.
-            builder = builder.chunking_config(
+            builder = builder.dev_chunking_config(
                 Vc::<EcmascriptChunkType>::default().to_resolved().await?,
                 ChunkingConfig {
                     group_by_direct_imports: true,
+                    min_chunk_size: 10_000,
+                    max_chunk_count_per_group: 60,
+                    max_merge_chunk_size: 100_000,
                     max_chunk_size: 1_000_000,
+                    request_cost: Some(10_000),
                     ..Default::default()
                 },
             );
