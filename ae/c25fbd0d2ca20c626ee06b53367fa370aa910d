@@ -1,0 +1,24 @@
+packages/pack/src/__test__/workerContentHashChild.ts
+  s_876d054abaec02::t_3cfb78a1e4d8e3 118-123
+next.js
+  s_876d054abaec02::t_836e84b5a2c2a1 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "aec25fbd0d2ca20c626ee06b53367fa370aa910d",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3cfb78a1e4d8e3": 51
+  }
+}
