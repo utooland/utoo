@@ -1342,6 +1342,17 @@ async function serverScenario(
       );
     const clientShared = sharedMembers(client);
     const serverShared = sharedMembers(server);
+    if (withFunctionEntry) {
+      assert.equal(
+        serverShared.length,
+        1,
+        "Server entry and function should reuse shared.js",
+      );
+      assert.deepEqual(
+        serverShared,
+        sharedMembers(findReport("/src/server-admin.js", "server")),
+      );
+    }
     assert(
       clientShared.length > 0 && serverShared.length > 0,
       "Shared source missing in one environment",
