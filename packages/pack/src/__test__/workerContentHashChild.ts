@@ -115,6 +115,12 @@ async function readOutput(): Promise<Output> {
     TURBOPACK_CHUNK_BASE_PATH = "";
     TURBOPACK_WORKER_CHUNKS: [unknown, (string | { path: string })[]][] = [];
   }
+  // Both constructors use the same resolved entry and loader. Their URL
+  // parameters must still follow the constructor passed at runtime.
+  assert(context.worker instanceof Worker && context.shared instanceof Worker);
+  assert.match(context.worker.url.hash, /^#params=/);
+  assert(context.shared.url.searchParams.has("params"));
+  assert.equal(context.worker.url.pathname, context.shared.url.pathname);
   for (const worker of [context.worker, context.shared]) {
     assert(worker instanceof Worker);
     const scope = new WorkerGlobalScope();
