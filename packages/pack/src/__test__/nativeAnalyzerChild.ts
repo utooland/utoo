@@ -9,6 +9,7 @@ assert(
     [
       "single",
       "mpa",
+      "shared-entry-js",
       "html",
       "node",
       "mixed",
@@ -289,6 +290,162 @@ async function assertExportedReport(
         ),
       })),
     );
+  }
+}
+
+async function sharedEntryJsScenario(
+  analyze: typeof import("../commands/analyze").analyze,
+  build: typeof import("../commands/build").build,
+) {
+  const src = path.join(projectPath, "src");
+  const distPath = path.join(projectPath, "dist");
+  fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(path.join(projectPath, "package.json"), '{"private":true}');
+  const markers = [0, 1, 2, 3].map((bit) => `shared-mark-${bit}-`);
+  for (const [bit, marker] of markers.entries()) {
+    fs.writeFileSync(
+      path.join(src, `shared${bit}.js`),
+      `export const value = "${marker}${String(bit).repeat(1500)}";`,
+    );
+  }
+  // Four overlapping consumer sets. A single common file would leak modules
+  // to pages that do not import them.
+  const uses = (page: number, bit: number) => (page & (1 << bit)) !== 0;
+  const entries = Array.from({ length: 12 }, (_, page) => {
+    const name = `p${page}`;
+    const bits = [...markers.keys()].filter((bit) => uses(page, bit));
+    fs.writeFileSync(
+      path.join(src, `${name}.js`),
+      [
+        ...bits.map(
+          (bit) => `import { value as v${bit} } from "./shared${bit}.js";`,
+        ),
+        `globalThis.${name} = [${bits.map((bit) => `v${bit}`).join(",")}];`,
+      ].join("\n"),
+    );
+    return { name, import: `./src/${name}.js` };
+  });
+
+  delete process.env.ANALYZE;
+  for (const mergeEntryChunks of [true, false]) {
+    let baseline: Record<string, string> | undefined;
+    for (const chunks of [undefined, "all", "initial"]) {
+      const config: ConfigComplete = {
+        mode: "production",
+        entry: entries,
+        output: { path: distPath, clean: true },
+        sourceMaps: false,
+        stats: true,
+        persistentCaching: false,
+        optimization: {
+          sharedRuntime: true,
+          mergeEntryChunks,
+          minify: true,
+          minifyBeforeChunking: false,
+          splitChunks: {
+            js: {
+              minChunkSize: 60000,
+              maxChunkCountPerGroup: 0,
+              maxMergeChunkSize: 30000,
+            },
+            ...(chunks && {
+              chunks,
+              cacheGroups: {
+                common: { name: "common", chunks: "initial", minChunks: 3 },
+              },
+            }),
+          },
+        },
+      };
+      await build({ config, tracing: false }, projectPath, projectPath);
+      const outputs = readFiles(distPath);
+      if (chunks === undefined) baseline = outputs;
+      if (chunks === "all") assert.deepEqual(outputs, baseline);
+      const js = new Map(
+        Object.entries(outputs)
+          .filter(([name]) => name.endsWith(".js"))
+          .map(([name, data]) => [
+            name,
+            Buffer.from(data, "base64").toString(),
+          ]),
+      );
+      const copies = (source: string) =>
+        markers.map((marker) => source.split(marker).length - 1);
+      // One shared runtime, one bootstrap per page and, when separate, its local code.
+      assert.equal(
+        js.size,
+        1 +
+          entries.length * (mergeEntryChunks ? 1 : 2) +
+          (chunks === "initial" ? markers.length : 0),
+      );
+      assert.deepEqual(
+        copies([...js.values()].join("\n")),
+        chunks === "initial" ? [1, 1, 1, 1] : [6, 6, 4, 4],
+      );
+      const stats = JSON.parse(
+        fs.readFileSync(path.join(distPath, "stats.json"), "utf8"),
+      );
+      for (const [page, { name }] of entries.entries()) {
+        const scripts: string[] = stats.entrypoints[name].chunks;
+        assert(scripts.length > 0 && scripts.every((file) => js.has(file)));
+        const source = scripts.map((file) => js.get(file)).join("\n");
+        assert.deepEqual(
+          copies(source),
+          markers.map((_, bit) => Number(uses(page, bit))),
+          `Wrong modules for ${name} with chunks=${chunks}, mergeEntryChunks=${mergeEntryChunks}`,
+        );
+      }
+
+      if (chunks !== "all" && mergeEntryChunks) {
+        const reportPath = path.join(projectPath, "report");
+        const result = await analyze(
+          { config, tracing: false },
+          projectPath,
+          projectPath,
+          { outputPath: reportPath },
+        );
+        assert.deepEqual(readFiles(distPath), outputs);
+        assert.equal(result.entries.length, entries.length);
+        await assertExportedReport(reportPath, result.entries);
+        const duplicates: {
+          module: string;
+          id: string | number;
+          size: number;
+          duplicate_bytes: number;
+          files: string[];
+          entries: string[];
+        }[] = JSON.parse(
+          fs.readFileSync(
+            path.join(reportPath, "data/duplicate-modules.json"),
+            "utf8",
+          ),
+        );
+        if (chunks === "initial") {
+          // A single shared output with many consuming pages is not a duplicate.
+          assert.deepEqual(duplicates, []);
+          continue;
+        }
+        assert.equal(duplicates.length, markers.length);
+        for (const bit of markers.keys()) {
+          const duplicate = duplicates.find((row) =>
+            row.module.includes(`/src/shared${bit}.js`),
+          );
+          assert.ok(duplicate);
+          assert.ok(duplicate.id !== undefined);
+          const consumers = entries
+            .filter((_, page) => uses(page, bit))
+            .map(({ name }) => name)
+            .sort();
+          assert.deepEqual(duplicate.entries, consumers);
+          assert.equal(new Set(duplicate.files).size, consumers.length);
+          assert.ok(duplicate.size >= 1500);
+          assert.equal(
+            duplicate.duplicate_bytes,
+            duplicate.size * (consumers.length - 1),
+          );
+        }
+      }
+    }
   }
 }
 
@@ -1185,6 +1342,17 @@ async function serverScenario(
       );
     const clientShared = sharedMembers(client);
     const serverShared = sharedMembers(server);
+    if (withFunctionEntry) {
+      assert.equal(
+        serverShared.length,
+        1,
+        "Server entry and function should reuse shared.js",
+      );
+      assert.deepEqual(
+        serverShared,
+        sharedMembers(findReport("/src/server-admin.js", "server")),
+      );
+    }
     assert(
       clientShared.length > 0 && serverShared.length > 0,
       "Shared source missing in one environment",
@@ -1228,6 +1396,10 @@ async function main() {
   }
   const { analyze } = await import("../commands/analyze");
   const { build } = await import("../commands/build");
+  if (scenario === "shared-entry-js") {
+    await sharedEntryJsScenario(analyze, build);
+    return;
+  }
   if (scenario === "workers" || scenario === "service-workers") {
     await workerScenario(analyze, build);
     return;

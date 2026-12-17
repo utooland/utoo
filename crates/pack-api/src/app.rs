@@ -792,8 +792,10 @@ impl AppProject {
                 project.execution_context(),
                 project.pack_path().owned().await?,
             );
+            // Share the empty transition options with ServerReferenceTransition so
+            // imports reached from both paths resolve to the same server module.
             Some(Vc::upcast(ModuleAssetContext::new(
-                TransitionOptions::default().cell(),
+                Vc::default(),
                 server_compile_time_info,
                 server_module_options_context,
                 server_resolve_options_context,

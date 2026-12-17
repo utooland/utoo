@@ -36,6 +36,7 @@ describe("initial asset discovery", () => {
               { name: "index.js" },
               { name: "index.js" },
               { name: "index.css" },
+              { name: "shared.css" },
             ],
           },
           admin: {
@@ -56,7 +57,7 @@ describe("initial asset discovery", () => {
 
     expect(getInitialAssetsFromStats(outputDir)).toEqual({
       js: ["runtime.js", "index.js", "admin.js"],
-      css: ["shared.css", "index.css", "admin.css"],
+      css: ["shared.css", "index.css", "shared.css", "admin.css"],
     });
   });
 
@@ -74,6 +75,7 @@ describe("initial asset discovery", () => {
             "static/shared.css",
             "static/app.js",
             "static/app.css",
+            "static/shared.css",
           ],
           serverPaths: [{ path: "server/app.js", contentHash: "app" }],
           config: {},
@@ -97,7 +99,12 @@ describe("initial asset discovery", () => {
       ]),
     ).toEqual({
       js: ["static/runtime.js", "static/app.js", "static/admin.js"],
-      css: ["static/shared.css", "static/app.css", "static/admin.css"],
+      css: [
+        "static/shared.css",
+        "static/app.css",
+        "static/shared.css",
+        "static/admin.css",
+      ],
     });
   });
 });

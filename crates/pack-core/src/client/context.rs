@@ -842,10 +842,7 @@ pub async fn get_client_chunking_context(
         let shared_runtime = *shared_runtime.await?;
 
         let (ecmascript_chunking_config, css_chunking_config) = (
-            split_chunks
-                .and_then(|sc| sc.js)
-                .unwrap_or_default()
-                .chunking_config(minify_before_chunking),
+            optimization.client_js_chunking_config(minify_before_chunking),
             match split_chunks.and_then(|sc| sc.css.as_ref()) {
                 None => ChunkingConfig {
                     max_merge_chunk_size: 100_000,

@@ -7,7 +7,6 @@ use turbopack_ecmascript::chunk::EcmascriptChunkPlaceable;
 use turbopack_resolve::resolve_options_context::ResolveOptionsContext;
 
 use turbopack::module_options::ModuleOptionsContext;
-use turbopack::transition::TransitionOptions;
 
 use super::server_reference_module::ServerReferenceModule;
 
@@ -65,7 +64,7 @@ impl Transition for ServerReferenceTransition {
         // Use empty transitions — the server context should NOT inherit the
         // client's "server-reference" transition to avoid infinite recursion
         Ok(ModuleAssetContext::new(
-            TransitionOptions::default().cell(),
+            Vc::default(),
             *this.server_compile_time_info,
             *this.server_module_options_context,
             *this.server_resolve_options_context,

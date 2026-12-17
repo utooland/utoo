@@ -203,6 +203,14 @@ not an exact HTTP transfer size. External files are measured as stored on disk,
 without bundle minification or tree shaking. Analysis itself has additional CPU
 and memory cost for source maps, dependency tracing, graph traversal and compression.
 
+In the Client view, **Duplicate JS** lists identical module factories across
+multiple browser entries and distinct files, including lazy chunks and code
+embedded by `mergeEntryChunks`. It counts a shared file once regardless of
+how many pages reference it. The report writes `data/duplicate-modules.json`
+alongside the binary data. `duplicate_bytes` estimates uncompressed factory
+bytes beyond the first copy, before whole-chunk minification and compression.
+This file is separate from the versioned JSON Lines export.
+
 The UI and binary data format reuse the pinned Next.js/Turbopack analyzer; see
 [`pack-analyzer`](../pack-analyzer/README.md) for source-build details.
 
@@ -281,21 +289,38 @@ Package key order determines which matching entry wins. An explicit
 this condition. Other custom condition names are not forwarded. Native
 Utoopack builds and Node.js resolution keep their existing defaults.
 
-Production browser builds reuse Webpack's `optimization.splitChunks.cacheGroups.common`
-only when `optimization.splitChunks.chunks` is `"initial"`. A group-level
-`chunks: "initial"` alone preserves the default CSS behavior. The group must
-be named `common`, have no module filter, select initial chunks and set or
-inherit `minChunks` of at least two. Styles used by enough entries
-go into one shared stylesheet. Each participating entry loads it before its
-remaining CSS. This can change cascade order and include styles used by other
-pages. When every participating entry starts its remaining CSS with the same
-styles, the bundler can append that prefix to the shared file in order.
-Entries with external `@import` rules in the remainder keep the original
-split. Lazy imports still load only the styles they need.
+### Sharing initial JS and CSS across pages
 
-Explicit `optimization.cssChunking` takes precedence. This mapping covers CSS
-grouping only. It does not apply Webpack's vendor or size rules, or use the
-native CSS merge size limit to split the two initial stylesheets.
+In production browser builds, Utoopack recognizes an explicit Webpack
+`optimization.splitChunks.chunks: "initial"` with an unfiltered
+`cacheGroups.common` named `common`. The group must also select initial
+chunks and set or inherit `minChunks` of at least two. A group-level
+`chunks: "initial"` under `chunks: "all"` keeps the default behavior.
+
+- **CSS** follows each entry's import order. Adjacent styles can share a file
+  when the same pages use them consecutively in the same order. When a page
+  would need more than nine runs, it keeps up to four shared runs with
+  the highest estimated savings. The rest stay in their original positions
+  in page-local files. External
+  `@import` rules can require additional files. Two pages can load the same
+  shared files in different orders without loading each other's styles.
+  Explicit `optimization.cssChunking` takes precedence for CSS. Use
+  `"strict"` or `{ type: "strict" }` to preserve consecutive groups across
+  initial and lazy imports without the four-run limit.
+- **JS** can keep up to four additional small shared chunks per entry when
+  merging would duplicate at least 1 KiB of estimated factory code across
+  entries. Larger savings take priority, subject to the configured chunk
+  count target. This applies only to static entry groups. Async and worker
+  groups retain their normal splitting rules.
+
+These heuristics trade a few additional requests for less duplication. Some
+modules can still appear in multiple files. Webpack vendor and size rules
+are outside this mapping. `optimization.mergeEntryChunks` runs afterwards
+and can still fold page-local JavaScript into the bootstrap.
+
+Browser runtimes include native `import()` support when a reachable ESM
+external requires it. If a browser target lacks that syntax, the build warns.
+Bundle that dependency or provide a compatible global external for old browsers.
 
 > [!NOTE]
 > Not all Webpack features and plugins are supported. Check the [Features List](./docs/features-list.md) for details on supported configuration options.
