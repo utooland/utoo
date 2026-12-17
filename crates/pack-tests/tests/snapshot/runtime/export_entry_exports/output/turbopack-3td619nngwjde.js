@@ -637,11 +637,11 @@ contextPrototype.f = moduleContextFactory;
 // Load the CompressedModuleFactories of a chunk into the `moduleFactories` Map.
 // The flat format alternates one or more module IDs with their factory function.
 // Strict factories can be prepended as a nested array.
-function installCompressedModuleFactories(chunkModules, offset, registerModuleId) {
+function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
     let i = offset;
     const strictFactories = chunkModules[i];
     if (Array.isArray(strictFactories)) {
-        installCompressedModuleFactories(strictFactories, 0, registerModuleId);
+        installCompressedModuleFactories(strictFactories, 0, newModuleId);
         i++;
     }
     while(i < chunkModules.length){
@@ -679,9 +679,8 @@ function installCompressedModuleFactories(chunkModules, offset, registerModuleId
                     didInstallFactory = true;
                 }
                 moduleFactories.set(id, factoryToInstall);
+                newModuleId?.(id);
             }
-            // HMR tracks all chunks containing an ID, even when they share one factory.
-            registerModuleId?.(id);
         }
         i = end + 1;
     }
@@ -1608,4 +1607,4 @@ return globalThis["utooChunk_export_entry_exports"].getEntryExports(__entryRegis
 }));
 
 
-//# sourceMappingURL=turbopack-3j5f16mka_he-.js.map
+//# sourceMappingURL=turbopack-3td619nngwjde.js.map

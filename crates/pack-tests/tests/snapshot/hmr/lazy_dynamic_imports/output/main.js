@@ -600,11 +600,11 @@ contextPrototype.f = moduleContextFactory;
 // Load the CompressedModuleFactories of a chunk into the `moduleFactories` Map.
 // The flat format alternates one or more module IDs with their factory function.
 // Strict factories can be prepended as a nested array.
-function installCompressedModuleFactories(chunkModules, offset, registerModuleId) {
+function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
     let i = offset;
     const strictFactories = chunkModules[i];
     if (Array.isArray(strictFactories)) {
-        installCompressedModuleFactories(strictFactories, 0, registerModuleId);
+        installCompressedModuleFactories(strictFactories, 0, newModuleId);
         i++;
     }
     while(i < chunkModules.length){
@@ -642,9 +642,8 @@ function installCompressedModuleFactories(chunkModules, offset, registerModuleId
                     didInstallFactory = true;
                 }
                 moduleFactories.set(id, factoryToInstall);
+                newModuleId?.(id);
             }
-            // HMR tracks all chunks containing an ID, even when they share one factory.
-            registerModuleId?.(id);
         }
         i = end + 1;
     }
@@ -2253,6 +2252,10 @@ function applyEcmascriptMergedUpdate(chunkListPath, update) {
             modified.delete(id);
             if (factory) added.delete(id);
             else added.set(id, entry);
+        } else if (added.has(id) && moduleCache.has(id)) {
+            // Another list already runs this module. Only its edit can invalidate
+            // the instance. Replacing the factory here would mask that edit.
+            added.delete(id);
         } else if (factory && hotFactorySources.get(factory) === entry.code) {
             added.delete(id);
             modified.delete(id);
@@ -2412,6 +2415,15 @@ function addChunkToList(list, chunk) {
  */ function markChunkListAsRuntime(chunkListPath) {
     runtimeChunkLists.add(chunkListPath);
 }
+// A factory is installed once, but HMR must track every chunk that owns it.
+// Strict-mode factories can be nested at the start of the registration.
+function registerChunkModules(path, factories, offset) {
+    for(let i = offset; i < factories.length; i++){
+        const item = factories[i];
+        if (Array.isArray(item)) registerChunkModules(path, item, 0);
+        else if (typeof item !== 'function') addModuleToChunk(item, path);
+    }
+}
 function registerChunk(registration) {
     // An inlined entry-only registration is a bare params object (no source chunk).
     if (!Array.isArray(registration)) {
@@ -2421,16 +2433,13 @@ function registerChunk(registration) {
     if (SUPPORT_COMPONENT_CHUNKS) {
         markChunkComponentsAvailable(chunk);
     }
-    let runtimeParams;
-    // When bootstrapping we are passed a single runtimeParams object so we can distinguish purely based on length
-    if (registration.length === 2) {
-        runtimeParams = registration[1];
-    } else {
-        let chunkPath = getPathFromScript(chunk);
-        runtimeParams = undefined;
-        installCompressedModuleFactories(registration, /* offset= */ 1, (id)=>addModuleToChunk(id, chunkPath));
+    if (registration.length === 2 && !Array.isArray(registration[1])) {
+        return BACKEND.registerChunk(chunk, registration[1]);
     }
-    return BACKEND.registerChunk(chunk, runtimeParams);
+    const factories = registration;
+    installCompressedModuleFactories(factories, 1);
+    registerChunkModules(getPathFromScript(chunk), factories, 1);
+    return BACKEND.registerChunk(chunk);
 }
 /**
  * Subscribes to chunk list updates from the update server and applies them.

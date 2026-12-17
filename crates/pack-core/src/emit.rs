@@ -18,25 +18,6 @@ pub async fn emit_assets(
     node_root: FileSystemPath,
     client_relative_path: FileSystemPath,
     client_output_path: FileSystemPath,
-) -> Result<()> {
-    emit_assets_with_options(
-        assets,
-        node_root,
-        client_relative_path,
-        client_output_path,
-        false,
-    )
-    .as_side_effect()
-    .await?;
-    Ok(())
-}
-
-#[turbo_tasks::function]
-pub async fn emit_assets_with_options(
-    assets: Vc<ExpandedOutputAssets>,
-    node_root: FileSystemPath,
-    client_relative_path: FileSystemPath,
-    client_output_path: FileSystemPath,
     lazy_dynamic_imports: bool,
 ) -> Result<()> {
     let _: Vec<Vc<()>> = assets

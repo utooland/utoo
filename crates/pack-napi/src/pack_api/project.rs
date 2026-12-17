@@ -883,7 +883,6 @@ pub fn project_hmr_events(
         &func,
         {
             let outer_identifier = identifier.clone();
-            let session = session.clone();
             move || {
                 let identifier: RcStr = outer_identifier.clone();
                 let session = session.clone();
@@ -923,7 +922,7 @@ pub fn project_hmr_events(
                         }
                     }
                     Ok((
-                        Some(update.clone()),
+                        update.clone(),
                         issues.clone(),
                         subscription.version_mismatch,
                     ))
@@ -946,19 +945,16 @@ pub fn project_hmr_events(
                 path: identifier.clone(),
                 headers: None,
             };
-            let update = match update.as_deref() {
-                _ if version_mismatch => {
-                    ClientUpdateInstruction::restart(&identifier, &update_issues)
-                }
-                None | Some(Update::Missing) | Some(Update::Total(_)) => {
-                    ClientUpdateInstruction::restart(&identifier, &update_issues)
-                }
-                Some(Update::Partial(update)) => ClientUpdateInstruction::partial(
+            let update = match &*update {
+                Update::Partial(update) if !version_mismatch => ClientUpdateInstruction::partial(
                     &identifier,
                     &update.instruction,
                     &update_issues,
                 ),
-                Some(Update::None) => ClientUpdateInstruction::issues(&identifier, &update_issues),
+                Update::None if !version_mismatch => {
+                    ClientUpdateInstruction::issues(&identifier, &update_issues)
+                }
+                _ => ClientUpdateInstruction::restart(&identifier, &update_issues),
             };
 
             Ok(TurbopackResult {

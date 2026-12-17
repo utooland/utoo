@@ -1689,9 +1689,15 @@ impl Project {
             } else {
                 let all_output_assets = all_output_assets_op.connect();
 
-                let _ = emit_assets(all_output_assets, output_root, client_root, client_output)
-                    .resolve()
-                    .await?;
+                emit_assets(
+                    all_output_assets,
+                    output_root,
+                    client_root,
+                    client_output,
+                    false,
+                )
+                .as_side_effect()
+                .await?;
 
                 Ok(())
             }

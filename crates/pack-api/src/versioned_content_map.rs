@@ -1,8 +1,8 @@
 use anyhow::{Result, bail};
 use bincode::{Decode, Encode};
-use pack_core::emit::emit_assets_with_options;
+use pack_core::emit_assets;
 use parking_lot::Mutex;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
     Completion, NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State,
@@ -211,35 +211,35 @@ impl VersionedContentMap {
             Vec::new()
         };
 
+        let path_to_asset = entries
+            .iter()
+            .flatten()
+            .cloned()
+            .collect::<FxHashMap<_, _>>();
         self.map_path_to_op.update_conditionally(|map| {
             let mut changed = false;
-
-            // get current map's keys, subtract keys that don't exist in operation
-            let mut stale_assets = map.0.keys().cloned().collect::<FxHashSet<_>>();
-
-            for (k, _) in entries.iter().flatten() {
-                let res = map
+            let mut stale_assets = Vec::new();
+            map.0.retain(|path, owners| {
+                if path_to_asset.contains_key(path) || !owners.0.swap_remove(&assets_operation) {
+                    return true;
+                }
+                changed = true;
+                if !owners.0.is_empty() {
+                    return true;
+                }
+                if options.remember_chunk_lists {
+                    stale_assets.push(path.clone());
+                }
+                false
+            });
+            for path in path_to_asset.keys() {
+                changed |= map
                     .0
-                    .entry(k.clone())
+                    .entry(path.clone())
                     .or_default()
                     .0
                     .insert(assets_operation);
-                stale_assets.remove(k);
-                changed = changed || res;
             }
-
-            stale_assets.retain(|path| {
-                let owners = &mut map.0.get_mut(path).unwrap().0;
-                if !owners.swap_remove(&assets_operation) {
-                    return false;
-                }
-                changed = true;
-                if !owners.is_empty() {
-                    return false;
-                }
-                map.0.remove(path);
-                true
-            });
 
             // Serialize version registration and eviction with ownership changes.
             // Another operation can publish the same path while this one drops it.
@@ -260,7 +260,7 @@ impl VersionedContentMap {
         });
 
         // Make sure all written client assets are up-to-date
-        emit_assets_with_options(
+        emit_assets(
             assets_operation.connect(),
             node_root,
             client_relative_path,
@@ -269,11 +269,10 @@ impl VersionedContentMap {
         )
         .as_side_effect()
         .await?;
-        let map_entry = Vc::cell(Some(MapEntry {
+        Ok(Vc::cell(Some(MapEntry {
             assets_operation,
-            path_to_asset: entries.iter().flatten().cloned().collect(),
-        }));
-        Ok(map_entry)
+            path_to_asset,
+        })))
     }
 
     #[turbo_tasks::function]

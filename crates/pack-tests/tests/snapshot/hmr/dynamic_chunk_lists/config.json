@@ -10,7 +10,6 @@
     "sourceMaps": false,
     "devServer": {
       "hot": true,
-      "shareAsyncChunks": true,
       "dynamicHmrChunkLists": true
     },
     "optimization": {

@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["23ws0xf_lf0mv.js"],"runtimeModuleIds":[48]}
+    {"otherChunks":["1x3xekt-h3qeh.js"],"runtimeModuleIds":[4]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];
@@ -10,10 +10,10 @@ if (chunksToRegister === undefined) {
     return;
 }
 
-var CHUNK_BASE_PATH = "__RUNTIME_PUBLIC_PATH__";
+var CHUNK_BASE_PATH = "https://cdn.example.com/assets/";
 var WORKER_BASE_PATH = null;
 var RELATIVE_ROOT_PATH = "/ROOT";
-var RUNTIME_PUBLIC_PATH = "__RUNTIME_PUBLIC_PATH__";
+var RUNTIME_PUBLIC_PATH = "https://cdn.example.com/assets/";
 const SUPPORT_COMPONENT_CHUNKS = false;
 var ASSET_SUFFIX = "";
 var CROSS_ORIGIN = null;
@@ -596,11 +596,11 @@ contextPrototype.f = moduleContextFactory;
 // Load the CompressedModuleFactories of a chunk into the `moduleFactories` Map.
 // The flat format alternates one or more module IDs with their factory function.
 // Strict factories can be prepended as a nested array.
-function installCompressedModuleFactories(chunkModules, offset, registerModuleId) {
+function installCompressedModuleFactories(chunkModules, offset, newModuleId) {
     let i = offset;
     const strictFactories = chunkModules[i];
     if (Array.isArray(strictFactories)) {
-        installCompressedModuleFactories(strictFactories, 0, registerModuleId);
+        installCompressedModuleFactories(strictFactories, 0, newModuleId);
         i++;
     }
     while(i < chunkModules.length){
@@ -638,9 +638,8 @@ function installCompressedModuleFactories(chunkModules, offset, registerModuleId
                     didInstallFactory = true;
                 }
                 moduleFactories.set(id, factoryToInstall);
+                newModuleId?.(id);
             }
-            // HMR tracks all chunks containing an ID, even when they share one factory.
-            registerModuleId?.(id);
         }
         i = end + 1;
     }
@@ -1551,4 +1550,4 @@ chunksToRegister.forEach(registerChunk);
 })();
 
 
-//# sourceMappingURL=turbopack-1crrfglbb94yp.js.map
+//# sourceMappingURL=turbopack-2wtkeuv483632.js.map

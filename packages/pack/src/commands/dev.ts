@@ -103,11 +103,10 @@ function serveDevFile(
   options: Parameters<typeof serveStatic>[0],
   lazyDynamicImports = false,
 ): MiddlewareHandler {
-  const files = new WeakMap<Context, string>();
   const serve = serveStatic({
     ...options,
-    onFound(file, context) {
-      files.set(context, file);
+    onFound(file, context: Context) {
+      if (context.req.method === "HEAD") context.set("devFile", file);
       return options?.onFound?.(file, context);
     },
   });
@@ -138,7 +137,7 @@ function serveDevFile(
       },
     );
     const response = await serve(head, next);
-    const file = files.get(head);
+    const file = head.get("devFile");
     if (!file || response?.status !== 200) return response;
 
     const headers = new Headers(response.headers);

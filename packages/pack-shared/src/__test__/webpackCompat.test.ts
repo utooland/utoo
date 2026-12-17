@@ -2,20 +2,18 @@ import { describe, expect, it } from "vitest";
 import { compatOptionsFromWebpack } from "../webpackCompat";
 
 describe("webpack dev server", () => {
-  it.each([true, false, undefined])(
-    "preserves shareAsyncChunks=%s",
-    (shareAsyncChunks) => {
-      const { config } = compatOptionsFromWebpack({
-        webpackMode: true,
-        devServer: { hot: true, shareAsyncChunks, dynamicHmrChunkLists: false },
-      });
-      expect(config.devServer).toEqual({
-        hot: true,
-        shareAsyncChunks,
-        dynamicHmrChunkLists: false,
-      });
-    },
-  );
+  it.each([
+    { shareAsyncChunks: true, lazyDynamicImports: false },
+    { shareAsyncChunks: false, lazyDynamicImports: true },
+    {},
+  ])("preserves independent async chunk options %o", (options) => {
+    const devServer = { hot: true, dynamicHmrChunkLists: false, ...options };
+    const { config } = compatOptionsFromWebpack({
+      webpackMode: true,
+      devServer,
+    });
+    expect(config.devServer).toStrictEqual(devServer);
+  });
 });
 
 describe("webpack resolve conditions", () => {
