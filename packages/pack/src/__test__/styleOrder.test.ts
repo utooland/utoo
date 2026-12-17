@@ -9,7 +9,16 @@ const testDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(testDir, "../../../..");
 const execute = promisify(execFile);
 
-it.each(["common", "fragmented", "loose", "graph", "strict", "strict-object"])(
+it.each([
+  "common",
+  "identical",
+  "below-threshold",
+  "fragmented",
+  "loose",
+  "graph",
+  "strict",
+  "strict-object",
+])(
   "preserves CSS scope and conflicting page orders with %s grouping",
   async (mode) => {
     const target = path.join(root, "target");

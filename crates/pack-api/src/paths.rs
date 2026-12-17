@@ -143,10 +143,18 @@ async fn push_non_js_chunks_data_paths(
     paths: &mut Vec<RcStr>,
     chunks_data: ReadRef<turbopack_core::chunk::ChunksData>,
 ) -> Result<()> {
+    let start = paths.len();
     for chunk_data in chunks_data.iter() {
         let chunk_data = chunk_data.await?;
         let path = chunk_data.path.as_str();
-        if !is_js_path(path) {
+        if path.ends_with(".css") {
+            // Different modules can emit identical CSS. In A, B, A the last
+            // stylesheet restores A's precedence, even if both URLs match.
+            // Only deduplicate across evaluate chunks.
+            if !paths[..start].iter().any(|other| other == path) {
+                paths.push(path.into());
+            }
+        } else if !is_js_path(path) {
             push_unique_path(paths, path.into());
         }
     }

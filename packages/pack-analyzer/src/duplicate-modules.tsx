@@ -32,9 +32,13 @@ async function fetchDuplicates(url: string): Promise<DuplicateModule[] | null> {
         typeof row?.module !== "string" ||
         (typeof row.id !== "number" && typeof row.id !== "string") ||
         !Array.isArray(row.files) ||
+        !row.files.every((file: unknown) => typeof file === "string") ||
         !Array.isArray(row.entries) ||
-        !Number.isFinite(row.size) ||
-        !Number.isFinite(row.duplicate_bytes),
+        !row.entries.every((entry: unknown) => typeof entry === "string") ||
+        !Number.isSafeInteger(row.size) ||
+        row.size < 0 ||
+        !Number.isSafeInteger(row.duplicate_bytes) ||
+        row.duplicate_bytes < 0,
     )
   ) {
     throw new Error("Invalid duplicate module data.");
@@ -98,7 +102,7 @@ function DuplicateTable({ url }: { url: string }) {
         <tbody>
           {rows.map((row) => (
             <tr
-              key={JSON.stringify([row.module, row.id])}
+              key={JSON.stringify([row.module, row.id, row.files[0]])}
               className="border-b align-top [&>td]:p-2"
             >
               <td className="break-all text-left">

@@ -3,8 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const [, , project, mode] = process.argv;
-const checkImport =
-  mode === "strict" || mode === "strict-object" || mode === "common";
+const checkImport = mode !== "fragmented";
 const output = path.join(project, "dist");
 
 async function main() {
@@ -17,6 +16,8 @@ async function main() {
   const { compatOptionsFromWebpack } = await import("../config/webpackCompat");
   assert(
     mode === "common" ||
+      mode === "identical" ||
+      mode === "below-threshold" ||
       mode === "fragmented" ||
       mode === "graph" ||
       mode === "loose" ||
@@ -27,36 +28,47 @@ async function main() {
   // Base and reset always travel together. The widget must not cross a
   // page-local rule, and the same two global styles load in opposing orders.
   const parts = [..."abcdefgh"].map((letter) => `part${letter}`);
-  const pages =
-    mode === "fragmented"
+  const pages: Record<string, string[]> =
+    mode === "identical"
       ? {
-          a: [
-            "base",
-            "reset",
-            ...parts.flatMap((part) => [`local${part}`, part]),
-          ],
-          b: ["base", "reset", ...[...parts].reverse()],
-          c: ["base", "reset"],
+          a: ["red", "blue", "again"],
+          b: ["red"],
+          c: ["blue"],
+          d: ["again"],
         }
-      : {
-          a: [
-            "base",
-            "reset",
-            "local",
-            ...(checkImport ? ["theme"] : []),
-            "widget",
-            "red",
-            "blue",
-          ],
-          b: ["base", "reset", "widget", "blue", "red"],
-          c: ["base", "reset", "widget"],
-        };
+      : mode === "fragmented"
+        ? {
+            a: [
+              "base",
+              "reset",
+              ...parts.flatMap((part) => [`local${part}`, part]),
+            ],
+            b: ["base", "reset", ...[...parts].reverse()],
+            c: ["base", "reset"],
+          }
+        : {
+            a: ["base", "reset", "local", "theme", "widget", "red", "blue"],
+            b: ["base", "reset", "widget", "blue", "red"],
+            c: ["base", "reset", "widget"],
+          };
+  if (mode === "common") {
+    // All parts also load lazily from c. The other pages use them together at
+    // startup, so the lazy group can reuse one file without loading extra CSS.
+    pages.a.push(...parts);
+    pages.b.push(...parts);
+    fs.writeFileSync(
+      path.join(project, "lazy.js"),
+      parts.map((name) => `import "./${name}.css";`).join("\n"),
+    );
+  }
   for (const name of new Set(Object.values(pages).flat())) {
     const prefix =
       name === "theme" ? '@import "https://example.com/theme.css";\n' : "";
     fs.writeFileSync(
       path.join(project, `${name}.css`),
-      `${prefix}.${name} { color: ${name === "red" ? "red" : "blue"}; }\n`,
+      mode === "identical"
+        ? `.probe { color: ${name === "blue" ? "blue" : "red"}; }\n`
+        : `${prefix}.${name} { color: ${name === "red" ? "red" : "blue"}; }\n`,
     );
   }
   const entry = Object.entries(pages).map(([name, styles]) => {
@@ -66,15 +78,26 @@ async function main() {
     );
     return { name, import: `./${name}.js`, html: { filename: `${name}.html` } };
   });
+  if (mode === "common") {
+    fs.appendFileSync(path.join(project, "c.js"), '\nimport("./lazy.js");');
+  }
   const optimization =
-    mode === "common" || mode === "fragmented"
+    mode === "common" ||
+    mode === "identical" ||
+    mode === "below-threshold" ||
+    mode === "fragmented"
       ? compatOptionsFromWebpack({
           webpackMode: true,
           mode: "production",
           optimization: {
             splitChunks: {
               chunks: "initial",
-              cacheGroups: { common: { name: "common", minChunks: 2 } },
+              cacheGroups: {
+                common: {
+                  name: "common",
+                  minChunks: mode === "below-threshold" ? 4 : 2,
+                },
+              },
             },
           },
         }).config.optimization
@@ -94,7 +117,7 @@ async function main() {
         persistentCaching: false,
         optimization: {
           ...optimization,
-          minify: false,
+          minify: mode === "identical",
         },
       },
     },
@@ -111,6 +134,20 @@ async function main() {
       html.matchAll(/<link\b[^>]*\bhref="\/([^"]+\.css)"/g),
       (match) => match[1],
     );
+    if (mode === "identical") {
+      // The first and last modules minify to the same URL. Both occurrences
+      // must survive in the HTML because a different rule separates them.
+      const colors = files.flatMap((file) =>
+        Array.from(read(file).matchAll(/color:\s*([^;}]+)/g), ([, color]) =>
+          color === "#00f" ? "blue" : color,
+        ),
+      );
+      assert.deepEqual(
+        colors,
+        expected.map((name) => (name === "again" ? "red" : name)),
+      );
+      continue;
+    }
     if (mode === "fragmented" && page === "a") {
       // Four shared runs and the local gaps between them, even though
       // the page imports eight shared styles in a conflicting order.
@@ -135,11 +172,24 @@ async function main() {
     });
     assert.deepEqual(actual, expected, `CSS order for ${page}`);
   }
+  if (mode === "identical") return;
   assert.equal(
     sharedFiles.get("base"),
     sharedFiles.get("reset"),
     "safe prefix should remain grouped",
   );
+  if (mode === "common") {
+    const partFiles = fs
+      .readdirSync(output)
+      .filter(
+        (file) => file.endsWith(".css") && /\.part[a-h]\s*\{/.test(read(file)),
+      );
+    assert.deepEqual(
+      partFiles,
+      [sharedFiles.get("parta")],
+      "mixed startup/lazy styles should stay together",
+    );
+  }
   if (checkImport) {
     const theme = sharedFiles.get("theme");
     assert.ok(theme);
