@@ -6,13 +6,16 @@ import path from "node:path";
 import { promisify } from "node:util";
 import vm from "node:vm";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
+import { parse } from "acorn";
 import type { ConfigComplete, HtmlConfig } from "../config/types";
 import { getInitialAssetsFromStats } from "../utils/getInitialAssets";
 
 const [, , projectPath, scenario] = process.argv;
 if (
   !projectPath ||
-  !["production", "development", "node", "merge-entry"].includes(scenario)
+  !["production", "development", "node", "merge-entry", "externals"].includes(
+    scenario,
+  )
 ) {
   throw new Error("Usage: sharedRuntimeChild <projectPath> <scenario>");
 }
@@ -98,6 +101,105 @@ async function checkMergedEntry() {
   return src;
 }
 
+async function checkExternalRuntime(
+  config: ConfigComplete,
+  compile: (options: ConfigComplete["optimization"]) => Promise<void>,
+) {
+  config.target = "chrome 60";
+  config.externals = {
+    demo: "window.Demo",
+    other: "window.Other",
+    unused: "esm unused",
+  };
+  const names = ["first", "second"];
+  for (const [i, name] of names.entries()) {
+    fs.writeFileSync(
+      path.join(projectPath, `src/${name}.js`),
+      `import value from "${i ? "other" : "demo"}"; window.result = value;`,
+    );
+  }
+
+  async function checkBuild(sharedRuntime: boolean, warn = false) {
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    try {
+      console.warn = (...args) => warnings.push(args.join(" "));
+      await compile({ sharedRuntime, mergeEntryChunks: true, minify: true });
+    } finally {
+      console.warn = originalWarn;
+    }
+    const message = warnings.join("\n");
+    const diagnostic = /ESM external requires native import\(\)/;
+    if (warn) {
+      assert.match(message, diagnostic);
+      assert.match(message, /chrome 60/);
+    } else {
+      assert.doesNotMatch(message, diagnostic);
+    }
+    return Object.keys(outputHashes(outputDir))
+      .filter((name) => name.endsWith(".js"))
+      .map((name) => fs.readFileSync(path.join(outputDir, name), "utf8"));
+  }
+
+  for (const sharedRuntime of [true, false]) {
+    const scripts = await checkBuild(sharedRuntime);
+    for (const code of scripts) {
+      parse(code, { ecmaVersion: 2019, sourceType: "script" });
+    }
+    for (const name of names) {
+      const context = vm.createContext({
+        Demo: "first",
+        Other: "second",
+        document: {},
+        URL,
+      });
+      context.self = context.window = context;
+      for (const src of htmlScripts(name)) {
+        const file = src.slice(publicPath.length);
+        context.document.currentScript = {
+          src,
+          getAttribute: (key: string) => (key === "src" ? src : null),
+        };
+        vm.runInContext(
+          fs.readFileSync(path.join(outputDir, file), "utf8"),
+          context,
+          { filename: file },
+        );
+      }
+      await new Promise(setImmediate);
+      assert.equal(context.result, name);
+    }
+  }
+
+  // CommonJS and async wrappers use other helpers, even on legacy targets.
+  for (const other of [
+    "commonjs other",
+    "promise Promise.resolve(window.Other)",
+    "script Other@https://example.com/other.js",
+  ]) {
+    config.externals.other = other;
+    for (const code of await checkBuild(true)) {
+      parse(code, { ecmaVersion: 2019, sourceType: "script" });
+    }
+  }
+
+  // A second entry can make the helper necessary even if the first is synchronous.
+  config.externals.other = "esm native-esm";
+  assert.match((await checkBuild(true, true)).join("\n"), /\bimport\s*\(/);
+  // Lazy chunks share the initial runtime too.
+  fs.renameSync(
+    path.join(projectPath, "src/second.js"),
+    path.join(projectPath, "src/lazy.js"),
+  );
+  fs.writeFileSync(
+    path.join(projectPath, "src/second.js"),
+    'window.load = () => import("./lazy.js");',
+  );
+  assert.match((await checkBuild(true, true)).join("\n"), /\bimport\s*\(/);
+  config.target = "chrome 63";
+  assert.match((await checkBuild(false)).join("\n"), /\bimport\s*\(/);
+}
+
 async function main() {
   // The override belongs to pack's addon only. Other napi-rs packages, such as
   // domparser-rs used by HtmlPlugin, must load their own native libraries.
@@ -176,6 +278,11 @@ import("./dynamic.js").then(({ default: dynamic }) => console.log(value + ":" + 
     );
   }
 
+  if (scenario === "externals") {
+    await checkExternalRuntime(config, compile);
+    console.log(`__SHARED_RUNTIME__${JSON.stringify({ scenario })}`);
+    return;
+  }
   await compile();
   const baseline = outputHashes(outputDir);
   if (scenario === "merge-entry") {

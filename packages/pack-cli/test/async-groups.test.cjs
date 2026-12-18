@@ -289,6 +289,226 @@ test("up build applies the named group stem to content-hashed filename templates
   }
 });
 
+function buildDevProject(t, sources, devServer) {
+  return buildProject(
+    t,
+    {
+      dev: true,
+      devServer,
+      mode: "development",
+      entry: [{ name: "main", import: "./app.js", html: {} }],
+      output: { path: "./dist", publicPath: "/" },
+      sourceMaps: false,
+      persistentCaching: false,
+    },
+    sources,
+  );
+}
+
+test("development shares async chunks by default and supports opting out", async (t) => {
+  const sources = {
+    "app.js": 'globalThis.routes = [() => import("./a.js"), () => import("./b.js")];',
+    "a.js": 'export { token } from "./shared.js"; export const route = "a";',
+    "b.js": 'export { token } from "./shared.js"; export const route = "b";',
+    "shared.js": 'effects.push("shared-module"); export const token = {};',
+  };
+  for (const shareAsyncChunks of [undefined, false, true]) {
+    const output = buildDevProject(
+      t,
+      sources,
+      shareAsyncChunks === undefined ? undefined : { shareAsyncChunks },
+    );
+    const { context, scripts, effects } = await startRuntime(output);
+    const a = await context.routes[0]();
+    const b = await context.routes[1]();
+    assert.equal(a.token, b.token);
+    assert.deepEqual(effects, ["shared-module"]);
+    assert.equal(
+      scripts.filter((code) => code.includes("shared-module")).length,
+      shareAsyncChunks === false ? 2 : 1,
+      `shareAsyncChunks=${shareAsyncChunks}`,
+    );
+  }
+});
+
+async function loadSharedItems(t, count) {
+  // Each item is shared by main and its own route. The other route also
+  // uses item 0, giving that small module three distinct consumers.
+  const ids = Array.from({ length: count }, (_, i) => i);
+  const payload = "large-shared-marker".repeat(1500);
+  const sources = {
+    "app.js": `globalThis.main = () => import("./main.js");
+      globalThis.other = () => import("./other.js");
+      globalThis.items = [${ids.map((i) => `() => import("./route-${i}.js")`).join(",")}];`,
+    "main.js": [
+      'export { token } from "./large.js";',
+      ...ids.map(
+        (i) => `export { default as item${i} } from "./item-${i}.js";`,
+      ),
+    ].join("\n"),
+    "large.js": `export const token = { text: "${payload}" };`,
+    "other.js": `export { token } from "./large.js";
+      export { default as item0 } from "./item-0.js";`,
+  };
+  for (const i of ids) {
+    sources[`route-${i}.js`] = `export { default } from "./item-${i}.js";`;
+    sources[`item-${i}.js`] = `export default { id: "tiny-item[${i}]" };`;
+  }
+  const { context, scripts } = await startRuntime(buildDevProject(t, sources));
+  const before = scripts.length;
+  const main = await context.main();
+  const requests = scripts.length - before;
+  const other = await context.other();
+  assert.equal(main.token.text, payload);
+  assert.equal(other.token, main.token);
+  assert.equal(other.item0, main.item0);
+  assert.equal(scripts.filter((code) => code.includes(payload)).length, 1);
+  for (const i of ids) {
+    assert.equal(main[`item${i}`].id, `tiny-item[${i}]`);
+    assert.equal((await context.items[i]()).default, main[`item${i}`]);
+  }
+  // The runtime can cache a single object even when scripts duplicate its code.
+  const copies = ids.map(
+    (i) => scripts.filter((code) => code.includes(`tiny-item[${i}]`)).length,
+  );
+  return { requests, copies };
+}
+
+test("development keeps small shared modules reusable at the request budget", async (t) => {
+  // The 58 items, main and the large shared module make 60 candidates.
+  const { copies } = await loadSharedItems(t, 58);
+  for (const [i, count] of copies.entries()) {
+    assert.equal(count, 1, `copies of item ${i}`);
+  }
+});
+
+test("development merges small chunks under request pressure and keeps large or widely shared code reusable", async (t) => {
+  const { requests, copies } = await loadSharedItems(t, 64);
+  assert.ok(requests < copies.length, "small chunks should merge");
+  assert.equal(copies[0], 1, "the three routes should reuse item 0");
+});
+
+test("development keeps shared route modules together despite many nested imports", async (t) => {
+  const ids = Array.from({ length: 48 }, (_, i) => i);
+  const imports = ids.map((i) => `() => import("./item-${i}.js")`);
+  const routes = `globalThis.routes = [() => import("./a.js"), () => import("./b.js")];
+    globalThis.nested = () => import("./nested.js");`;
+  const sources = {
+    "a.js": 'export * from "./shared.js";',
+    "b.js": 'export * from "./shared.js";',
+    "shared.js": ids
+      .map((i) => `export { default as item${i} } from "./item-${i}.js";`)
+      .join("\n"),
+    "nested.js": `export const loads = [${imports.join(",")}];`,
+  };
+  for (const i of ids) {
+    sources[`item-${i}.js`] =
+      `effects.push(${i}); export default { name: "shared item ${i}" };`;
+  }
+
+  for (const [name, entry] of [
+    ["direct entry", { "app.js": routes }],
+    [
+      "dynamic bootstrap",
+      {
+        "app.js": 'globalThis.ready = import("./bootstrap.js");',
+        "bootstrap.js": routes,
+      },
+    ],
+  ]) {
+    await t.test(name, async (t) => {
+      const output = buildDevProject(t, { ...entry, ...sources }, {
+        shareAsyncChunks: true,
+      });
+      const { context, scripts, effects } = await startRuntime(output);
+      await context.ready;
+      const before = scripts.length;
+      const itemScripts = () =>
+        scripts.slice(before).filter((code) => code.includes("shared item "))
+          .length;
+      const a = await context.routes[0]();
+      assert.equal(itemScripts(), 1, "one shared script for the first route");
+      const b = await context.routes[1]();
+      assert.equal(itemScripts(), 1, "the second route reuses the script");
+      assert.deepEqual(
+        effects.sort((a, b) => a - b),
+        ids,
+        "each shared module evaluates once",
+      );
+
+      const cold = await startRuntime(output);
+      await cold.context.ready;
+      const { loads } = await cold.context.nested();
+      for (const i of ids) {
+        const item = a[`item${i}`];
+        assert.equal(item.name, `shared item ${i}`);
+        assert.equal(b[`item${i}`], item);
+        assert.equal((await loads[i]()).default.name, item.name);
+      }
+      assert.deepEqual(cold.effects, ids);
+    });
+  }
+});
+
+test("development emits shared paths once for overlapping async loaders", async (t) => {
+  const ids = Array.from({ length: 27 }, (_, i) => i);
+  const items = ids.map((i) => `./nested/item-${i}.js`);
+  const groups = [ids.slice(0, 21), ids, ids.slice(0, 26).reverse()];
+  const load = (file) => `() => import("${file}")`;
+  const sources = {
+    "app.js":
+      'globalThis.routes = [() => import("./a.js"), () => import("./b.js")];',
+    "a.js": `export const loads = [${groups
+      .map((_, i) => load(`./group-${i}.js`))
+      .join(",")}];`,
+    "b.js": `export const loads = [${items.map(load).join(",")}];`,
+  };
+  for (const [i, group] of groups.entries()) {
+    sources[`group-${i}.js`] = [
+      ...group.map((id) => `import item${id} from "${items[id]}";`),
+      `export const values = [${group.map((id) => `item${id}`).join(",")}];`,
+    ].join("\n");
+  }
+  for (const i of ids) {
+    sources[`nested/item-${i}.js`] =
+      `effects.push(${i}); export default { value: ${i} };`;
+  }
+  const output = buildDevProject(t, sources, {
+    shareAsyncChunks: true,
+    hot: true,
+    dynamicHmrChunkLists: false,
+  });
+  const { context, scripts, effects, filenames } = await startRuntime(output);
+  const before = scripts.length;
+  const route = await context.routes[0]();
+  const loaders = scripts.slice(before).join("\n");
+  assert.deepEqual(effects, []);
+
+  const start = scripts.length;
+  const loaded = [];
+  for (const [i, group] of groups.entries()) {
+    const { values } = await route.loads[i]();
+    assert.deepEqual(Array.from(values, (item) => item.value), group);
+    loaded.push(values);
+  }
+  assert.deepEqual(effects, ids);
+  // One script per shared item and per group, without a manifest request.
+  const files = filenames.slice(start);
+  assert.equal(files.length, ids.length + groups.length);
+  for (const file of files) {
+    assert.equal(loaders.split(JSON.stringify(file)).length - 1, 1, file);
+  }
+  const other = await context.routes[1]();
+  const count = scripts.length;
+  for (const [i, group] of groups.entries()) {
+    for (const [j, id] of group.entries()) {
+      assert.equal((await other.loads[id]()).default, loaded[i][j]);
+    }
+  }
+  assert.equal(scripts.length, count);
+  assert.deepEqual(effects, ids);
+});
+
 test("development reuses a named child group across different async parents", async (t) => {
   const sources = {
     "app.js": `globalThis.parents = [
@@ -307,37 +527,34 @@ test("development reuses a named child group across different async parents", as
       `export { default as marker } from "./marker-${name}.js";
       export const child = () => import(/* webpackChunkName: "children" */ "./child.js");`;
   }
-  const output = buildProject(
-    t,
-    {
-      dev: true,
-      mode: "development",
-      entry: [{ name: "main", import: "./app.js", html: {} }],
-      output: { path: "./dist", publicPath: "/" },
-      sourceMaps: false,
-      persistentCaching: false,
-    },
-    sources,
-  );
-  const scripts = fs
+  const output = buildDevProject(t, sources, { shareAsyncChunks: true });
+  const childFiles = fs
     .readdirSync(output)
     .filter((name) => name.endsWith(".js"))
-    .map((name) => fs.readFileSync(path.join(output, name), "utf8"));
+    .filter((name) => {
+      const code = fs.readFileSync(path.join(output, name), "utf8");
+      return code.includes("shared child: ");
+    });
   assert.equal(
-    scripts.filter((code) => code.includes("shared child: ")).length,
+    childFiles.length,
     1,
     "parent-specific dependencies must not produce extra copies of the child group",
   );
 
-  // Each cold parent must request the same child assets, independent of load order.
-  const childRequests = [];
+  const childLoads = [];
   for (const first of [0, 1]) {
     const runtime = await startRuntime(output);
     const parents = runtime.context.parents;
     const parent = await parents[first]();
+    const cached = new Set(runtime.filenames);
     const before = runtime.filenames.length;
     const child = await parent.child();
-    childRequests.push(runtime.filenames.slice(before).sort());
+    const requested = runtime.filenames.slice(before);
+    assert.ok(
+      requested.includes(childFiles[0]),
+      "each cold parent must request the same child script",
+    );
+    childLoads.push({ cached, requested });
     assert.equal(child.value, "shared child: ab");
     const after = runtime.filenames.length;
     const sibling = await child.sibling();
@@ -353,6 +570,14 @@ test("development reuses a named child group across different async parents", as
     assert.equal(await other.child(), child);
     assert.equal(runtime.filenames.length, shared);
   }
-  assert.ok(childRequests[0].length > 0);
-  assert.deepEqual(childRequests[0], childRequests[1]);
+  // Each parent may have already loaded its own marker from the child group.
+  const requests = childLoads.flatMap((load) => load.requested);
+  const assets = [...new Set(requests)].sort();
+  for (const { cached, requested } of childLoads) {
+    assert.deepEqual(
+      requested.sort(),
+      assets.filter((file) => !cached.has(file)),
+      "both parents must request the same child assets except those already loaded",
+    );
+  }
 });

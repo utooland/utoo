@@ -1,19 +1,28 @@
 use anyhow::{Result, bail};
 use bincode::{Decode, Encode};
 use pack_core::emit_assets;
-use rustc_hash::{FxHashMap, FxHashSet};
+use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State,
-    TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
+    Completion, NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State,
+    TraitRef, TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
+use turbopack_browser::ecmascript::EcmascriptDevChunkList;
 use turbopack_core::{
     asset::Asset,
     output::{ExpandedOutputAssets, OptionOutputAsset, OutputAsset},
     source_map::{GenerateSourceMap, SourceMapType},
-    version::OptionVersionedContent,
+    version::{OptionVersionedContent, Version, VersionedContent},
 };
+
+#[turbo_tasks::task_input]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, OperationValue, Encode, Decode)]
+pub struct DevAssetOptions {
+    pub lazy_dynamic_imports: bool,
+    pub remember_chunk_lists: bool,
+}
 
 #[turbo_tasks::value]
 struct MapEntry {
@@ -49,11 +58,48 @@ unsafe impl OperationValue for PathToOutputOperation {}
 type OutputOperationToComputeEntry =
     FxHashMap<OperationVc<ExpandedOutputAssets>, OperationVc<OptionMapEntry>>;
 
-#[turbo_tasks::value]
+type ChunkListVersions = FxHashMap<RcStr, Vec<(RcStr, TraitRef<Box<dyn Version>>)>>;
+
+#[derive(Default, NonLocalValue)]
+struct ChunkListHistory {
+    // By default a restored graph may repopulate the skipped cache. A config
+    // change can disable it even for operations that were already in flight.
+    disabled: bool,
+    versions: ChunkListVersions,
+}
+
+impl ChunkListHistory {
+    fn set_enabled(&mut self, enabled: bool) -> Option<ChunkListVersions> {
+        self.disabled = !enabled;
+        self.disabled.then(|| std::mem::take(&mut self.versions))
+    }
+}
+
+fn remember_version<T>(recent: &mut Vec<(RcStr, T)>, id: RcStr, version: T) {
+    const MAX_VERSIONS: usize = 4;
+    if recent.last().is_some_and(|(previous, _)| previous == &id) {
+        return;
+    }
+    // A reverted edit should refresh the old version without using a second slot.
+    recent.retain(|(previous, _)| previous != &id);
+    if recent.len() == MAX_VERSIONS {
+        recent.remove(0);
+    }
+    recent.push((id, version));
+}
+
+#[turbo_tasks::value(evict = "never", eq = "manual", cell = "new")]
 pub struct VersionedContentMap {
     // TODO: turn into a bi-directional multimap, OutputAssets -> FxIndexSet<FileSystemPath>
     map_path_to_op: State<PathToOutputOperation>,
     map_op_to_compute_entry: State<OutputOperationToComputeEntry>,
+    // Lazy imports can repartition an already served list before its WebSocket
+    // subscription arrives. Retain immutable versions for that short window.
+    // This cache is only consulted at subscription time. It must neither
+    // invalidate active subscriptions nor require a task context to restore.
+    #[turbo_tasks(debug_ignore)]
+    #[bincode(skip)]
+    chunk_list_history: Mutex<ChunkListHistory>,
 }
 
 impl ValueDefault for VersionedContentMap {
@@ -69,8 +115,29 @@ impl VersionedContentMap {
         VersionedContentMap {
             map_path_to_op: State::new(PathToOutputOperation(FxHashMap::default())),
             map_op_to_compute_entry: State::new(FxHashMap::default()),
+            chunk_list_history: Mutex::default(),
         }
         .resolved_cell()
+    }
+
+    pub fn set_chunk_list_history_enabled(&self, enabled: bool) {
+        // Release potentially large version objects after dropping the lock.
+        let retired = self.chunk_list_history.lock().set_enabled(enabled);
+        drop(retired);
+    }
+
+    pub fn chunk_list_version(
+        &self,
+        path: &RcStr,
+        id: &RcStr,
+    ) -> Option<TraitRef<Box<dyn Version>>> {
+        self.chunk_list_history
+            .lock()
+            .versions
+            .get(path)?
+            .iter()
+            .find(|(version_id, _)| version_id == id)
+            .map(|(_, version)| version.clone())
     }
 }
 
@@ -86,6 +153,7 @@ impl VersionedContentMap {
         node_root: FileSystemPath,
         client_relative_path: FileSystemPath,
         client_output_path: FileSystemPath,
+        options: DevAssetOptions,
     ) -> Result<()> {
         let this = self.await?;
         let compute_entry = compute_entry_operation(
@@ -94,6 +162,7 @@ impl VersionedContentMap {
             node_root,
             client_relative_path,
             client_output_path,
+            options,
         );
         this.map_op_to_compute_entry.update_conditionally(|map| {
             map.insert(assets_operation, compute_entry) != Some(compute_entry)
@@ -110,6 +179,7 @@ impl VersionedContentMap {
         node_root: FileSystemPath,
         client_relative_path: FileSystemPath,
         client_output_path: FileSystemPath,
+        options: DevAssetOptions,
     ) -> Result<Vc<OptionMapEntry>> {
         let entries = get_entries(assets_operation)
             .read_strongly_consistent()
@@ -117,33 +187,74 @@ impl VersionedContentMap {
             // Any error should result in an empty list, which removes all assets from the map
             .ok();
 
+        let versions = if options.remember_chunk_lists {
+            // Refill the in-memory history even when the asset graph is restored.
+            Completion::session_dependent().await?;
+            entries
+                .iter()
+                .flatten()
+                .filter_map(|(path, asset)| {
+                    let list = ResolvedVc::try_downcast_type::<EcmascriptDevChunkList>(*asset)?;
+                    let path = RcStr::from(client_relative_path.get_path_to(path)?);
+                    Some(async move {
+                        let version = list.versioned_content().version();
+                        Ok((
+                            path,
+                            version.id().owned().await?,
+                            version.into_trait_ref().await?,
+                        ))
+                    })
+                })
+                .try_join()
+                .await?
+        } else {
+            Vec::new()
+        };
+
+        let path_to_asset = entries
+            .iter()
+            .flatten()
+            .cloned()
+            .collect::<FxHashMap<_, _>>();
         self.map_path_to_op.update_conditionally(|map| {
             let mut changed = false;
-
-            // get current map's keys, subtract keys that don't exist in operation
-            let mut stale_assets = map.0.keys().cloned().collect::<FxHashSet<_>>();
-
-            for (k, _) in entries.iter().flatten() {
-                let res = map
+            let mut stale_assets = Vec::new();
+            map.0.retain(|path, owners| {
+                if path_to_asset.contains_key(path) || !owners.0.swap_remove(&assets_operation) {
+                    return true;
+                }
+                changed = true;
+                if !owners.0.is_empty() {
+                    return true;
+                }
+                if options.remember_chunk_lists {
+                    stale_assets.push(path.clone());
+                }
+                false
+            });
+            for path in path_to_asset.keys() {
+                changed |= map
                     .0
-                    .entry(k.clone())
+                    .entry(path.clone())
                     .or_default()
                     .0
                     .insert(assets_operation);
-                stale_assets.remove(k);
-                changed = changed || res;
             }
 
-            // Make more efficient with reverse map
-            for k in &stale_assets {
-                let res = map
-                    .0
-                    .get_mut(k)
-                    // guaranteed
-                    .unwrap()
-                    .0
-                    .swap_remove(&assets_operation);
-                changed = changed || res
+            // Serialize version registration and eviction with ownership changes.
+            // Another operation can publish the same path while this one drops it.
+            if options.remember_chunk_lists {
+                let mut history = self.chunk_list_history.lock();
+                if !history.disabled {
+                    for (path, id, version) in versions {
+                        remember_version(history.versions.entry(path).or_default(), id, version);
+                    }
+                    for path in stale_assets {
+                        if let Some(key) = client_relative_path.get_path_to(&path) {
+                            history.versions.remove(key);
+                        }
+                    }
+                }
             }
             changed
         });
@@ -154,14 +265,14 @@ impl VersionedContentMap {
             node_root,
             client_relative_path,
             client_output_path,
+            options.lazy_dynamic_imports,
         )
         .as_side_effect()
         .await?;
-        let map_entry = Vc::cell(Some(MapEntry {
+        Ok(Vc::cell(Some(MapEntry {
             assets_operation,
-            path_to_asset: entries.iter().flatten().cloned().collect(),
-        }));
-        Ok(map_entry)
+            path_to_asset,
+        })))
     }
 
     #[turbo_tasks::function]
@@ -277,11 +388,43 @@ fn compute_entry_operation(
     node_root: FileSystemPath,
     client_relative_path: FileSystemPath,
     client_output_path: FileSystemPath,
+    options: DevAssetOptions,
 ) -> Vc<OptionMapEntry> {
     map.compute_entry(
         assets_operation,
         node_root,
         client_relative_path,
         client_output_path,
+        options,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChunkListHistory, remember_version};
+
+    #[test]
+    fn disabling_history_releases_old_paths_and_reenabling_starts_empty() {
+        let mut history = ChunkListHistory::default();
+        history.versions.entry("list.js".into()).or_default();
+        assert!(history.set_enabled(true).is_none());
+        assert_eq!(history.set_enabled(false).unwrap().len(), 1);
+        assert!(history.disabled);
+        assert!(history.versions.is_empty());
+        assert!(history.set_enabled(true).is_none());
+        assert!(!history.disabled);
+        assert!(history.versions.is_empty());
+    }
+
+    #[test]
+    fn chunk_list_history_keeps_the_four_most_recent_distinct_versions() {
+        let mut recent = Vec::new();
+        for id in ["a", "b", "a", "c", "d", "e", "e"] {
+            remember_version(&mut recent, id.into(), id);
+        }
+        assert_eq!(
+            recent.iter().map(|(_, value)| *value).collect::<Vec<_>>(),
+            ["a", "c", "d", "e"]
+        );
+    }
 }

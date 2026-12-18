@@ -49,12 +49,12 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `minify` | ✅ | [Webpack `optimization.minimize`](https://webpack.js.org/configuration/optimization/#optimizationminimize) |  |
 |  | `treeShaking` | ✅ | [Webpack `tree-shaking` guide](https://webpack.js.org/guides/tree-shaking/#root) | ESM and CommonJS tree shaking |
 |  | `asyncGroups` | ✅ | [Group dynamic imports](../README.md#group-dynamic-imports) | Group literal dynamic imports by exact package specifier in browser builds |
-|  | `splitChunks` | 🟠 | [Pack configuration](../config_schema.json) | Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. Webpack CSS grouping requires `splitChunks.chunks` set to `"initial"` and a matching `cacheGroups.common`. |
+|  | `splitChunks` | 🟠 | [Pack configuration](../config_schema.json) | Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. An explicit `splitChunks.chunks: "initial"` with a matching `cacheGroups.common` preserves CSS order and limits JS duplication. |
 |  | `modularizeImports` | ✅ | [UmiJS `babel-plugin-import`](https://github.com/umijs/babel-plugin-import) |  |
 |  | `packageImports` | ✅ | [Next.js `optimizePackageImports`](https://nextjs.org/docs/app/api-reference/config/next-config-js/optimizePackageImports) | Configured packages are merged with the built-in optimization list |
 |  | `transpilePackages` | ✅ | [Next.js `transpilePackages`](https://nextjs.org/docs/app/api-reference/config/next-config-js/transpilePackages) |  |
 |  | `removeConsole` | ✅ | [terser `drop_console`](https://github.com/terser/terser/blob/da1e6fb2acd90e62bac69967718b89d6f00aab79/README.md?plain=1#L734) |  |
-|  | `cssChunking` | ✅ | [Pack configuration](../config_schema.json) | Production CSS grouping with `true`, `loose` or `graph`; graph supports `requestCost` and `weightDistribution`. `false` and `strict` are unsupported |
+|  | `cssChunking` | ✅ | [Pack configuration](../config_schema.json) | Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported. |
 |  | `inferModuleSideEffects` | ✅ | [Pack configuration](../config_schema.json) | Infer side-effect-free modules when package metadata is absent; enabled by default |
 |  | `removeUnusedExports` & `removeUnusedImports` | ✅ | [Pack configuration](../config_schema.json) | Remove unused exports and imports across modules; enabled by default in production |
 |  | `compress` & `noMangling` | ✅ | [Pack configuration](../config_schema.json) | Compression options and control over local/export name mangling |
@@ -83,11 +83,12 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `webpackIgnore` | ✅ | [Ignore-comment snapshot](../../../crates/pack-tests/tests/snapshot/ignore_comments) | Supported for `import()`, `require()` and URL references |
 | SWC Transform Plugin | `swcPlugins` | ✅ | [SWC ECMAScript Plugins](https://swc.rs/docs/plugin/ecmascript/getting-started) | Custom SWC ECMAScript transform plugins |
 | Module Federation |  | ❓ |  | No built-in Module Federation integration |
-| HMR |  | ✅ |  | React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and opt-in `devServer.dynamicHmrChunkLists` |
+| HMR |  | ✅ |  | React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and configurable `devServer.dynamicHmrChunkLists` |
 | Dev Server | HTTP / HTTPS / proxy | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Configurable port/host, HTTPS and HTTP proxy rules with path rewriting |
 |  | `browserToTerminal` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Forward browser console output with `devServer.browserToTerminal`: `"error"`, `"warn"` or `true`; disabled by default |
 |  | Dependency watching | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Watch selected node_modules packages with `watch.nodeModulesRegexes` or negated `watch.ignored` patterns |
-|  | `lazyDynamicImports` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Compile client `import()` targets on first browser request in development; disabled by default. Pair with HMR and `dynamicHmrChunkLists` |
+|  | `shareAsyncChunks` | ✅ | [Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development) | Share JavaScript across dynamic imports by default in development |
+|  | `lazyDynamicImports` | ✅ | [Shared configuration types](../../pack-shared/src/config.ts) | Compile client `import()` targets on first request in development. Off by default. Enables dynamic chunk lists with HMR unless overridden |
 | Webpack partially compatible mode |  | ✅ | [Webpack compat example](https://github.com/utooland/utoo/tree/next/examples/webpack-compat) | Subset of Webpack configuration, loader and plugin APIs for migration; unsupported options may be ignored or warned about |
 | Node Polyfill | `nodePolyfill` | ✅ | [Webpack Node Polyfill Plugin](https://github.com/Richienb/node-polyfill-webpack-plugin) | Opt-in Node.js built-in polyfills for browser builds; disabled by default |
 | CSR |  | ✅ |  |  |

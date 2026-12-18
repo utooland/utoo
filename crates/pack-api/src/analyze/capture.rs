@@ -203,6 +203,19 @@ async fn write_analyze_data_operation(
         .await?;
     let project_path = project.project_path().owned().await?;
 
+    let duplicates = super::duplicates::duplicate_modules(
+        entries
+            .iter()
+            .filter(|e| e.environment == AnalyzeEnvironment::Client)
+            .map(|e| (e.name.clone(), e.assets))
+            .collect(),
+    )
+    .await?;
+    root.join("duplicate-modules.json")?
+        .write(FileContent::Content(File::from(serde_json::to_string(&duplicates)?)).cell())
+        .as_side_effect()
+        .await?;
+
     let captures = entries
         .into_iter()
         .enumerate()

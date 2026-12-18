@@ -2,6 +2,7 @@
 //! The binary headers stay compatible with the pinned analyzer UI.
 
 mod capture;
+mod duplicates;
 mod groups;
 mod membership;
 mod output_file;

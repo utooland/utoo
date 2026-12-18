@@ -16,6 +16,12 @@ Server reports include traced external files using the upstream file-size reader
 and import-chain graph. The **External files** filter is enabled by default;
 **Initial modules only** excludes files reached through a tracing boundary.
 
+In the Client view, **Duplicate JS** ranks modules across all browser entries by
+estimated uncompressed bytes from extra copies in distinct output files.
+Expand a module to inspect the files and their consuming entries. The dialog
+loads `data/duplicate-modules.json` on demand. Older reports without this file
+still support the treemap and import chains.
+
 To rebuild just the static assets, initialize the `next.js` submodule, install
 workspace dependencies, and run:
 

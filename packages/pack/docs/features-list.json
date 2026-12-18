@@ -292,7 +292,7 @@
           "featureLevel2": "`splitChunks`",
           "featureStatus": "🟠",
           "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. Webpack CSS grouping requires `splitChunks.chunks` set to `\"initial\"` and a matching `cacheGroups.common`."
+          "remarks": "Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. An explicit `splitChunks.chunks: \"initial\"` with a matching `cacheGroups.common` preserves CSS order and limits JS duplication."
         },
         {
           "featureLevel2": "`modularizeImports`",
@@ -322,7 +322,7 @@
           "featureLevel2": "`cssChunking`",
           "featureStatus": "✅",
           "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Production CSS grouping with `true`, `loose` or `graph`; graph supports `requestCost` and `weightDistribution`. `false` and `strict` are unsupported"
+          "remarks": "Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported."
         },
         {
           "featureLevel2": "`inferModuleSideEffects`",
@@ -546,7 +546,7 @@
           "featureLevel2": "",
           "featureStatus": "✅",
           "featureDetails": "",
-          "remarks": "React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and opt-in `devServer.dynamicHmrChunkLists`"
+          "remarks": "React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and configurable `devServer.dynamicHmrChunkLists`"
         }
       ]
     },
@@ -572,10 +572,16 @@
           "remarks": "Watch selected node_modules packages with `watch.nodeModulesRegexes` or negated `watch.ignored` patterns"
         },
         {
+          "featureLevel2": "`shareAsyncChunks`",
+          "featureStatus": "✅",
+          "featureDetails": "[Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development)",
+          "remarks": "Share JavaScript across dynamic imports by default in development"
+        },
+        {
           "featureLevel2": "`lazyDynamicImports`",
           "featureStatus": "✅",
           "featureDetails": "[Shared configuration types](../../pack-shared/src/config.ts)",
-          "remarks": "Compile client `import()` targets on first browser request in development; disabled by default. Pair with HMR and `dynamicHmrChunkLists`"
+          "remarks": "Compile client `import()` targets on first request in development. Off by default. Enables dynamic chunk lists with HMR unless overridden"
         }
       ]
     },

@@ -22,47 +22,47 @@ function selectors(filename) {
   return Array.from(css.matchAll(/\.([a-z-]+)\s*\{/gu), (match) => match[1]);
 }
 
-const remainders = {
-  a: ["before-a", "rare-ab", "mixed", "after-a"],
-  b: ["rare-ab", "mixed", "only-b"],
-  c: ["only-c", "mixed"],
-  d: ["only-d"],
+// x and y have different consumer sets and appear in opposite orders in b
+// and c. Neither should cross a page rule or be loaded by an unrelated page.
+const expectedOrder = {
+  a: ["base", "before-a", "shared-x", "rare-ab", "mixed", "after-a", "late"],
+  b: ["base", "rare-ab", "shared-y", "shared-x", "mixed", "only-b", "late"],
+  c: ["base", "shared-x", "shared-y", "only-c", "mixed", "late"],
+  d: ["base", "shared-y", "only-d", "late"],
+  e: ["base", "only-e", "shared-y", "late"],
+  f: ["only-f"],
 };
-const [common] = initialCss("a");
-assert.ok(common, "entry a must load a common stylesheet");
-// Entries b and c import the shared styles in opposite orders. The first
-// declared entry (b) wins the tie, regardless of graph traversal order.
-// Every common consumer imports base.css on startup. A lazy dependency on it
-// must not copy it into every remainder or move it ahead of the common group.
-// late.css follows entry-specific styles, so extracting it would reorder CSS.
-assert.deepEqual(selectors(common), ["shared-y", "shared-x", "base"]);
-
-const initialFiles = new Set([common]);
-for (const [entry, expected] of Object.entries(remainders)) {
+const initialFiles = new Set();
+for (const [entry, expected] of Object.entries(expectedOrder)) {
   const css = initialCss(entry);
-  assert.equal(css.length, 2, "expected common and entry CSS for " + entry);
-  assert.equal(css[0], common, "common CSS must load first for " + entry);
-  assert.deepEqual(selectors(css[1]), [...expected, "late"], "entry CSS for " + entry);
-  initialFiles.add(css[1]);
+  assert.deepEqual(css.flatMap(selectors), expected, "CSS order for " + entry);
+  for (const filename of css) {
+    assert.match(filename, /^[a-z0-9_-]{13}\.css$/u);
+    initialFiles.add(filename);
+  }
 }
 
-// An external import in the tail is hoisted to the start of the stylesheet.
-// Moving base.css to the earlier file would put it before that import.
+// Mixed initial/lazy styles are shared at startup too, including the suffix
+// after each page's local styles.
+const initialStyles = Array.from(initialFiles).flatMap(selectors);
+for (const style of ["base", "shared-x", "shared-y", "mixed", "late"]) {
+  assert.equal(
+    initialStyles.filter((name) => name === style).length,
+    1,
+    "one shared copy of " + style,
+  );
+}
+
+// External imports are emitted at the beginning of their file. The theme
+// import must stay after base.css and before only-e.css's own declarations.
 const guarded = initialCss("e");
-assert.equal(guarded.length, 2);
-assert.deepEqual(selectors(guarded[0]), ["shared-y", "shared-x"]);
-assert.deepEqual(selectors(guarded[1]), ["base", "only-e", "late"]);
-assert.match(fs.readFileSync(path.join(output, guarded[1]), "utf8"), /@import/u);
-for (const file of guarded) initialFiles.add(file);
-
-const unrelated = initialCss("f");
-assert.equal(unrelated.length, 1);
-assert.deepEqual(selectors(unrelated[0]), ["only-f"]);
-initialFiles.add(unrelated[0]);
-
-for (const filename of initialFiles) {
-  assert.match(filename, /^[a-z0-9_-]{13}\.css$/u);
-}
+const theme = guarded.find((name) => selectors(name).includes("only-e"));
+assert.ok(theme);
+assert.ok(guarded.indexOf(theme) > 0);
+assert.match(
+  fs.readFileSync(path.join(output, theme), "utf8"),
+  /@import[^;]*theme\.css[^;]*;.*\.only-e/su,
+);
 
 function deferredSelectors(entry) {
   const deferred = new Set(
