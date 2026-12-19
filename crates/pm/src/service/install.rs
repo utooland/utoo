@@ -135,30 +135,67 @@ fn ensure_platform_compatible(
     .into())
 }
 
+fn build_package_lookup(
+    groups: &HashMap<usize, Vec<(String, Package)>>,
+) -> HashMap<&str, &Package> {
+    groups
+        .values()
+        .flatten()
+        .map(|(path, package)| (path.as_str(), package))
+        .collect()
+}
+
+fn resolve_link_target<'a>(
+    package: &'a Package,
+    packages_by_path: &HashMap<&str, &'a Package>,
+) -> Option<&'a Package> {
+    if package.link != Some(true) {
+        return None;
+    }
+    let resolved = package.resolved.as_deref()?;
+    let key = resolved.strip_prefix("file:").unwrap_or(resolved);
+    packages_by_path.get(key).copied()
+}
+
 /// Check whether a lockfile package is compatible with the current platform.
+///
+/// For `link: true` entries whose metadata lives on the resolved target entry
+/// (npm's two-entry lockfile format for `file:` directory deps), `target`
+/// supplies the target entry's `os`/`cpu`/`optional`/`version` fields.
 ///
 /// - Returns `Ok(true)` when the package is compatible and should be installed.
 /// - Returns `Ok(false)` when an optional package is incompatible and should be skipped.
 /// - Returns `Err` (`EBADPLATFORM`) when a non-optional package has an incompatible `os`/`cpu`.
-fn check_platform_compatibility(path: &str, package: &Package) -> Result<bool> {
-    let incompatible_os = package.os.as_ref().filter(|os| !is_os_compatible(os));
-    let incompatible_cpu = package.cpu.as_ref().filter(|cpu| !is_cpu_compatible(cpu));
+fn check_platform_compatibility(
+    path: &str,
+    package: &Package,
+    target: Option<&Package>,
+) -> Result<bool> {
+    let os = package
+        .os
+        .as_ref()
+        .or_else(|| target.and_then(|t| t.os.as_ref()));
+    let cpu = package
+        .cpu
+        .as_ref()
+        .or_else(|| target.and_then(|t| t.cpu.as_ref()));
+    let incompatible_os = os.filter(|os| !is_os_compatible(os));
+    let incompatible_cpu = cpu.filter(|cpu| !is_cpu_compatible(cpu));
 
     if incompatible_os.is_none() && incompatible_cpu.is_none() {
         return Ok(true);
     }
 
-    if package.is_optional() {
+    if package.is_optional() || target.is_some_and(Package::is_optional) {
         return Ok(false);
     }
 
     let name = package.get_name(path);
-    ensure_platform_compatible(
-        &name,
-        package.version.as_deref(),
-        package.os.as_ref(),
-        package.cpu.as_ref(),
-    )?;
+    let version = package
+        .version
+        .as_deref()
+        .or_else(|| target.and_then(|t| t.version.as_deref()));
+    ensure_platform_compatible(&name, version, os, cpu)?;
     Ok(true)
 }
 
@@ -169,6 +206,7 @@ fn validate_required_platforms(
     groups: &HashMap<usize, Vec<(String, Package)>>,
     omit: &HashSet<OmitType>,
 ) -> Result<()> {
+    let packages_by_path = build_package_lookup(groups);
     let mut entries: Vec<(&str, &Package)> = groups
         .values()
         .flatten()
@@ -180,7 +218,8 @@ fn validate_required_platforms(
         if matches!(classify_lock_entry(package, omit), LockEntryAction::Skip) {
             continue;
         }
-        check_platform_compatibility(path, package)?;
+        let target = resolve_link_target(package, &packages_by_path);
+        check_platform_compatibility(path, package, target)?;
     }
 
     Ok(())
@@ -239,6 +278,7 @@ async fn reify_packages(
     // children. Within each level, tasks run concurrently. The install
     // scheduler owns clone/download dedupe, so package tasks only request the
     // concrete target they need.
+    let packages_by_path = build_package_lookup(groups);
     let mut depths: Vec<_> = groups.keys().cloned().collect();
     depths.sort_unstable();
 
@@ -276,7 +316,8 @@ async fn reify_packages(
                     // Skip optional packages (including `file:` directory links)
                     // when cpu or os is not compatible; reject non-optional
                     // platform mismatches with EBADPLATFORM before creating links.
-                    if !check_platform_compatibility(path, package)? {
+                    let link_target = resolve_link_target(package, &packages_by_path);
+                    if !check_platform_compatibility(path, package, link_target)? {
                         PROGRESS_BAR.inc(1);
                         continue;
                     }
@@ -568,54 +609,60 @@ impl InstallService {
         )?;
         let global_node_modules = get_global_package_dir(prefix)?;
         let root_path = global_install_root(prefix, &resolved.name)?;
+        let staging_parent = root_path.parent().ok_or_else(|| {
+            anyhow::anyhow!("Invalid global install root: {}", root_path.display())
+        })?;
         fs::create_dir_all(&global_node_modules).await?;
+        fs::create_dir_all(staging_parent).await?;
+
+        // Stage the new version on the same filesystem so an upgrade that fails
+        // platform validation or resolution leaves any existing install intact.
+        let staging_dir = tempfile::Builder::new()
+            .prefix(".utoo-global-staging-")
+            .tempdir_in(staging_parent)
+            .with_context(|| {
+                format!(
+                    "Failed to create global staging directory in {}",
+                    staging_parent.display()
+                )
+            })?;
+        let staged_root = staging_dir.path().join("pkg");
 
         tracing::debug!(
-            "Installing global package {} into {}",
+            "Installing global package {} into {} (staging: {})",
             resolved.name,
-            root_path.display()
+            root_path.display(),
+            staged_root.display()
         );
 
         let scheduler_handle = super::install_scheduler::InstallSchedulerHandle::start();
         let scheduler = scheduler_handle.scheduler();
 
         let install_result: Result<_> = async {
-            // This entry point is overwrite-oriented. `ut x` skips it on a
-            // cache hit; an explicit global install replaces only the requested
-            // tool and never touches siblings in the shared node_modules.
-            if fs::try_exists(&root_path).await.unwrap_or(false) {
-                fs::remove_dir_all(&root_path)
-                    .await
-                    .with_context(|| format!("Failed to replace {}", root_path.display()))?;
-            }
-
             scheduler
                 .ensure_clone(
                     resolved.name.clone(),
                     resolved.version.clone(),
                     resolved.tarball_url.clone(),
-                    root_path.clone(),
+                    staged_root.clone(),
                     ClonePolicy::Private,
                 )
                 .await
                 .context("Failed to materialize global package")?;
-            update_package_binary(&root_path, &resolved.name).await?;
+            update_package_binary(&staged_root, &resolved.name).await?;
 
-            let mut pkg: PackageJson = crate::util::json::load_package_json(&root_path)
+            let mut pkg: PackageJson = crate::util::json::load_package_json(&staged_root)
                 .await
                 .context("Failed to load installed global tool")?;
             // Re-check against the materialized package.json so non-registry
             // specs (git/github) whose manifests aren't known upfront are also
-            // rejected cleanly without leaving an incompatible tool on disk.
-            if let Err(err) = ensure_platform_compatible(
+            // rejected cleanly without disturbing an existing installation.
+            ensure_platform_compatible(
                 &pkg.name,
                 Some(&pkg.version),
                 pkg.os.as_ref(),
                 pkg.cpu.as_ref(),
-            ) {
-                let _ = fs::remove_dir_all(&root_path).await;
-                return Err(err);
-            }
+            )?;
             // Published packages are installed as dependencies, never as
             // workspace roots. Keep package.json intact; only the in-memory
             // resolution view suppresses workspace discovery.
@@ -623,11 +670,12 @@ impl InstallService {
 
             // Resolve production dependencies with the package itself as the
             // real root. Resolver paths therefore land below
-            // `<prefix>/lib/node_modules/<name>/node_modules`, not beside it.
+            // `<staged_root>/node_modules`, then move atomically into
+            // `<prefix>/lib/node_modules/<name>`.
             start_progress_bar();
             let resolve_start = Instant::now();
             let mut options =
-                Context::install_deps_options(root_path.clone(), scheduler.clone()).await;
+                Context::install_deps_options(staged_root.clone(), scheduler.clone()).await;
             // A package tarball may contain its publisher's lockfile. It does
             // not govern consumers, so never seed a global install from it.
             options.baseline = None;
@@ -640,14 +688,11 @@ impl InstallService {
             .context("Failed to resolve global package")?;
             finish_progress_bar("package-lock.json resolved", Some(resolve_start.elapsed()));
 
-            // The root was freshly materialized above. Reify only this tool's
-            // lock beneath its own node_modules; sibling global tools are
-            // outside `root_path` and cannot be pruned or overwritten.
+            // Reify only this tool's lock beneath its staged node_modules;
+            // sibling global tools and any previously installed version of this
+            // tool stay untouched until all checks and reification succeed.
             let groups = group_by_depth(&lock.packages);
-            if let Err(err) = validate_required_platforms(&groups, &HashSet::new()) {
-                let _ = fs::remove_dir_all(&root_path).await;
-                return Err(err);
-            }
+            validate_required_platforms(&groups, &HashSet::new())?;
             if !lock.packages.is_empty() {
                 start_progress_bar();
                 PROGRESS_BAR.set_length(lock.packages.len() as u64);
@@ -655,7 +700,7 @@ impl InstallService {
             let link_start = Instant::now();
             reify_packages(
                 &groups,
-                &root_path,
+                &staged_root,
                 &HashSet::new(),
                 &scheduler,
                 ReifyMode::Incremental,
@@ -663,11 +708,15 @@ impl InstallService {
             .await
             .context("Failed to install global package")?;
             finish_progress_bar("node_modules cloned", Some(link_start.elapsed()));
+
+            let backup_root = staging_dir.path().join("backup");
+            replace_directory_atomically(&staged_root, &root_path, &backup_root).await?;
             Ok(lock)
         }
         .await;
         let counts = scheduler_handle.shutdown().await;
         let lock = install_result?;
+        drop(staging_dir);
 
         // Dependency lifecycle only: the shared queue knows only
         // preinstall/install/postinstall. Add the root package explicitly
@@ -697,6 +746,22 @@ impl InstallService {
         print_install_counts(counts.cloned, counts.reused, counts.downloaded);
         Ok(())
     }
+}
+
+async fn replace_directory_atomically(staged: &Path, target: &Path, backup: &Path) -> Result<()> {
+    let had_existing = fs::try_exists(target).await.unwrap_or(false);
+    if had_existing {
+        fs::rename(target, backup)
+            .await
+            .with_context(|| format!("Failed to stage backup of {}", target.display()))?;
+    }
+    if let Err(err) = fs::rename(staged, target).await {
+        if had_existing {
+            let _ = fs::rename(backup, target).await;
+        }
+        return Err(err).with_context(|| format!("Failed to replace {}", target.display()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -958,7 +1023,7 @@ mod tests {
             ..Package::default()
         };
         assert!(
-            !check_platform_compatibility("node_modules/opt-native", &optional_pkg).unwrap(),
+            !check_platform_compatibility("node_modules/opt-native", &optional_pkg, None).unwrap(),
             "incompatible optional dependency should be skipped"
         );
 
@@ -968,7 +1033,7 @@ mod tests {
             os: Some(bad_os),
             ..Package::default()
         };
-        let err = check_platform_compatibility("node_modules/req-native", &required_os_pkg)
+        let err = check_platform_compatibility("node_modules/req-native", &required_os_pkg, None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("EBADPLATFORM"), "got: {err}");
@@ -981,7 +1046,7 @@ mod tests {
             cpu: Some(bad_cpu),
             ..Package::default()
         };
-        let err = check_platform_compatibility("node_modules/req-cpu", &required_cpu_pkg)
+        let err = check_platform_compatibility("node_modules/req-cpu", &required_cpu_pkg, None)
             .unwrap_err()
             .to_string();
         assert!(err.contains("EBADPLATFORM"), "got: {err}");
@@ -1076,6 +1141,58 @@ mod tests {
         .await
         .unwrap();
         assert!(!temp.path().join("node_modules/opt-local-native").exists());
+
+        // npm two-entry lockfile format for `optionalDependencies.native = "file:./native"`:
+        // `node_modules/native` carries only `resolved` + `link: true`, while `os` and
+        // `optional: true` live on the target entry `native`.
+        let native_dir = temp.path().join("native");
+        fs::create_dir_all(&native_dir).await.unwrap();
+        let two_entry_link = Package {
+            resolved: Some("native".to_string()),
+            link: Some(true),
+            ..Package::default()
+        };
+        let two_entry_optional_target = Package {
+            version: Some("1.0.0".to_string()),
+            os: Some(PlatformConstraint::Many(vec![
+                "never-matching-os".to_string(),
+            ])),
+            optional: Some(true),
+            ..Package::default()
+        };
+        let mut two_entry_opt_groups = HashMap::new();
+        two_entry_opt_groups.insert(0, vec![("native".to_string(), two_entry_optional_target)]);
+        two_entry_opt_groups.insert(
+            1,
+            vec![("node_modules/native".to_string(), two_entry_link.clone())],
+        );
+        assert!(validate_required_platforms(&two_entry_opt_groups, &HashSet::new()).is_ok());
+        reify_packages(
+            &two_entry_opt_groups,
+            temp.path(),
+            &HashSet::new(),
+            &scheduler,
+            ReifyMode::Incremental,
+        )
+        .await
+        .unwrap();
+        assert!(!temp.path().join("node_modules/native").exists());
+
+        // Non-optional two-entry `file:` lockfile must reject with EBADPLATFORM.
+        let two_entry_required_target = Package {
+            version: Some("1.0.0".to_string()),
+            os: Some(PlatformConstraint::Many(vec![
+                "never-matching-os".to_string(),
+            ])),
+            ..Package::default()
+        };
+        let mut two_entry_req_groups = HashMap::new();
+        two_entry_req_groups.insert(0, vec![("native".to_string(), two_entry_required_target)]);
+        two_entry_req_groups.insert(1, vec![("node_modules/native".to_string(), two_entry_link)]);
+        let err = validate_required_platforms(&two_entry_req_groups, &HashSet::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("EBADPLATFORM"), "got: {err}");
 
         scheduler_handle.shutdown().await;
     }
