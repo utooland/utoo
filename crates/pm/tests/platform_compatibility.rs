@@ -197,7 +197,7 @@ fn global_upgrade_preserves_previous_version_on_incompatible_transitive_dep() {
     );
 
     let bin_path = if cfg!(windows) {
-        prefix.path().join("tool.cmd")
+        prefix.path().join("tool")
     } else {
         prefix.path().join("bin").join("tool")
     };
@@ -207,9 +207,18 @@ fn global_upgrade_preserves_previous_version_on_incompatible_transitive_dep() {
         bin_path.display()
     );
 
-    let run_v1 = Command::new(&bin_path).output().unwrap();
-    assert!(run_v1.status.success(), "{run_v1:?}");
-    assert_eq!(String::from_utf8_lossy(&run_v1.stdout).trim(), "tool-1.0.0");
+    let assert_tool_v1 = || {
+        // Global bins are symlinks. Windows needs Node to run the linked JS file.
+        let output = if cfg!(windows) {
+            Command::new("node").arg(&bin_path).output()
+        } else {
+            Command::new(&bin_path).output()
+        }
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "tool-1.0.0");
+    };
+    assert_tool_v1();
 
     // 2. Attempt upgrade to tool@2.0.0 whose required dependency is incompatible.
     let v2_out = utoo_cmd(workdir.path(), cache.path())
@@ -238,12 +247,7 @@ fn global_upgrade_preserves_previous_version_on_incompatible_transitive_dep() {
     assert!(combined.contains("bad-native@1.0.0"), "got: {combined}");
 
     // 3. The previously installed tool@1.0.0 must still exist and run cleanly.
-    let run_after = Command::new(&bin_path).output().unwrap();
-    assert!(run_after.status.success(), "{run_after:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&run_after.stdout).trim(),
-        "tool-1.0.0"
-    );
+    assert_tool_v1();
 }
 
 #[test]
