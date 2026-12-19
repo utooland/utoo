@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use clap::error::ErrorKind as ClapErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
-use crate::cli::{Cli, Commands, detect_shell_from_env};
+use crate::cli::{Cli, Commands, detect_shell_from_env, normalize_cli_args};
 use crate::cmd::clean::clean;
 use crate::cmd::list::list_dependencies;
 use crate::cmd::rebuild::rebuild;
@@ -128,7 +128,8 @@ fn main() {
 }
 
 async fn async_main() -> Result<()> {
-    let args: Vec<String> = std::env::args().collect();
+    let raw_args: Vec<String> = std::env::args().collect();
+    let args = normalize_cli_args(&raw_args);
     let json_requested = has_flag_before_delimiter(&args, "--json");
     let no_color_requested = has_flag_before_delimiter(&args, "--no-color");
     let color = ColorPolicy::from(
@@ -455,9 +456,18 @@ async fn async_main() -> Result<()> {
         Some(Commands::Pack {
             path,
             pack_destination,
+            recursive,
             dry_run,
         }) => {
-            cmd::pm_pack::pack(path, pack_destination, dry_run.into()).await?;
+            let recursive = recursive || cli.workspaces;
+            let filter = if !cli.workspace.is_empty() {
+                WorkspaceFilter::Selected(cli.workspace)
+            } else if recursive {
+                WorkspaceFilter::All
+            } else {
+                WorkspaceFilter::Current
+            };
+            cmd::pm_pack::pack(path, pack_destination, filter, recursive, dry_run.into()).await?;
             log_time_end("Pack complete");
         }
         Some(Commands::Publish {

@@ -36,17 +36,12 @@ pub fn matches_pattern(text: &str, pattern: &str) -> bool {
         return true;
     }
 
-    // special handle when /*
-    if let Some(scope) = pattern.strip_suffix("/*") {
-        return text.starts_with(scope);
-    }
-
     // starts with *
     if let Some(suffix) = pattern.strip_prefix('*') {
         return text.ends_with(suffix);
     }
 
-    // ends with *
+    // ends with * (including `@scope/*` and `packages/*`, preserving the `/` boundary)
     if let Some(prefix) = pattern.strip_suffix('*') {
         return text.starts_with(prefix);
     }
@@ -84,6 +79,10 @@ mod tests {
         assert!(matches_pattern("@types/node", "@types/*"));
         assert!(matches_pattern("@scope/package", "@scope/*"));
         assert!(!matches_pattern("@other/package", "@scope/*"));
+        assert!(!matches_pattern("@foobar/b", "@foo/*"));
+        assert!(!matches_pattern("@foo", "@foo/*"));
+        assert!(matches_pattern("packages/a", "packages/*"));
+        assert!(!matches_pattern("packages-extra/a", "packages/*"));
     }
 
     #[test]
