@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::error::CliError;
-use crate::helper::workspace::init_project_root;
+use crate::helper::ruborist_context::Context as FsContext;
 use crate::model::RunMode;
 use crate::model::cli_output::{
     PackFile, PackOutput, PackResult as CliPackResult, WorkspacePackResult,
@@ -69,8 +69,10 @@ pub async fn pack(
     // 2. Output filename collisions across members (e.g. `@foo/bar` and
     //    `foo-bar` in the same destination) fail before overwriting anything.
     let mut packed = Vec::with_capacity(roots.len());
+    let mut outputs =
+        pack_service::PackOutputs::for_workspaces(&roots, destination.as_deref()).await?;
     for package_root in roots {
-        let result = pack_service::pack(&package_root, output)
+        let result = pack_service::pack(&package_root, output, Some(&mut outputs))
             .await
             .with_context(|| format!("Failed to pack {}", package_root.display()))?;
         packed.push((package_root, result));
@@ -126,7 +128,8 @@ fn plan_workspace_tarball_paths(
         return Ok(vec![None; packed.len()]);
     }
 
-    let mut seen: HashMap<PathBuf, String> = HashMap::with_capacity(packed.len());
+    let mut seen = HashMap::with_capacity(packed.len());
+    let mut folded = HashMap::new();
     let mut planned = Vec::with_capacity(packed.len());
 
     for (package_root, result) in packed {
@@ -134,7 +137,17 @@ fn plan_workspace_tarball_paths(
         let filename = result.tarball_filename();
         let raw_path = output_dir.join(&filename);
         let key = normalize_lexical_path(&raw_path);
-        if let Some(existing_pkg) = seen.insert(key, result.name.clone()) {
+        let mut collision = seen.insert(key, &result.name);
+        // Only a shared destination can alias two different members' files.
+        // Probe its volume only for a pair of case variants.
+        if collision.is_none()
+            && let Some(dest) = destination
+            && let Some(other) = folded.insert(filename.to_ascii_lowercase(), &result.name)
+            && ignores_filename_case(dest)?
+        {
+            collision = Some(other);
+        }
+        if let Some(existing_pkg) = collision {
             anyhow::bail!(
                 "Tarball filename collision at {}: both '{}' and '{}' produce '{}'",
                 raw_path.display(),
@@ -147,6 +160,18 @@ fn plan_workspace_tarball_paths(
     }
 
     Ok(planned)
+}
+
+fn ignores_filename_case(destination: &Path) -> Result<bool> {
+    let directory = destination
+        .ancestors()
+        .find(|dir| dir.is_dir())
+        .context("No existing parent for pack destination")?;
+    let probe = tempfile::Builder::new()
+        .suffix(".tgz")
+        .tempfile_in(directory)
+        .with_context(|| format!("Failed to check filename case in {}", directory.display()))?;
+    Ok(probe.path().with_extension("TGZ").try_exists()?)
 }
 
 fn normalize_lexical_path(path: &Path) -> PathBuf {
@@ -172,7 +197,8 @@ async fn pack_one(
     mode: RunMode,
     output: ScriptOutput,
 ) -> Result<(pack_service::PackResult, Option<PathBuf>)> {
-    let result = pack_service::pack(package_root, output).await?;
+    let mut outputs = pack_service::PackOutputs::new(destination);
+    let result = pack_service::pack(package_root, output, Some(&mut outputs)).await?;
 
     let tarball_path = match mode {
         RunMode::DryRun => None,
@@ -204,7 +230,8 @@ async fn resolve_pack_roots(
     skip_private: bool,
 ) -> Result<Vec<PathBuf>> {
     let is_selected = matches!(filter, WorkspaceFilter::Selected(_));
-    let root = init_project_root(cwd).await?;
+    // Lifecycle scripts derive INIT_CWD from the process working directory.
+    let root = FsContext::discovery().find_root_path(cwd).await?;
     let private_policy = if skip_private {
         PrivateMemberPolicy::Skip
     } else {
