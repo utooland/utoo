@@ -4,6 +4,7 @@ use std::path::Path;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::Value;
 use utoo_ruborist::builder::PeerDeps;
+use utoo_ruborist::compat::PlatformConstraint;
 use utoo_ruborist::lock::{LockPackage, PackageLock};
 use utoo_ruborist::manifest::PackageJson;
 use utoo_ruborist::registry::resolve_package;
@@ -194,6 +195,8 @@ pub struct ResolvedPackageSpec {
     pub tarball_url: String,
     pub integrity: Option<String>,
     pub shasum: Option<String>,
+    pub os: Option<PlatformConstraint>,
+    pub cpu: Option<PlatformConstraint>,
 }
 
 pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageSpec> {
@@ -216,6 +219,8 @@ pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageS
                 tarball_url,
                 integrity: resolved.manifest.dist.integrity.clone(),
                 shasum: resolved.manifest.dist.shasum.clone(),
+                os: resolved.manifest.os.clone(),
+                cpu: resolved.manifest.cpu.clone(),
             })
         }
         PackageSpec::Git { url, commit_ish } => {
@@ -227,6 +232,8 @@ pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageS
                 tarball_url: resolved.resolved_url.clone(),
                 integrity: None,
                 shasum: None,
+                os: None,
+                cpu: None,
             })
         }
         PackageSpec::GitHub {
@@ -242,6 +249,8 @@ pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageS
                 tarball_url: resolved.resolved_url.clone(),
                 integrity: None,
                 shasum: None,
+                os: None,
+                cpu: None,
             })
         }
         PackageSpec::Local { protocol, .. } => {

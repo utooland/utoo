@@ -1430,6 +1430,8 @@ mod tests {
             tarball_url: "https://registry.example.com/pkg.tgz".to_string(),
             integrity: None,
             shasum: None,
+            os: None,
+            cpu: None,
         };
         assert!(validate_resolved_optional_package(&target, "1.1.14", &valid).is_ok());
 
@@ -1440,6 +1442,8 @@ mod tests {
             tarball_url: "https://registry.example.com/pkg.tgz".to_string(),
             integrity: None,
             shasum: None,
+            os: None,
+            cpu: None,
         };
         assert!(validate_resolved_optional_package(&target, "1.1.14", &wrong_name).is_err());
 
@@ -1450,6 +1454,8 @@ mod tests {
             tarball_url: "https://registry.example.com/pkg.tgz".to_string(),
             integrity: None,
             shasum: None,
+            os: None,
+            cpu: None,
         };
         assert!(validate_resolved_optional_package(&target, "1.1.14", &wrong_version).is_err());
 
@@ -1460,6 +1466,8 @@ mod tests {
             tarball_url: String::new(),
             integrity: None,
             shasum: None,
+            os: None,
+            cpu: None,
         };
         assert!(validate_resolved_optional_package(&target, "1.1.14", &empty_tarball).is_err());
     }

@@ -116,11 +116,6 @@ SKIP_PEER_STRICT=(
   testing-peer-deps-unresolvable
 )
 
-# [SKIP:platform-reject] utoo does not check os/cpu/libc fields (EBADPLATFORM).
-SKIP_PLATFORM=(
-  platform-specification
-)
-
 # [SKIP:dep-cycle-oom] infinite dep cycle causes OOM/timeout — CI runner kills
 # the whole job with SIGTERM once utoo goes into a recursive fetch loop.
 SKIP_DEP_CYCLE=(
@@ -153,7 +148,6 @@ _add_skip "file: target missing from fixture port" "${SKIP_FILE_TARGET_MISSING[@
 _add_skip "file: resolver limitation"              "${SKIP_FILE_SEMANTIC[@]}"
 _add_skip "optional transitive"  "${SKIP_OPTIONAL_TRANSITIVE[@]}"
 _add_skip "strict peer deps"    "${SKIP_PEER_STRICT[@]}"
-_add_skip "platform reject"     "${SKIP_PLATFORM[@]}"
 _add_skip "dep cycle OOM"       "${SKIP_DEP_CYCLE[@]}"
 _add_skip "mock registry only"  "${SKIP_REGISTRY_ONLY[@]}"
 _add_skip "misc"                "${SKIP_MISC[@]}"
@@ -213,6 +207,8 @@ test_install_success() {
 test_install_failure() {
   local name="$1"
   local reason="$2"
+  shift 2
+  local expected_patterns=("$@")
   local dir="$ARBORIST_DIR/$name"
 
   if [ ! -f "$dir/package.json" ]; then
@@ -228,9 +224,19 @@ test_install_failure() {
   cd "$dir"
   clean_fixture .
 
-  if utoo install 2>&1; then
+  local output
+  if output=$(utoo install 2>&1); then
+    echo "$output"
     fail "$name (should have failed: $reason)"
   else
+    echo "$output"
+    local pattern
+    for pattern in "${expected_patterns[@]}"; do
+      if ! printf '%s\n' "$output" | grep -qF -- "$pattern"; then
+        fail "$name (failed without expected output '$pattern': $reason)"
+        return
+      fi
+    done
     pass "$name (correctly failed: $reason)"
   fi
 }
@@ -575,7 +581,7 @@ done
 for name in \
   platform-specification \
 ; do
-  should_run "$name" && test_install_failure "$name" "platform mismatch"
+  should_run "$name" && test_install_failure "$name" "platform mismatch" "EBADPLATFORM" "platform-specifying-test-package"
 done
 
 # ================================================================

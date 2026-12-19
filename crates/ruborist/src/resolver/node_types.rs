@@ -14,7 +14,7 @@ use crate::model::node::EdgeType;
 /// Snapshot of node dependency flags to avoid borrowing conflicts.
 #[derive(Debug, Clone, Copy)]
 struct NodeFlags {
-    is_root: bool,
+    is_importer: bool,
     is_prod: bool,
     is_dev: bool,
     is_optional: bool,
@@ -24,7 +24,7 @@ struct NodeFlags {
 /// Update target node type based on source node and edge type.
 ///
 /// This function propagates dependency types through the graph according to npm rules:
-/// - Root dependencies directly set the target node type
+/// - Importer (root and workspace member) dependencies directly set the target node type
 /// - Prod dependencies propagate through prod edges
 /// - Dev/Optional flags propagate only when appropriate
 ///
@@ -37,13 +37,23 @@ pub fn update_node_type_from_edge(
     to_index: NodeIndex,
     edge_type: &EdgeType,
 ) -> bool {
+    update_node_type_from_resolved_edge(graph, from_index, to_index, edge_type, false)
+}
+
+fn update_node_type_from_resolved_edge(
+    graph: &mut DependencyGraph,
+    from_index: NodeIndex,
+    to_index: NodeIndex,
+    edge_type: &EdgeType,
+    optional_peer: bool,
+) -> bool {
     // Extract source node information to avoid borrowing conflicts
     let source_flags = {
         let from_node = graph
             .get_node(from_index)
             .expect("Source node must exist in graph");
         NodeFlags {
-            is_root: from_node.is_root(),
+            is_importer: from_node.is_root() || from_node.is_workspace(),
             is_prod: from_node.is_prod,
             is_dev: from_node.is_dev,
             is_optional: from_node.is_optional,
@@ -61,8 +71,20 @@ pub fn update_node_type_from_edge(
         to_node.is_peer,
     );
 
-    // Root node dependencies directly determine target type
-    if source_flags.is_root {
+    let target_is_required_dev = to_node.is_dev && !to_node.is_optional;
+    let target_is_required_peer = to_node.is_peer && !to_node.is_optional;
+    let source_is_required_dev = source_flags.is_dev && !source_flags.is_optional;
+    let source_is_required_peer = source_flags.is_peer && !source_flags.is_optional;
+
+    if optional_peer {
+        // Optional peer edges opportunistically bind to a package supplied
+        // elsewhere; they must not promote an optional package to required
+        // prod, nor weaken a required prod/dev/peer dependency into optional.
+        if !to_node.is_prod && !to_node.is_dev && !to_node.is_peer {
+            to_node.is_optional = true;
+        }
+    } else if source_flags.is_importer {
+        // Root and workspace member dependencies directly determine target type
         match edge_type {
             EdgeType::Prod => {
                 to_node.is_prod = true;
@@ -77,41 +99,47 @@ pub fn update_node_type_from_edge(
                 }
             }
             EdgeType::Optional => {
-                if !to_node.is_prod && !to_node.is_dev {
+                if !to_node.is_prod && !to_node.is_dev && !target_is_required_peer {
                     to_node.is_optional = true;
                 }
             }
             EdgeType::Peer => {
                 if !to_node.is_prod && !to_node.is_dev {
                     to_node.is_peer = true;
+                    to_node.is_optional = false;
                 }
             }
         }
-    } else {
-        // Propagate types from non-root nodes
-        // 1. Source's dev status propagates to target
-        // 2. If edge is Optional, target gets optional flag (unless already prod)
-        if source_flags.is_dev && !to_node.is_prod {
+    } else if source_flags.is_prod && *edge_type != EdgeType::Optional {
+        // Prod source with non-optional edge -> target becomes required prod
+        to_node.is_prod = true;
+        to_node.is_dev = false;
+        to_node.is_optional = false;
+        to_node.is_peer = false;
+    } else if source_is_required_dev && *edge_type != EdgeType::Optional {
+        // Required dev source with non-optional edge -> target becomes required dev
+        // (clears any earlier optional mark so traversal order cannot leave stale optional=true)
+        if !to_node.is_prod {
             to_node.is_dev = true;
-        }
-
-        // Handle edge type
-        if *edge_type == EdgeType::Optional && !to_node.is_prod {
-            // Optional edge -> target is optional
-            to_node.is_optional = true;
-        } else if source_flags.is_prod && *edge_type != EdgeType::Optional {
-            // Prod source with non-optional edge -> target becomes prod
-            to_node.is_prod = true;
-            to_node.is_dev = false;
             to_node.is_optional = false;
-            to_node.is_peer = false;
-        } else if source_flags.is_optional && !to_node.is_prod {
-            // Optional source propagates optional status
-            // Note: don't check !is_dev here - devOptional packages should propagate both flags
-            to_node.is_optional = true;
-        } else if source_flags.is_peer && !to_node.is_prod && !to_node.is_dev {
-            to_node.is_peer = true;
         }
+    } else if source_is_required_peer && *edge_type != EdgeType::Optional {
+        // Required peer source with non-optional edge -> target becomes required peer
+        if !to_node.is_prod && !to_node.is_dev {
+            to_node.is_peer = true;
+            to_node.is_optional = false;
+        }
+    } else if *edge_type == EdgeType::Optional || source_flags.is_optional {
+        // Optional edge or optional/devOptional source -> target is optional
+        // unless already required (prod, required dev, or required peer)
+        if !to_node.is_prod && !target_is_required_dev && !target_is_required_peer {
+            to_node.is_optional = true;
+            if source_flags.is_dev {
+                to_node.is_dev = true;
+            }
+        }
+    } else if source_flags.is_peer && !to_node.is_prod && !to_node.is_dev {
+        to_node.is_peer = true;
     }
 
     (
@@ -144,7 +172,7 @@ pub fn compute_node_types(graph: &mut DependencyGraph) {
     // their direct deps, and the fixpoint re-queues every changed node's
     // children, so the whole reachable graph is covered without visiting leaves
     // that have nothing to propagate.
-    let mut queued: HashSet<NodeIndex> = graph
+    let mut worklist: VecDeque<NodeIndex> = graph
         .graph
         .node_indices()
         .filter(|&i| {
@@ -153,24 +181,26 @@ pub fn compute_node_types(graph: &mut DependencyGraph) {
                 .is_some_and(|n| n.is_root() || n.is_workspace())
         })
         .collect();
-    let mut worklist: VecDeque<NodeIndex> = queued.iter().copied().collect();
+    let mut queued: HashSet<NodeIndex> = worklist.iter().copied().collect();
 
     while let Some(src) = worklist.pop_front() {
         queued.remove(&src);
 
         // Snapshot resolved out-edges so we can mutate targets while iterating.
-        let edges: Vec<(NodeIndex, EdgeType)> = graph
+        let edges: Vec<(NodeIndex, EdgeType, bool)> = graph
             .get_dependency_edges(src)
             .into_iter()
             .filter_map(|(_, edge)| {
                 edge.to
                     .filter(|_| edge.valid)
-                    .map(|to| (to, edge.edge_type))
+                    .map(|to| (to, edge.edge_type, edge.optional_peer))
             })
             .collect();
 
-        for (to, edge_type) in edges {
-            if update_node_type_from_edge(graph, src, to, &edge_type) && queued.insert(to) {
+        for (to, edge_type, optional_peer) in edges {
+            if update_node_type_from_resolved_edge(graph, src, to, &edge_type, optional_peer)
+                && queued.insert(to)
+            {
                 worklist.push_back(to);
             }
         }
@@ -303,5 +333,389 @@ mod tests {
             target.is_optional,
             "should be optional (inherited from devOptional source)"
         );
+    }
+
+    #[tokio::test]
+    async fn workspace_member_dev_dependency_sets_dev_flag_in_lock() {
+        use std::path::Path;
+
+        use serde_json::json;
+
+        use crate::model::node::{DevDeps, PeerDeps};
+        use crate::resolver::builder::{
+            BuildDepsConfig, add_workspace_member, build_deps_with_config,
+        };
+        use crate::resolver::edges::{EdgeContext, add_edges_from};
+        use crate::traits::progress::NoopReceiver;
+        use crate::traits::registry::mock::MockRegistryClient;
+
+        let root_pkg: PackageJson = serde_json::from_value(json!({
+            "name": "ws-root",
+            "version": "1.0.0",
+            "workspaces": ["packages/*"]
+        }))
+        .unwrap();
+        let app_pkg: PackageJson = serde_json::from_value(json!({
+            "name": "app",
+            "version": "1.0.0",
+            "dependencies": { "prod-lib": "1.0.0" },
+            "devDependencies": { "win-only-dev": "1.0.0" }
+        }))
+        .unwrap();
+
+        let mut registry = MockRegistryClient::new();
+        registry.add_package(
+            "prod-lib",
+            "1.0.0",
+            serde_json::from_value(json!({
+                "name": "prod-lib",
+                "version": "1.0.0",
+                "dist": { "tarball": "https://registry.test/prod-lib-1.0.0.tgz" }
+            }))
+            .unwrap(),
+        );
+        registry.add_package(
+            "win-only-dev",
+            "1.0.0",
+            serde_json::from_value(json!({
+                "name": "win-only-dev",
+                "version": "1.0.0",
+                "os": ["win32"],
+                "dependencies": { "win-only-sub": "1.0.0" },
+                "dist": { "tarball": "https://registry.test/win-only-dev-1.0.0.tgz" }
+            }))
+            .unwrap(),
+        );
+        registry.add_package(
+            "win-only-sub",
+            "1.0.0",
+            serde_json::from_value(json!({
+                "name": "win-only-sub",
+                "version": "1.0.0",
+                "dist": { "tarball": "https://registry.test/win-only-sub-1.0.0.tgz" }
+            }))
+            .unwrap(),
+        );
+
+        let root_path = Path::new("/project");
+        let mut graph = DependencyGraph::from_package_json(root_path.into(), root_pkg.clone());
+        let root_index = graph.root_index;
+        let edge_ctx = EdgeContext::new(PeerDeps::Include, DevDeps::Include);
+        add_edges_from(&mut graph, root_index, &root_pkg, &edge_ctx);
+        add_workspace_member(
+            &mut graph,
+            root_index,
+            "app",
+            root_path.join("packages/app"),
+            &app_pkg,
+            &edge_ctx,
+        );
+
+        build_deps_with_config(
+            &mut graph,
+            &registry,
+            BuildDepsConfig::default().with_peer_deps(PeerDeps::Include),
+            &NoopReceiver,
+        )
+        .await
+        .unwrap();
+
+        let (packages, _) = graph.serialize_to_packages_pruned(root_path);
+        assert_eq!(packages["node_modules/win-only-dev"].dev, Some(true));
+        assert_eq!(packages["node_modules/win-only-sub"].dev, Some(true));
+        assert_eq!(packages["node_modules/prod-lib"].dev, None);
+    }
+
+    #[tokio::test]
+    async fn optional_peer_does_not_promote_optional_dep_to_prod() {
+        use std::path::Path;
+
+        use serde_json::json;
+
+        use crate::model::node::{DevDeps, PeerDeps};
+        use crate::resolver::builder::{BuildDepsConfig, build_deps_with_config};
+        use crate::resolver::edges::{EdgeContext, add_edges_from};
+        use crate::traits::progress::NoopReceiver;
+        use crate::traits::registry::mock::MockRegistryClient;
+
+        let mut registry = MockRegistryClient::new();
+        registry.add_package(
+            "lib",
+            "1.0.0",
+            serde_json::from_value(json!({
+                "name": "lib",
+                "version": "1.0.0",
+                "peerDependencies": { "native": "*" },
+                "peerDependenciesMeta": { "native": { "optional": true } },
+                "dist": { "tarball": "https://registry.test/lib-1.0.0.tgz" }
+            }))
+            .unwrap(),
+        );
+        registry.add_package(
+            "native",
+            "1.0.0",
+            serde_json::from_value(json!({
+                "name": "native",
+                "version": "1.0.0",
+                "os": ["never-matching-os"],
+                "dist": { "tarball": "https://registry.test/native-1.0.0.tgz" }
+            }))
+            .unwrap(),
+        );
+
+        let root_path = Path::new("/project");
+
+        // 1. Root optionalDependencies + lib optional peer -> native stays optional.
+        let opt_root: PackageJson = serde_json::from_value(json!({
+            "name": "root",
+            "version": "1.0.0",
+            "dependencies": { "lib": "1.0.0" },
+            "optionalDependencies": { "native": "1.0.0" }
+        }))
+        .unwrap();
+        let mut graph = DependencyGraph::from_package_json(root_path.into(), opt_root.clone());
+        let root_index = graph.root_index;
+        add_edges_from(
+            &mut graph,
+            root_index,
+            &opt_root,
+            &EdgeContext::new(PeerDeps::Include, DevDeps::Include),
+        );
+        build_deps_with_config(
+            &mut graph,
+            &registry,
+            BuildDepsConfig::default().with_peer_deps(PeerDeps::Include),
+            &NoopReceiver,
+        )
+        .await
+        .unwrap();
+        let (packages, _) = graph.serialize_to_packages_pruned(root_path);
+        assert_eq!(packages["node_modules/native"].optional, Some(true));
+        assert_eq!(packages["node_modules/native"].dev, None);
+
+        // 2. Root devDependencies + lib optional peer -> native stays required dev (not optional).
+        let dev_root: PackageJson = serde_json::from_value(json!({
+            "name": "root",
+            "version": "1.0.0",
+            "dependencies": { "lib": "1.0.0" },
+            "devDependencies": { "native": "1.0.0" }
+        }))
+        .unwrap();
+        let mut graph = DependencyGraph::from_package_json(root_path.into(), dev_root.clone());
+        let root_index = graph.root_index;
+        add_edges_from(
+            &mut graph,
+            root_index,
+            &dev_root,
+            &EdgeContext::new(PeerDeps::Include, DevDeps::Include),
+        );
+        build_deps_with_config(
+            &mut graph,
+            &registry,
+            BuildDepsConfig::default().with_peer_deps(PeerDeps::Include),
+            &NoopReceiver,
+        )
+        .await
+        .unwrap();
+        let (packages, _) = graph.serialize_to_packages_pruned(root_path);
+        assert_eq!(packages["node_modules/native"].dev, Some(true));
+        assert_eq!(packages["node_modules/native"].optional, None);
+
+        // 3. Root dependencies + lib optional peer -> native stays required prod.
+        let prod_root: PackageJson = serde_json::from_value(json!({
+            "name": "root",
+            "version": "1.0.0",
+            "dependencies": { "lib": "1.0.0", "native": "1.0.0" }
+        }))
+        .unwrap();
+        let mut graph = DependencyGraph::from_package_json(root_path.into(), prod_root.clone());
+        let root_index = graph.root_index;
+        add_edges_from(
+            &mut graph,
+            root_index,
+            &prod_root,
+            &EdgeContext::new(PeerDeps::Include, DevDeps::Include),
+        );
+        build_deps_with_config(
+            &mut graph,
+            &registry,
+            BuildDepsConfig::default().with_peer_deps(PeerDeps::Include),
+            &NoopReceiver,
+        )
+        .await
+        .unwrap();
+        let (packages, _) = graph.serialize_to_packages_pruned(root_path);
+        assert_eq!(packages["node_modules/native"].optional, None);
+        assert_eq!(packages["node_modules/native"].dev, None);
+
+        // Case 3: Root declares `peerDependencies.native = "*"` (required peer)
+        // and depends on `lib` whose `peerDependenciesMeta.native.optional = true`.
+        // The optional peer edge from `lib` must not downgrade `native` to optional.
+        let peer_root: PackageJson = serde_json::from_value(serde_json::json!({
+            "name": "root",
+            "version": "1.0.0",
+            "dependencies": { "lib": "1.0.0" },
+            "peerDependencies": { "native": "*" }
+        }))
+        .unwrap();
+        let mut graph = DependencyGraph::from_package_json(root_path.into(), peer_root.clone());
+        let root_index = graph.root_index;
+        add_edges_from(
+            &mut graph,
+            root_index,
+            &peer_root,
+            &EdgeContext::new(PeerDeps::Include, DevDeps::Include),
+        );
+        build_deps_with_config(
+            &mut graph,
+            &registry,
+            BuildDepsConfig::default().with_peer_deps(PeerDeps::Include),
+            &NoopReceiver,
+        )
+        .await
+        .unwrap();
+        let (packages, _) = graph.serialize_to_packages_pruned(root_path);
+        assert_eq!(packages["node_modules/native"].peer, Some(true));
+        assert_eq!(packages["node_modules/native"].optional, None);
+        assert_eq!(packages["node_modules/native"].dev, None);
+    }
+
+    #[test]
+    fn required_peer_dominates_optional_peer_regardless_of_edge_order() {
+        for reverse in [false, true] {
+            let root_pkg = PackageJson::new("root", "1.0.0");
+            let mut graph = DependencyGraph::from_package_json(PathBuf::from("."), root_pkg);
+            let root = graph.root_index;
+
+            let lib = graph.add_node(PackageNode::from_version_manifest(
+                "lib".to_string(),
+                PathBuf::from("node_modules/lib"),
+                Arc::new(create_version_manifest("lib", "1.0.0")),
+            ));
+            let native = graph.add_node(PackageNode::from_version_manifest(
+                "native".to_string(),
+                PathBuf::from("node_modules/native"),
+                Arc::new(create_version_manifest("native", "1.0.0")),
+            ));
+            graph.get_node_mut(lib).unwrap().is_prod = true;
+
+            if reverse {
+                update_node_type_from_resolved_edge(&mut graph, lib, native, &EdgeType::Peer, true);
+                update_node_type_from_resolved_edge(
+                    &mut graph,
+                    root,
+                    native,
+                    &EdgeType::Peer,
+                    false,
+                );
+            } else {
+                update_node_type_from_resolved_edge(
+                    &mut graph,
+                    root,
+                    native,
+                    &EdgeType::Peer,
+                    false,
+                );
+                update_node_type_from_resolved_edge(&mut graph, lib, native, &EdgeType::Peer, true);
+            }
+
+            let node = graph.get_node(native).unwrap();
+            assert!(
+                !node.is_prod && !node.is_dev && node.is_peer && !node.is_optional,
+                "reverse={reverse}: {node:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn required_dev_dominates_optional_regardless_of_edge_order() {
+        // Both direct importer Dev edges and transitive required-dev Prod edges
+        // must produce `(dev=true, optional=false)` regardless of whether the
+        // optional edge or the required-dev edge is processed first.
+        for reverse in [false, true] {
+            let root_pkg = PackageJson::new("root", "1.0.0");
+            let mut graph = DependencyGraph::from_package_json(PathBuf::from("."), root_pkg);
+            let root = graph.root_index;
+
+            let dev_tool = graph.add_node(PackageNode::from_version_manifest(
+                "dev-tool".to_string(),
+                PathBuf::from("node_modules/dev-tool"),
+                Arc::new(create_version_manifest("dev-tool", "1.0.0")),
+            ));
+            let dev_opt_holder = graph.add_node(PackageNode::from_version_manifest(
+                "dev-opt-holder".to_string(),
+                PathBuf::from("node_modules/dev-opt-holder"),
+                Arc::new(create_version_manifest("dev-opt-holder", "1.0.0")),
+            ));
+            let shared_direct = graph.add_node(PackageNode::from_version_manifest(
+                "shared-direct".to_string(),
+                PathBuf::from("node_modules/shared-direct"),
+                Arc::new(create_version_manifest("shared-direct", "1.0.0")),
+            ));
+            let shared_transitive = graph.add_node(PackageNode::from_version_manifest(
+                "shared-transitive".to_string(),
+                PathBuf::from("node_modules/shared-transitive"),
+                Arc::new(create_version_manifest("shared-transitive", "1.0.0")),
+            ));
+
+            graph.get_node_mut(dev_tool).unwrap().is_dev = true;
+            graph.get_node_mut(dev_opt_holder).unwrap().is_dev = true;
+
+            if reverse {
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_direct,
+                    &EdgeType::Optional,
+                );
+                update_node_type_from_edge(&mut graph, root, shared_direct, &EdgeType::Dev);
+
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_transitive,
+                    &EdgeType::Optional,
+                );
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_tool,
+                    shared_transitive,
+                    &EdgeType::Prod,
+                );
+            } else {
+                update_node_type_from_edge(&mut graph, root, shared_direct, &EdgeType::Dev);
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_direct,
+                    &EdgeType::Optional,
+                );
+
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_tool,
+                    shared_transitive,
+                    &EdgeType::Prod,
+                );
+                update_node_type_from_edge(
+                    &mut graph,
+                    dev_opt_holder,
+                    shared_transitive,
+                    &EdgeType::Optional,
+                );
+            }
+
+            let d = graph.get_node(shared_direct).unwrap();
+            assert!(
+                !d.is_prod && d.is_dev && !d.is_optional,
+                "reverse={reverse}"
+            );
+
+            let t = graph.get_node(shared_transitive).unwrap();
+            assert!(
+                !t.is_prod && t.is_dev && !t.is_optional,
+                "reverse={reverse}"
+            );
+        }
     }
 }

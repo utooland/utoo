@@ -65,14 +65,6 @@ utoo does not validate whether peer-dep constraints are mutually satisfiable and
 
 ---
 
-### Platform mismatch rejection (EBADPLATFORM)
-
-**Fixtures (1):** `platform-specification`
-
-utoo does not check `os` / `cpu` / `libc` fields against the current platform for non-optional dependencies.
-
----
-
 ### Dependency cycle OOM
 
 **Fixtures (1):** `pathological-dep-nesting-cycle`
