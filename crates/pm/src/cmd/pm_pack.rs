@@ -1,8 +1,10 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
+use std::collections::HashMap;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
+use crate::error::CliError;
 use crate::helper::workspace::init_project_root;
 use crate::model::RunMode;
 use crate::model::cli_output::{
@@ -10,7 +12,9 @@ use crate::model::cli_output::{
 };
 use crate::service::pm_pack as pack_service;
 use crate::service::script::ScriptOutput;
-use crate::service::workspace::{ResolvedWorkspaces, WorkspaceFilter, WorkspaceService};
+use crate::service::workspace::{
+    OrderedWorkspaceRoots, PrivateMemberPolicy, WorkspaceFilter, WorkspaceService,
+};
 use crate::util::format_print::print_pack_details;
 use crate::util::invocation;
 use crate::util::presenter::emit;
@@ -50,17 +54,45 @@ pub async fn pack(
     }
 
     if path.is_some() {
-        anyhow::bail!(
-            "Cannot combine a positional package path with --recursive/-r or --filter/--workspace"
-        );
+        return Err(CliError::usage(
+            "Cannot combine a positional package path with --recursive/-r or --filter/--workspace",
+        )
+        .into());
     }
 
     let roots = resolve_pack_roots(&current_dir, filter, skip_private).await?;
-    let mut packages = Vec::with_capacity(roots.len());
 
+    // Pack every selected workspace in memory before writing any tarballs to
+    // disk so:
+    // 1. A tarball written to `--pack-destination` inside another member's
+    //    directory cannot be swept into a later package's archive.
+    // 2. Output filename collisions across members (e.g. `@foo/bar` and
+    //    `foo-bar` in the same destination) fail before overwriting anything.
+    let mut packed = Vec::with_capacity(roots.len());
     for package_root in roots {
-        let (result, tarball_path) =
-            pack_one(&package_root, destination.as_deref(), mode, output).await?;
+        let result = pack_service::pack(&package_root, output)
+            .await
+            .with_context(|| format!("Failed to pack {}", package_root.display()))?;
+        packed.push((package_root, result));
+    }
+
+    let planned_paths = plan_workspace_tarball_paths(&packed, destination.as_deref(), mode)?;
+
+    if mode == RunMode::Live
+        && let Some(dest) = destination.as_deref()
+    {
+        crate::fs::create_dir_all(dest)
+            .await
+            .with_context(|| format!("Failed to create pack destination {}", dest.display()))?;
+    }
+
+    let mut packages = Vec::with_capacity(packed.len());
+    for ((_package_root, result), tarball_path) in packed.into_iter().zip(planned_paths) {
+        if let Some(path) = tarball_path.as_deref() {
+            crate::fs::write(path, &result.tarball_data)
+                .await
+                .with_context(|| format!("Failed to write tarball to {}", path.display()))?;
+        }
 
         if !invocation::json() {
             print_human_pack_result(&result, tarball_path.as_deref())?;
@@ -83,6 +115,55 @@ pub async fn pack(
         packages,
     };
     emit("pack", &PackOutput::Workspace(output), || Ok(()))
+}
+
+fn plan_workspace_tarball_paths(
+    packed: &[(PathBuf, pack_service::PackResult)],
+    destination: Option<&Path>,
+    mode: RunMode,
+) -> Result<Vec<Option<PathBuf>>> {
+    if mode == RunMode::DryRun {
+        return Ok(vec![None; packed.len()]);
+    }
+
+    let mut seen: HashMap<PathBuf, String> = HashMap::with_capacity(packed.len());
+    let mut planned = Vec::with_capacity(packed.len());
+
+    for (package_root, result) in packed {
+        let output_dir = destination.unwrap_or(package_root.as_path());
+        let filename = result.tarball_filename();
+        let raw_path = output_dir.join(&filename);
+        let key = normalize_lexical_path(&raw_path);
+        if let Some(existing_pkg) = seen.insert(key, result.name.clone()) {
+            anyhow::bail!(
+                "Tarball filename collision at {}: both '{}' and '{}' produce '{}'",
+                raw_path.display(),
+                existing_pkg,
+                result.name,
+                filename
+            );
+        }
+        planned.push(Some(raw_path));
+    }
+
+    Ok(planned)
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut normalized = PathBuf::new();
+    for component in abs.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
 }
 
 async fn pack_one(
@@ -124,42 +205,35 @@ async fn resolve_pack_roots(
 ) -> Result<Vec<PathBuf>> {
     let is_selected = matches!(filter, WorkspaceFilter::Selected(_));
     let root = init_project_root(cwd).await?;
-    let candidates = match WorkspaceService::resolve_layers(&root, filter).await? {
-        ResolvedWorkspaces::Current => vec![root],
-        ResolvedWorkspaces::Layers { layers, paths } => {
-            let roots: Vec<PathBuf> = layers
-                .into_iter()
-                .flatten()
-                .filter_map(|name| paths.get(&name).cloned())
-                .collect();
-            if roots.is_empty() {
-                if is_selected {
-                    anyhow::bail!("No workspace packages matched the given --filter");
-                }
-                anyhow::bail!("No workspace packages found");
-            }
-            roots
-        }
+    let private_policy = if skip_private {
+        PrivateMemberPolicy::Skip
+    } else {
+        PrivateMemberPolicy::Include
     };
 
-    if !skip_private {
-        return Ok(candidates);
-    }
-
-    let mut publishable = Vec::with_capacity(candidates.len());
-    for candidate in candidates {
-        let pkg = get_or_load_package_json(&candidate).await?;
-        if pkg.private.unwrap_or(false) {
-            continue;
+    match WorkspaceService::resolve_ordered_roots(&root, filter, private_policy).await? {
+        OrderedWorkspaceRoots::Current => {
+            if skip_private
+                && get_or_load_package_json(&root)
+                    .await?
+                    .private
+                    .unwrap_or(false)
+            {
+                anyhow::bail!("No publishable workspace packages found");
+            }
+            Ok(vec![root])
         }
-        publishable.push(candidate);
+        OrderedWorkspaceRoots::Members(roots) if roots.is_empty() => {
+            if skip_private {
+                anyhow::bail!("No publishable workspace packages found");
+            }
+            if is_selected {
+                anyhow::bail!("No workspace packages matched the given --filter");
+            }
+            anyhow::bail!("No workspace packages found");
+        }
+        OrderedWorkspaceRoots::Members(roots) => Ok(roots),
     }
-
-    if publishable.is_empty() {
-        anyhow::bail!("No publishable workspace packages found");
-    }
-
-    Ok(publishable)
 }
 
 fn print_human_pack_result(
