@@ -8,6 +8,7 @@ use crate::util::{invocation, presenter};
 use anyhow::Result;
 use std::path::Path;
 use std::time::Instant;
+use utoo_ruborist::builder::DevDeps;
 
 pub async fn rebuild(root_path: &Path) -> Result<()> {
     start_progress_bar();
@@ -20,7 +21,14 @@ pub async fn rebuild(root_path: &Path) -> Result<()> {
     } else {
         ScriptOutput::Verbose
     };
-    RebuildService::rebuild(&package_lock, root_path, ScriptPolicy::Run, output).await?;
+    RebuildService::rebuild(
+        &package_lock,
+        root_path,
+        ScriptPolicy::Run,
+        output,
+        DevDeps::Include,
+    )
+    .await?;
 
     if !invocation::json() {
         return Ok(());
