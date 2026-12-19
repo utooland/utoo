@@ -581,6 +581,11 @@ impl NodeManifest {
         }
     }
 
+    /// Only local manifests can mark a workspace member as private.
+    pub fn is_private(&self) -> bool {
+        matches!(self, Self::Local(pkg) if pkg.private.unwrap_or(false))
+    }
+
     /// Get the package version.
     pub fn version(&self) -> &str {
         match self {

@@ -89,7 +89,7 @@ pub async fn publish(opts: &PublishOptions<'_>) -> Result<PublishOutcome> {
     .await?;
 
     // Always pack in memory — dry-run only skips the registry PUT.
-    let pack_result = pm_pack::pack(&opts.package_info.path, opts.script_output).await?;
+    let pack_result = pm_pack::pack(&opts.package_info.path, opts.script_output, None).await?;
 
     let tarball_data = &pack_result.tarball_data;
     let shasum = compute_shasum(tarball_data);
