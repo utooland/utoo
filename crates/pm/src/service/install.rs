@@ -47,6 +47,10 @@ fn should_omit_package(package: &Package, omit: &HashSet<OmitType>) -> bool {
     let is_dev_optional = package.dev_optional == Some(true);
     let is_peer = package.peer == Some(true);
 
+    if is_peer && omit.contains(&OmitType::Peer) {
+        return true;
+    }
+
     // devOptional: only omit when both dev and optional are omitted
     if is_dev_optional {
         return omit.contains(&OmitType::Dev) && omit.contains(&OmitType::Optional);
@@ -62,12 +66,15 @@ fn should_omit_package(package: &Package, omit: &HashSet<OmitType>) -> bool {
         return true;
     }
 
-    // peer
-    if is_peer && omit.contains(&OmitType::Peer) {
-        return true;
-    }
-
     false
+}
+
+fn installed_dev_deps(omit: &HashSet<OmitType>) -> DevDeps {
+    if omit.contains(&OmitType::Dev) {
+        DevDeps::Exclude
+    } else {
+        DevDeps::Include
+    }
 }
 
 /// Disposition of a lock entry in the install pipeline.
@@ -85,10 +92,14 @@ enum LockEntryAction {
     Clone,
 }
 
-fn classify_lock_entry(package: &Package, omit: &HashSet<OmitType>) -> LockEntryAction {
-    if should_omit_package(package, omit) {
+fn classify_lock_entry(
+    package: &Package,
+    target: Option<&Package>,
+    omit: &HashSet<OmitType>,
+) -> LockEntryAction {
+    if should_omit_package(package, omit) || target.is_some_and(|t| should_omit_package(t, omit)) {
         LockEntryAction::Skip
-    } else if package.link.is_some() {
+    } else if package.is_link() {
         LockEntryAction::Link
     } else {
         LockEntryAction::Clone
@@ -145,16 +156,20 @@ fn build_package_lookup(
         .collect()
 }
 
-fn resolve_link_target<'a>(
-    package: &'a Package,
-    packages_by_path: &HashMap<&str, &'a Package>,
-) -> Option<&'a Package> {
-    if package.link != Some(true) {
+fn link_target_path(package: &Package) -> Option<&str> {
+    if !package.is_link() {
         return None;
     }
     let resolved = package.resolved.as_deref()?;
-    let key = resolved.strip_prefix("file:").unwrap_or(resolved);
-    packages_by_path.get(key).copied()
+    let path = resolved.strip_prefix("file:").unwrap_or(resolved);
+    Some(path.strip_prefix("./").unwrap_or(path))
+}
+
+fn resolve_link_target<'a>(
+    package: &Package,
+    packages_by_path: &HashMap<&str, &'a Package>,
+) -> Option<&'a Package> {
+    packages_by_path.get(link_target_path(package)?).copied()
 }
 
 /// Check whether a lockfile package is compatible with the current platform.
@@ -170,6 +185,7 @@ fn check_platform_compatibility(
     path: &str,
     package: &Package,
     target: Option<&Package>,
+    dev_deps: DevDeps,
 ) -> Result<bool> {
     let os = package
         .os
@@ -186,7 +202,7 @@ fn check_platform_compatibility(
         return Ok(true);
     }
 
-    if package.is_optional() || target.is_some_and(Package::is_optional) {
+    if package.is_optional_for(dev_deps) || target.is_some_and(|t| t.is_optional_for(dev_deps)) {
         return Ok(false);
     }
 
@@ -207,19 +223,29 @@ fn validate_required_platforms(
     omit: &HashSet<OmitType>,
 ) -> Result<()> {
     let packages_by_path = build_package_lookup(groups);
-    let mut entries: Vec<(&str, &Package)> = groups
+    let dev_deps = installed_dev_deps(omit);
+    // npm stores local metadata separately. Validate it at the installed
+    // link so omit flags and the package name are taken into account once.
+    let sources: HashSet<_> = packages_by_path
         .values()
-        .flatten()
-        .map(|(path, package)| (path.as_str(), package))
+        .filter_map(|pkg| link_target_path(pkg))
+        .collect();
+    let mut entries: Vec<_> = packages_by_path
+        .iter()
+        .map(|(&path, &package)| (path, package))
+        .filter(|(path, _)| !sources.contains(path) || is_node_modules_path(path))
         .collect();
     entries.sort_unstable_by_key(|(path, _)| *path);
 
     for (path, package) in entries {
-        if matches!(classify_lock_entry(package, omit), LockEntryAction::Skip) {
+        let target = resolve_link_target(package, &packages_by_path);
+        if matches!(
+            classify_lock_entry(package, target, omit),
+            LockEntryAction::Skip
+        ) {
             continue;
         }
-        let target = resolve_link_target(package, &packages_by_path);
-        check_platform_compatibility(path, package, target)?;
+        check_platform_compatibility(path, package, target, dev_deps)?;
     }
 
     Ok(())
@@ -279,6 +305,7 @@ async fn reify_packages(
     // scheduler owns clone/download dedupe, so package tasks only request the
     // concrete target they need.
     let packages_by_path = build_package_lookup(groups);
+    let dev_deps = installed_dev_deps(omit);
     let mut depths: Vec<_> = groups.keys().cloned().collect();
     depths.sort_unstable();
 
@@ -287,7 +314,8 @@ async fn reify_packages(
 
         if let Some(packages) = groups.get(depth) {
             for (path, package) in packages.iter() {
-                let action = classify_lock_entry(package, omit);
+                let link_target = resolve_link_target(package, &packages_by_path);
+                let action = classify_lock_entry(package, link_target, omit);
                 if matches!(action, LockEntryAction::Skip) {
                     PROGRESS_BAR.inc(1);
                     continue;
@@ -301,6 +329,10 @@ async fn reify_packages(
                             "Refusing to force-replace path outside node_modules: {path}"
                         );
                     }
+                    if !check_platform_compatibility(path, package, link_target, dev_deps)? {
+                        PROGRESS_BAR.inc(1);
+                        continue;
+                    }
                     let target_path = cwd.join(path);
                     prepare_reify_target(&target_path, mode).await?;
                     // Lockfile stores `file:` URLs root-relative (npm format).
@@ -313,15 +345,6 @@ async fn reify_packages(
                         }
                         _ => resolved.clone(),
                     };
-                    // Skip optional packages (including `file:` directory links)
-                    // when cpu or os is not compatible; reject non-optional
-                    // platform mismatches with EBADPLATFORM before creating links.
-                    let link_target = resolve_link_target(package, &packages_by_path);
-                    if !check_platform_compatibility(path, package, link_target)? {
-                        PROGRESS_BAR.inc(1);
-                        continue;
-                    }
-
                     if matches!(action, LockEntryAction::Link) {
                         let link_name = extract_package_name(path);
                         if link_name.is_empty() {
@@ -351,7 +374,7 @@ async fn reify_packages(
                     };
 
                     // Check if this is an optional dependency
-                    let is_optional = package.is_optional();
+                    let is_optional = package.is_optional_for(dev_deps);
 
                     clone_tasks.push(async move {
                         if let Err(e) = scheduler
@@ -531,7 +554,10 @@ impl InstallService {
                 // can't drift. The platform filter lives in the shared
                 // `prefetch_tarball` gate (same one the resolver event path
                 // uses) for the same reason.
-                if !matches!(classify_lock_entry(package, omit), LockEntryAction::Clone) {
+                if !matches!(
+                    classify_lock_entry(package, None, omit),
+                    LockEntryAction::Clone
+                ) {
                     continue;
                 }
                 if let (Some(version), Some(resolved)) =
@@ -567,7 +593,14 @@ impl InstallService {
         let clone_elapsed = link_start.elapsed();
         finish_progress_bar("node_modules cloned", Some(clone_elapsed));
 
-        RebuildService::rebuild(&package_lock, root_path, scripts, output).await?;
+        RebuildService::rebuild(
+            &package_lock,
+            root_path,
+            scripts,
+            output,
+            installed_dev_deps(omit),
+        )
+        .await?;
 
         print_install_counts(counts.cloned, counts.reused, counts.downloaded);
         Ok(())
@@ -727,8 +760,13 @@ impl InstallService {
             .context("Failed to load installed global tool")?;
         let mut root_lifecycle = package_info.clone();
         root_lifecycle.bin_files.clear();
-        let mut packages =
-            PackageService::collect_packages_from_lock(&lock, &root_path, scripts).await?;
+        let mut packages = PackageService::collect_packages_from_lock(
+            &lock,
+            &root_path,
+            scripts,
+            DevDeps::Exclude,
+        )
+        .await?;
         packages.push((root_lifecycle, false));
         if !packages.is_empty() {
             let queues = PackageService::create_execution_queues_with_options(packages, scripts)?;
@@ -1023,7 +1061,13 @@ mod tests {
             ..Package::default()
         };
         assert!(
-            !check_platform_compatibility("node_modules/opt-native", &optional_pkg, None).unwrap(),
+            !check_platform_compatibility(
+                "node_modules/opt-native",
+                &optional_pkg,
+                None,
+                DevDeps::Include
+            )
+            .unwrap(),
             "incompatible optional dependency should be skipped"
         );
 
@@ -1033,9 +1077,14 @@ mod tests {
             os: Some(bad_os),
             ..Package::default()
         };
-        let err = check_platform_compatibility("node_modules/req-native", &required_os_pkg, None)
-            .unwrap_err()
-            .to_string();
+        let err = check_platform_compatibility(
+            "node_modules/req-native",
+            &required_os_pkg,
+            None,
+            DevDeps::Include,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("EBADPLATFORM"), "got: {err}");
         assert!(err.contains("req-native@2.0.0"), "got: {err}");
         assert!(err.contains("os=[never-matching-os]"), "got: {err}");
@@ -1046,9 +1095,14 @@ mod tests {
             cpu: Some(bad_cpu),
             ..Package::default()
         };
-        let err = check_platform_compatibility("node_modules/req-cpu", &required_cpu_pkg, None)
-            .unwrap_err()
-            .to_string();
+        let err = check_platform_compatibility(
+            "node_modules/req-cpu",
+            &required_cpu_pkg,
+            None,
+            DevDeps::Include,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("EBADPLATFORM"), "got: {err}");
         assert!(err.contains("req-cpu@3.0.0"), "got: {err}");
         assert!(err.contains("cpu=[never-matching-cpu]"), "got: {err}");
@@ -1193,6 +1247,27 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("EBADPLATFORM"), "got: {err}");
+        assert!(err.contains("native@1.0.0"), "got: {err}");
+
+        // npm keeps the omit flags on the source, not the node_modules link.
+        let target = &mut two_entry_req_groups.get_mut(&0).unwrap()[0].1;
+        target.dev = Some(true);
+        let omit_dev = HashSet::from([OmitType::Dev]);
+        validate_required_platforms(&two_entry_req_groups, &omit_dev).unwrap();
+        reify_packages(
+            &two_entry_req_groups,
+            temp.path(),
+            &omit_dev,
+            &scheduler,
+            ReifyMode::Incremental,
+        )
+        .await
+        .unwrap();
+        assert!(
+            fs::symlink_metadata(temp.path().join("node_modules/native"))
+                .await
+                .is_err()
+        );
 
         scheduler_handle.shutdown().await;
     }

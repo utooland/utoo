@@ -3,26 +3,25 @@ use crate::service::script::ScriptOutput;
 use crate::util::cli_enum::ScriptPolicy;
 use anyhow::Result;
 use std::path::Path;
+use utoo_ruborist::builder::DevDeps;
 use utoo_ruborist::lock::PackageLock;
 
 pub struct RebuildService;
 
 impl RebuildService {
-    /// Core rebuild method - only processes memory objects
-    ///
-    /// # Arguments
-    /// * `package_lock` - Package lock information in memory
-    /// * `root_path` - Project root path
-    /// * `bins_only` - Whether to only process binary file linking, skipping script execution
+    /// Rebuild the installed packages. The active dev paths determine
+    /// whether a devOptional package may fail during its lifecycle.
     pub async fn rebuild(
         package_lock: &PackageLock,
         root_path: &Path,
         scripts: ScriptPolicy,
         output: ScriptOutput,
+        dev_deps: DevDeps,
     ) -> Result<()> {
         // Collect packages based on scripts parameter
         let packages =
-            PackageService::collect_packages_from_lock(package_lock, root_path, scripts).await?;
+            PackageService::collect_packages_from_lock(package_lock, root_path, scripts, dev_deps)
+                .await?;
 
         if !packages.is_empty() {
             let execution_queues =
@@ -182,6 +181,7 @@ mod tests {
             temp_dir.path(),
             ScriptPolicy::Run,
             ScriptOutput::Verbose,
+            DevDeps::Include,
         )
         .await;
         assert!(
@@ -203,6 +203,7 @@ mod tests {
             temp_dir.path(),
             ScriptPolicy::Run,
             ScriptOutput::Verbose,
+            DevDeps::Include,
         )
         .await;
         assert!(

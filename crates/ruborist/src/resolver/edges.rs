@@ -80,6 +80,20 @@ where
     }
 }
 
+/// An optional declaration overrides the production spec in this manifest only.
+/// Registry metadata can also duplicate optional packages in dependencies.
+fn iter_prod_deps(
+    deps: Option<&HashMap<String, String>>,
+    optional: Option<&HashMap<String, String>>,
+    f: &mut impl FnMut(EdgeType, &str, &str),
+) {
+    for (name, spec) in deps.into_iter().flatten() {
+        if !optional.is_some_and(|deps| deps.contains_key(name)) {
+            f(EdgeType::Prod, name, spec);
+        }
+    }
+}
+
 /// Trait for types that can provide dependency information.
 pub trait DependencySource {
     fn for_each_dep<F>(&self, peer_deps: PeerDeps, dev_deps: DevDeps, callback: F)
@@ -92,7 +106,11 @@ impl DependencySource for PackageJson {
     where
         F: FnMut(EdgeType, &str, &str),
     {
-        iter_deps(self.dependencies.as_ref(), EdgeType::Prod, &mut f);
+        iter_prod_deps(
+            self.dependencies.as_ref(),
+            self.optional_dependencies.as_ref(),
+            &mut f,
+        );
         if dev_deps == DevDeps::Include {
             iter_deps(self.dev_dependencies.as_ref(), EdgeType::Dev, &mut f);
         }
@@ -112,21 +130,22 @@ impl DependencySource for CoreVersionManifest {
     where
         F: FnMut(EdgeType, &str, &str),
     {
-        // npm registry may copy optionalDependencies into dependencies (legacy bug)
-        // Skip deps that also appear in optionalDependencies to avoid duplicate edges
-        let optional_deps = self.optional_dependencies.as_ref();
-        for (name, spec) in self.dependencies.as_ref().into_iter().flatten() {
-            if !optional_deps.is_some_and(|opt| opt.contains_key(name)) {
-                f(EdgeType::Prod, name, spec);
-            }
-        }
+        iter_prod_deps(
+            self.dependencies.as_ref(),
+            self.optional_dependencies.as_ref(),
+            &mut f,
+        );
         if dev_deps == DevDeps::Include {
             iter_deps(self.dev_dependencies.as_ref(), EdgeType::Dev, &mut f);
         }
         if peer_deps == PeerDeps::Include {
             iter_deps(self.peer_dependencies.as_ref(), EdgeType::Peer, &mut f);
         }
-        iter_deps(optional_deps, EdgeType::Optional, &mut f);
+        iter_deps(
+            self.optional_dependencies.as_ref(),
+            EdgeType::Optional,
+            &mut f,
+        );
     }
 }
 

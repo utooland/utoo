@@ -37,6 +37,171 @@ fn utoo_cmd(cwd: &Path, cache: &Path) -> Command {
     cmd
 }
 
+fn serve_package(
+    server: &mut mockito::Server,
+    name: &str,
+    incompatible: bool,
+) -> [mockito::Mock; 3] {
+    let mut pkg = json!({"name": name, "version": "1.0.0"});
+    if incompatible {
+        pkg["os"] = json!(["never-matching-os"]);
+    }
+    let tarball = build_tgz(&[("package.json", &pkg.to_string(), 0o644)]);
+    pkg["dist"] = json!({"tarball": format!("{}/{name}.tgz", server.url())});
+    [
+        server
+            .mock("GET", format!("/{name}").as_str())
+            .with_body(
+                json!({
+                    "name": name, "dist-tags": {"latest":"1.0.0"}, "versions":{"1.0.0":pkg}
+                })
+                .to_string(),
+            )
+            .create(),
+        server
+            .mock("GET", format!("/{name}/1.0.0").as_str())
+            .with_body(pkg.to_string())
+            .create(),
+        server
+            .mock("GET", format!("/{name}.tgz").as_str())
+            .with_body(tarball)
+            .create(),
+    ]
+}
+
+fn write_workspace(root: &Path, mut project: serde_json::Value, mut member: serde_json::Value) {
+    let app = root.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    project["name"] = json!("root");
+    project["version"] = json!("1.0.0");
+    project["workspaces"] = json!(["packages/*"]);
+    member["name"] = json!("app");
+    member["version"] = json!("1.0.0");
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    fs::write(app.join("package.json"), member.to_string()).unwrap();
+    fs::write(
+        root.join(".utoo.toml"),
+        "[values]\nlegacy-peer-deps = \"false\"\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn workspace_dev_dependency_keeps_non_dev_install_paths() {
+    let mut server = mockito::Server::new();
+    let _peer = serve_package(&mut server, "shared-peer", false);
+    let _optional = serve_package(&mut server, "shared-optional", false);
+    let project = tempdir().unwrap();
+    let cache = tempdir().unwrap();
+    let root = project.path();
+    write_workspace(
+        root,
+        json!({
+            "peerDependencies": {"shared-peer": "1.0.0"},
+            "optionalDependencies": {"shared-optional": "1.0.0"}
+        }),
+        json!({
+            "devDependencies": {"shared-peer": "1.0.0", "shared-optional": "1.0.0"}
+        }),
+    );
+    let output = utoo_cmd(root, cache.path())
+        .args([
+            "install",
+            "--registry",
+            &server.url(),
+            "--omit=dev",
+            "--ignore-scripts",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+    for name in ["shared-peer", "shared-optional"] {
+        let path = format!("node_modules/{name}");
+        assert!(
+            root.join(&path).join("package.json").is_file(),
+            "missing {name}: {lock}"
+        );
+        let entry = &lock["packages"][path];
+        assert!(entry["dev"].is_null() && entry["peer"].is_null() && entry["optional"].is_null());
+        assert_eq!(entry["devOptional"] == true, name == "shared-optional");
+    }
+}
+
+#[test]
+fn dev_optional_platform_check_respects_active_install_paths() {
+    let mut server = mockito::Server::new();
+    let _native = serve_package(&mut server, "native", true);
+    let project = tempdir().unwrap();
+    let cache = tempdir().unwrap();
+    let root = project.path();
+    write_workspace(
+        root,
+        json!({"optionalDependencies": {"native":"1.0.0"}}),
+        json!({"devDependencies": {"native":"1.0.0"}}),
+    );
+    let install = |flags: &[&str]| {
+        utoo_cmd(root, cache.path())
+            .args(["install", "--registry", &server.url(), "--ignore-scripts"])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let skipped = install(&["--omit=dev"]);
+    assert!(skipped.status.success(), "{skipped:?}");
+    assert!(!root.join("node_modules/native").exists());
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+    assert_eq!(lock["packages"]["node_modules/native"]["devOptional"], true);
+    for flags in [&[][..], &["--omit=optional"][..]] {
+        let output = install(flags);
+        assert!(!output.status.success(), "{output:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("EBADPLATFORM") && error.contains("native@1.0.0"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn optional_overrides_dependencies_in_root_and_member_manifests() {
+    let mut server = mockito::Server::new();
+    let _native = serve_package(&mut server, "native", true);
+    let project = tempdir().unwrap();
+    let cache = tempdir().unwrap();
+    let root = project.path();
+    let both =
+        json!({"dependencies":{"native":"1.0.0"}, "optionalDependencies":{"native":"1.0.0"}});
+    write_workspace(root, both.clone(), both.clone());
+    let output = utoo_cmd(root, cache.path())
+        .args(["install", "--registry", &server.url(), "--ignore-scripts"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!root.join("node_modules/native").exists());
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+    for path in ["", "packages/app"] {
+        let importer = &lock["packages"][path];
+        assert_eq!(importer["optionalDependencies"]["native"], "1.0.0");
+        assert!(importer["dependencies"]["native"].is_null());
+    }
+
+    // A separate required path must still reject the incompatible package.
+    write_workspace(root, json!({"dependencies":{"native":"1.0.0"}}), both);
+    let required = utoo_cmd(root, cache.path())
+        .args(["install", "--registry", &server.url(), "--ignore-scripts"])
+        .output()
+        .unwrap();
+    assert!(!required.status.success(), "{required:?}");
+    assert!(
+        String::from_utf8_lossy(&required.stderr).contains("EBADPLATFORM"),
+        "{required:?}"
+    );
+}
+
 #[test]
 fn global_upgrade_preserves_previous_version_on_incompatible_transitive_dep() {
     let mut server = mockito::Server::new();
