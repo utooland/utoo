@@ -34,6 +34,8 @@ pub struct PackageNode {
     pub is_peer: bool,
     /// Is this an optional dependency
     pub is_optional: bool,
+    /// Shared by a required dev path and an optional non-dev path.
+    pub is_dev_optional: bool,
 }
 
 impl PackageNode {
@@ -58,6 +60,7 @@ impl PackageNode {
             is_dev: false,
             is_peer: false,
             is_optional: false,
+            is_dev_optional: false,
         }
     }
 

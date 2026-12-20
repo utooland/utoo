@@ -10,6 +10,7 @@ use futures::stream::{self, StreamExt};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use utoo_ruborist::builder::DevDeps;
 use utoo_ruborist::compat::{is_cpu_compatible, is_os_compatible};
 use utoo_ruborist::lock::{LockPackage, PackageLock};
 use utoo_ruborist::manifest::ScriptsView;
@@ -180,6 +181,7 @@ impl PackageService {
         package_lock: &PackageLock,
         root_path: &Path,
         scripts: ScriptPolicy,
+        dev_deps: DevDeps,
     ) -> Result<Vec<(PackageInfo, bool)>> {
         tracing::debug!("Collecting packages from memory lock...");
 
@@ -279,7 +281,7 @@ impl PackageService {
             .await?;
 
             // Check if this package is an optional dependency (based on edge type)
-            let is_optional = lock_package.is_optional();
+            let is_optional = lock_package.is_optional_for(dev_deps);
 
             let package_info = PackageInfo {
                 path: package_path,
@@ -1098,6 +1100,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Run,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1109,6 +1112,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Ignore,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1217,6 +1221,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Run,
+            DevDeps::Include,
         )
         .await
         .unwrap();
@@ -1290,6 +1295,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Run,
+            DevDeps::Include,
         )
         .await;
         assert!(
@@ -1360,6 +1366,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Ignore,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1444,6 +1451,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Ignore,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1460,11 +1468,24 @@ mod tests {
                     assert!(is_optional, "optional-pkg should be optional");
                 }
                 "dev-optional-pkg" => {
-                    assert!(is_optional, "dev-optional-pkg should be optional");
+                    assert!(!is_optional, "the dev path is required");
                 }
                 _ => panic!("Unexpected package: {}", pkg_info.name),
             }
         }
+
+        let prod = PackageService::collect_packages_from_lock(
+            &package_lock,
+            temp_dir.path(),
+            ScriptPolicy::Ignore,
+            DevDeps::Exclude,
+        )
+        .await
+        .unwrap();
+        assert!(
+            prod.iter()
+                .any(|(pkg, optional)| pkg.name == "dev-optional-pkg" && *optional)
+        );
     }
 
     #[tokio::test]
