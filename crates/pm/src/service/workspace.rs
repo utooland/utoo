@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use utoo_ruborist::graph::EdgeType;
-use utoo_ruborist::model::manifest::NodeManifest;
 
 /// Normalized workspace selection.
 ///
@@ -130,10 +129,7 @@ impl WorkspaceService {
                 .expect("workspace node index must be valid");
             let name = node.name.clone();
 
-            if matches!(
-                &node.manifest,
-                NodeManifest::Local(pkg) if pkg.private.unwrap_or(false)
-            ) {
+            if node.manifest.is_private() {
                 private_names.insert(name.clone());
             }
 
@@ -324,14 +320,15 @@ fn expand_filters(nodes: &[WorkspaceNode], filters: &[String]) -> Result<BTreeSe
     // Stringify each node's relative path once instead of per filter.
     let node_paths: Vec<(&str, String)> = nodes
         .iter()
-        .map(|n| (n.name.as_str(), n.path.to_string_lossy().into_owned()))
+        .map(|n| (n.name.as_str(), n.path.to_string_lossy().replace('\\', "/")))
         .collect();
 
     let mut selected = BTreeSet::new();
     for filter in filters {
+        let path_filter = filter.replace('\\', "/");
         let mut matched = false;
         for (name, path) in &node_paths {
-            if matches_pattern(name, filter) || matches_pattern(path, filter) {
+            if matches_pattern(name, filter) || matches_pattern(path, &path_filter) {
                 selected.insert((*name).to_string());
                 matched = true;
             }
@@ -629,6 +626,28 @@ mod tests {
         let projected = project_topology_layers(&topology, &selected);
         // Only layer 2's "c" survives; layers 1 and 3 are dropped entirely.
         assert_eq!(projected, vec![vec!["c".to_string()]]);
+    }
+
+    #[test]
+    fn workspace_path_globs_accept_native_separators_and_preserve_boundaries() {
+        let nodes = vec![
+            WorkspaceNode {
+                name: "a".into(),
+                path: PathBuf::from("packages").join("a"),
+            },
+            WorkspaceNode {
+                name: "b".into(),
+                path: PathBuf::from(r"packages\b"),
+            },
+            WorkspaceNode {
+                name: "c".into(),
+                path: PathBuf::from("packages-extra").join("c"),
+            },
+        ];
+        for filter in ["packages/*", r"packages\*"] {
+            let selected = expand_filters(&nodes, &[filter.into()]).unwrap();
+            assert_eq!(selected, BTreeSet::from(["a".into(), "b".into()]));
+        }
     }
 
     #[test]

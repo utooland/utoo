@@ -577,6 +577,79 @@ fn pack_recursive_detects_output_filename_collision_before_writing() {
 }
 
 #[test]
+fn pack_recursive_checks_case_collisions_on_the_destination_volume() {
+    let project = tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    for (dir, name, version) in [
+        ("scoped", "@foo/bar", "1.0.0-RC"),
+        ("flat", "foo-bar", "1.0.0-rc"),
+    ] {
+        let member = root.join("packages").join(dir);
+        fs::create_dir_all(&member).unwrap();
+        fs::write(
+            member.join("package.json"),
+            format!(r#"{{"name":"{name}","version":"{version}"}}"#),
+        )
+        .unwrap();
+    }
+
+    let dest = root.join("out");
+    fs::create_dir(&dest).unwrap();
+    let first = dest.join("foo-bar-1.0.0-RC.tgz");
+    let second = dest.join("foo-bar-1.0.0-rc.tgz");
+    fs::write(&first, "keep previous output").unwrap();
+    let aliases = second.exists();
+    let output = utoo()
+        .current_dir(root)
+        .args(["--json", "pm-pack", "-r", "--pack-destination", "out"])
+        .output()
+        .unwrap();
+    if aliases {
+        assert!(!output.status.success());
+        let value: Value = serde_json::from_slice(&output.stderr).unwrap();
+        let message = value["error"]["message"].as_str().unwrap();
+        assert!(message.contains("@foo/bar"), "{message}");
+        assert!(message.contains("foo-bar"), "{message}");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "keep previous output");
+    } else {
+        assert!(output.status.success(), "{output:?}");
+        assert_ne!(fs::read(first).unwrap(), fs::read(second).unwrap());
+    }
+}
+
+#[test]
+fn pack_filtered_member_keeps_invocation_directory_for_hooks() {
+    let project = tempdir().unwrap();
+    write_workspace_pack_project(project.path());
+    let member = project.path().join("packages/pkg-a");
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"@scope/pkg-a","version":"1.0.0","scripts":{"prepack":"node record.cjs","postpack":"node record.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("record.cjs"),
+        "require('node:fs').writeFileSync(process.env.npm_lifecycle_event + '.txt', process.env.INIT_CWD)",
+    )
+    .unwrap();
+    let output = utoo()
+        .current_dir(&member)
+        .args(["--json", "pm-pack", "--filter", "@scope/pkg-a", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for hook in ["prepack", "postpack"] {
+        let init_cwd = fs::read_to_string(member.join(format!("{hook}.txt"))).unwrap();
+        assert_same_path(&init_cwd, &member);
+    }
+}
+
+#[test]
 fn pack_filter_scope_wildcard_respects_slash_boundary() {
     let project = tempdir().unwrap();
     let root = project.path();
@@ -646,18 +719,31 @@ fn pack_recursive_keeps_generated_tarballs_out_of_later_packages() {
     .unwrap();
     fs::write(pkg_b.join("index.js"), "export const b = 2;\n").unwrap();
 
-    // Run from packages/pkg-b with a relative --pack-destination inside pkg-b.
-    let output = utoo()
-        .current_dir(&pkg_b)
-        .args(["--json", "pm-pack", "-r", "--pack-destination", "tarballs"])
-        .output()
-        .unwrap();
-
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    // A second invocation must not package the previous run's outputs.
+    // A tarball intentionally shipped by the member is still a normal input.
+    fs::create_dir(pkg_b.join("tarballs")).unwrap();
+    fs::write(pkg_b.join("tarballs/vendor.tgz"), b"vendored").unwrap();
+    for _ in 0..2 {
+        let output = utoo()
+            .current_dir(&pkg_b)
+            .args([
+                "--json",
+                "pm-pack",
+                "-r",
+                "--pack-destination",
+                "./tarballs",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let files = value["result"]["packages"][1]["files"].as_array().unwrap();
+        let paths = files
+            .iter()
+            .map(|f| f["path"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["index.js", "package.json", "tarballs/vendor.tgz"]);
+    }
     let tarball_a = pkg_b.join("tarballs/pkg-a-1.0.0.tgz");
     let tarball_b = pkg_b.join("tarballs/pkg-b-2.0.0.tgz");
     assert!(tarball_a.exists());
@@ -674,13 +760,58 @@ fn pack_recursive_keeps_generated_tarballs_out_of_later_packages() {
                 .path()
                 .unwrap()
                 .to_string_lossy()
-                .into_owned()
+                .replace('\\', "/")
         })
         .collect();
-    assert!(
-        !entries.iter().any(|entry| entry.ends_with(".tgz")),
-        "pkg-b tarball should not contain earlier generated tarballs: {entries:?}"
+    assert_eq!(
+        entries,
+        [
+            "package/index.js",
+            "package/package.json",
+            "package/tarballs/vendor.tgz"
+        ]
     );
+}
+
+#[test]
+fn pack_dry_run_excludes_existing_outputs_of_later_members_by_published_name() {
+    let project = tempdir().unwrap();
+    write_workspace_pack_project(project.path());
+    let first = project.path().join("packages/pkg-a");
+    let second = project.path().join("packages/pkg-b");
+    fs::write(
+        first.join("package.json"),
+        r#"{"name":"@scope/pkg-a","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        second.join("package.json"),
+        r#"{"name":"@scope/pkg-b","version":"2.0.0","dependencies":{"@scope/pkg-a":"workspace:*"},"publishConfig":{"name":"@pub/b"}}"#,
+    )
+    .unwrap();
+    let previous = first.join("pub-b-2.0.0.tgz");
+    fs::write(&previous, b"keep").unwrap();
+    fs::write(first.join("scope-pkg-b-2.0.0.tgz"), b"vendored").unwrap();
+    let output = utoo()
+        .current_dir(&first)
+        .args([
+            "--json",
+            "pm-pack",
+            "-r",
+            "--dry-run",
+            "--pack-destination",
+            ".",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let packages = value["result"]["packages"].as_array().unwrap();
+    assert_eq!(packages[1]["filename"], "pub-b-2.0.0.tgz");
+    let files = packages[0]["files"].as_array().unwrap();
+    assert!(!files.iter().any(|f| f["path"] == "pub-b-2.0.0.tgz"));
+    assert!(files.iter().any(|f| f["path"] == "scope-pkg-b-2.0.0.tgz"));
+    assert_eq!(fs::read(previous).unwrap(), b"keep");
 }
 
 #[test]
