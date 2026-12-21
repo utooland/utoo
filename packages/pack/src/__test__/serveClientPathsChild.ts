@@ -29,6 +29,7 @@ async function checkHmrSubscription(origin: string, files: string[]) {
   if (!chunkList) throw new Error("Missing emitted browser chunk list");
   const ws = new WebSocket(
     new URL("/turbopack-hmr", origin.replace("http:", "ws:")),
+    { origin },
   );
   try {
     await new Promise<void>((resolve, reject) => {

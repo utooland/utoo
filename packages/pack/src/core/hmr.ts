@@ -40,6 +40,7 @@ import {
 } from "../utils/taskProgress";
 import { validateEntryPaths } from "../utils/validateEntry";
 import { forwardBrowserLogs, isBrowserLogsMessage } from "./browserLogs";
+import { isHmrOriginAllowed } from "./hmrOrigin";
 import { consumeHmrSubscription } from "./hmrSubscription";
 import { projectFactory } from "./project";
 import {
@@ -169,7 +170,7 @@ export interface HotReloaderInterface {
     head: Buffer,
     onUpgrade?: (client: { send(data: string): void }) => void,
   ): void;
-  /** Register a WebSocket client (e.g. from @hono/node-ws upgradeWebSocket). Call unregisterClient on close. */
+  /** Register a client after validating the WebSocket handshake. Call unregisterClient on close. */
   registerClient(ws: WSLike): void;
   /** Unregister and cleanup subscriptions for a client. */
   unregisterClient(ws: WSLike): void;
@@ -947,6 +948,20 @@ export async function createHotReloader(
     },
 
     onHMR(req, socket: Socket, head, onUpgrade) {
+      if (
+        !isHmrOriginAllowed(req.headers.origin, req.headers.host, {
+          hostname: bundleOptions.config.devServer?.host,
+          secure: "encrypted" in socket && socket.encrypted === true,
+          allowedHmrOrigins: bundleOptions.config.devServer?.allowedHmrOrigins,
+        })
+      ) {
+        socket.once("finish", () => socket.destroy());
+        socket.end(
+          "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        );
+        return;
+      }
+
       wsServer.handleUpgrade(req, socket, head, (client) => {
         onUpgrade?.(client);
         const subscriptions: Map<string, AsyncIterator<any>> = new Map();

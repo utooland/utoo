@@ -238,6 +238,7 @@ async function connectHmr(handle: DevServerHandle) {
   const messages: unknown[] = [];
   const socket = new WebSocket(
     `ws://${handle.hostname}:${handle.port}/turbopack-hmr`,
+    { origin: `http://${handle.hostname}:${handle.port}` },
   );
   socket.on("message", (data) => messages.push(JSON.parse(data.toString())));
   await new Promise<void>((resolve, reject) => {

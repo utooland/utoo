@@ -723,6 +723,16 @@
       "description": "Development server configuration",
       "type": "object",
       "properties": {
+        "allowedHmrOrigins": {
+          "description": "Additional trusted HTTP(S) page origins for HMR, without paths or wildcards",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "browserToTerminal": {
           "description": "Forward browser console output to the development terminal",
           "anyOf": [

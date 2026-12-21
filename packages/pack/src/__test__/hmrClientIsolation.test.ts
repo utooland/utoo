@@ -1,7 +1,11 @@
+import { once } from "events";
 import fs from "fs";
+import { createServer } from "http";
+import type { AddressInfo } from "net";
 import os from "os";
 import path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
 
 const projectMocks = vi.hoisted(() => {
   const restart = {
@@ -89,6 +93,37 @@ function createTestReloader(persistentCaching?: boolean) {
 }
 
 describe("HMR client isolation", () => {
+  it("validates the origin before upgrading legacy HMR clients", async () => {
+    const reloader = await createTestReloader();
+    hotReloader = reloader;
+    const onUpgrade = vi.fn();
+    const server = createServer();
+    server.on("upgrade", (req, socket, head) => {
+      reloader.onHMR(req, socket, head, onUpgrade);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const url = `ws://${host}/turbopack-hmr`;
+    try {
+      const blocked = new WebSocket(url, { origin: "http://other.test" });
+      await expect(once(blocked, "open")).rejects.toThrow(
+        "Unexpected server response: 403",
+      );
+      expect(onUpgrade).not.toHaveBeenCalled();
+
+      const allowed = new WebSocket(url, { origin: `http://${host}` });
+      try {
+        await once(allowed, "open");
+        expect(onUpgrade).toHaveBeenCalledTimes(1);
+      } finally {
+        allowed.terminate();
+      }
+    } finally {
+      server.close();
+    }
+  });
+
   it("changes the handshake session only when the reloader is replaced", async () => {
     function register(reloader: HotReloaderInterface) {
       const client = createClient();

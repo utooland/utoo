@@ -43,7 +43,9 @@ function findList(source: "entry" | "dynamic") {
 }
 
 async function* updates(origin: string, listPath: string, version: string) {
-  const ws = new WebSocket(origin.replace("http:", "ws:") + "/turbopack-hmr");
+  const ws = new WebSocket(origin.replace("http:", "ws:") + "/turbopack-hmr", {
+    origin,
+  });
   try {
     const messages = on(ws, "message", { signal: AbortSignal.timeout(12_000) });
     await once(ws, "open");

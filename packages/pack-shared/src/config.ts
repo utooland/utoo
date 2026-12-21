@@ -238,6 +238,8 @@ export type ProviderConfig = Record<string, string | [string, string]>;
 export interface DevServerConfig {
   /** Enable Hot Module Replacement. */
   hot?: boolean;
+  /** Additional trusted HTTP(S) page origins for HMR, e.g. ["https://localhost:8000"]. */
+  allowedHmrOrigins?: string[];
   /**
    * Share client JavaScript across dynamic imports during development.
    * May increase the size of the first route. Defaults to true.
