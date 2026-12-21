@@ -267,6 +267,10 @@ pub struct SchemaDevServer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hot: Option<bool>,
 
+    /// Additional trusted HTTP(S) page origins for HMR, without paths or wildcards
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_hmr_origins: Option<Vec<String>>,
+
     /// Share JavaScript across dynamic imports in development (default true)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_async_chunks: Option<bool>,
@@ -1487,6 +1491,7 @@ mod tests {
 
         // Check for key configuration fields
         assert!(schema_str.contains("entry"));
+        assert!(schema_str.contains("allowedHmrOrigins"));
         assert!(schema_str.contains("externals"));
         assert!(schema_str.contains("optimization"));
         assert!(schema_str.contains("concatenateModules"));

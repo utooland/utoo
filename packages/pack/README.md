@@ -338,6 +338,16 @@ The bundler can be configured via a `utoopack.json` or through the programmatic 
   Use `"error"`, `"warn"`, `true`, or `false`; standalone Utoopack defaults to `false`.
 - **`mode`**: `development` or `production`.
 
+HMR WebSocket clients must send a valid HTTP(S) `Origin`. By default the page
+must match the connection's scheme, host and port. The dev server trusts
+`localhost`, IP addresses and the configured server hostname. Proxies should
+preserve the browser's `Origin` and `Host` headers.
+
+If a proxy terminates HTTPS or the page runs on a separate port, list the
+trusted page origins in `devServer.allowedHmrOrigins`, for example
+`["https://localhost:8000"]`. Use exact origins without paths or wildcards.
+Only add pages you trust to receive compiled code through HMR.
+
 For a full list of options, see the [Configuration Schema](./config_schema.json).
 
 Production client builds default to short content-hashed JS and CSS chunk names,

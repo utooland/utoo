@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { compatOptionsFromWebpack } from "../webpackCompat";
 
 describe("webpack dev server", () => {
+  it("preserves explicit HMR origins without adopting wildcard host rules", () => {
+    const allowedHmrOrigins = ["https://localhost:8000"];
+    const { config } = compatOptionsFromWebpack({
+      webpackMode: true,
+      devServer: { allowedHosts: "all", allowedHmrOrigins },
+    });
+    expect(config.devServer).toStrictEqual({ allowedHmrOrigins });
+  });
+
   it.each([
     { shareAsyncChunks: true, lazyDynamicImports: false },
     { shareAsyncChunks: false, lazyDynamicImports: true },

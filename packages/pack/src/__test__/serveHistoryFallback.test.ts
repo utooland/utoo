@@ -519,11 +519,53 @@ describe("dev server SPA history fallback", () => {
       },
     });
     const response = await request("/turbopack-hmr", {
-      headers: { accept: "text/html", upgrade: "websocket" },
+      headers: {
+        accept: "text/html",
+        upgrade: "websocket",
+        host: "localhost:43127",
+        origin: "http://localhost:43127",
+      },
     });
 
     expect(response.status).toBe(426);
     expect(await response.text()).toBe("HMR upgrade");
+    expect(serverMocks.proxy).not.toHaveBeenCalled();
+  });
+
+  it("accepts the configured page origin behind a TLS proxy", async () => {
+    const request = await startServer({
+      devServer: { allowedHmrOrigins: ["https://localhost:8000"] },
+    });
+    const response = await request("/turbopack-hmr", {
+      headers: {
+        upgrade: "websocket",
+        host: "localhost:8000",
+        origin: "https://localhost:8000",
+      },
+    });
+
+    expect(await response.text()).toBe("HMR upgrade");
+  });
+
+  it("blocks cross-origin HMR before upgrade, proxy or fallback", async () => {
+    const request = await startServer({
+      devServer: {
+        proxy: [
+          { context: "/turbopack-hmr", target: "http://upstream.invalid" },
+        ],
+      },
+    });
+    const response = await request("/turbopack-hmr", {
+      headers: {
+        upgrade: "WebSocket",
+        host: "localhost:43127",
+        origin: "https://other.test",
+        "x-forwarded-host": "other.test",
+        "x-forwarded-proto": "https",
+      },
+    });
+
+    expect(response.status).toBe(403);
     expect(serverMocks.proxy).not.toHaveBeenCalled();
   });
 

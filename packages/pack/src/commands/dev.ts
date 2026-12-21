@@ -25,6 +25,7 @@ import {
   type HotReloaderCloseReason,
   type HotReloaderInterface,
 } from "../core/hmr";
+import { isHmrOriginAllowed } from "../core/hmrOrigin";
 import { createHttpProxyMiddleware } from "../core/proxyHono";
 import type { Project } from "../core/types";
 import { readDevHtml } from "../plugins/HtmlPlugin";
@@ -574,6 +575,20 @@ async function runDev(
     // HMR WebSocket route must be registered before "/*" so it is not handled by serveStatic
     app.get(
       HMR_PATH,
+      (c, next) => {
+        if (
+          c.req.header("upgrade")?.toLowerCase() === "websocket" &&
+          !isHmrOriginAllowed(c.req.header("origin"), c.req.header("host"), {
+            hostname: serveOptsBase.hostname,
+            secure: Boolean(serveOptsBase.serverOptions),
+            allowedHmrOrigins:
+              bundleOptions.config.devServer?.allowedHmrOrigins,
+          })
+        ) {
+          return c.body(null, 403);
+        }
+        return next();
+      },
       upgradeWebSocket((_c) => ({
         onOpen(_ev, ws) {
           hotReloader.registerClient(ws);
