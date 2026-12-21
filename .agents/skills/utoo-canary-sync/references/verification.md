@@ -1,0 +1,19 @@
+# 合并、适配和验证
+
+## Fork
+
+- 在合入 U 前，记原候选为 C，计算 `base=$(git merge-base "$C" "$U")`。比较 `git diff --stat "$base" "$C"` 和 `git diff --stat "$base" "$U"`。用路径交集定位热点，核对 Rust 公共接口及主仓调用方，注意无文本冲突的行为变化。审查改名、删除、合并冲突历史和依赖更新。
+- 对每个冲突比对旧行为、新语义与主仓调用方。检查暂存差异，保留 fork 的 WASM、lightningcss、loader 隔离、缓存、chunk 顺序、Worker 和 HMR 行为。上游已覆盖的修复须附上游提交与等价回归证据。不能证明时保留为待决，不批量选择 ours/theirs。
+- 优先沿用共享 API 的上游语义，在 Utoo 层做最小适配。特别核对 Vc / ResolvedVc / ReadRef、任务执行位置、resolve 返回值、chunk group 参数及可用性、运行时输出。检查浏览器可达路径新增的计时、线程、文件、网络和其他原生依赖。原有可选参考为 [旧 skill 的技术模式](../../utoo-upstream-sync/SKILL.md#common-adaptation-patterns)，只取与当前代码吻合的技术示例。
+- 核对 `git show --remerge-diff <实际双亲提交>`，并检查其后追加的修复。比较 base 到 C、U 到 H 的差异，解释丢失或变化的本地行为。报告本次实际变化和证据。没有单独维护的 patch 数据库。
+- 对 fork 改动的路径运行对应的上游测试，注明主仓未覆盖的 Next API。提交前检查未合并条目、冲突标记和无关文件。发生行为歧义时记录复现、选项、建议和影响，暂停相应发布。
+
+## 主仓
+
+在隔离主仓中让 `next.js` 检出确切 H，适配 `crates/pack-*`、`crates/utoo-wasm` 与消费方。区分两仓 Cargo.lock，审查 SWC、MDX、lightningcss 和 tokio 来源。工具链变化时核对 rust-toolchain.toml、CI、容器 nightly 和 rust-src。按需分开提交指针、接口、工具链和快照，排除无关生成文件。
+
+1. 每个检查点做针对性编译和回归。遵循项目 AGENTS.md 的 Rust 编辑后检查。先 `cargo fmt` 并审查差异，再 `cargo clippy --all-targets -- -D warnings --no-deps`。
+2. 跑 `cargo check --locked -p pack-napi --features plugin` 和 `cargo test -p pack-tests`。涉及插件执行 `cargo build --features plugin -p pack-napi --profile release-local`。
+3. 首次测试不设 UPDATE。分析 JS、CSS、runtime、哈希、source map 等差异，定位对应上游或适配提交。只对确认预期的失败用例设置 `UPDATE=1` 并用测试过滤器定向重跑。审查实际改动，取消 UPDATE 后跑完整 Pack 测试。禁止通过跳过测试或全量接受未知结果消除失败。
+4. 读取候选基线的 `.github/workflows/pack-integration.yml` 执行实际 binding 构建、加载和相关 CLI、Loader、Worker、HMR、示例回归。缓存相关改动需在干净的已提交副本中复测。执行 `npm run build:local --workspace @utoo/web` 并按 `utooweb-ci.yml` 运行 demo 浏览器 E2E。
+5. 发布后读取最新 PR 对应的具体运行与 job，核实 head 和本次合并测试 SHA。`pack-ci.yml` 对各平台做带 plugin 的 Rust 检查和快照测试。`pack-integration.yml` 验证当前构建产物。两者依赖 PR 标题含 `(pack)`。检查实际矩阵、Pack Integration Test、Web 构建与 E2E 以及既有必需检查。汇总成功可能包含 skipped。缺失、跳过、失败和执行中分别报告，不声明已通过。用户仅授权演练时明确远端 CI 尚未执行。
