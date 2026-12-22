@@ -1,9 +1,26 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { defineCommand, runMain } from "citty";
+
+function getPackageVersion(): string {
+  try {
+    const pkgPath = path.resolve(__dirname, "../package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+      version?: unknown;
+    };
+    if (typeof pkg.version === "string" && pkg.version.trim()) {
+      return pkg.version.trim();
+    }
+  } catch {
+    // Fall back when package metadata is unavailable
+  }
+  return "0.0.0";
+}
 
 const main = defineCommand({
   meta: {
     name: "up",
-    version: "0.0.0",
+    version: getPackageVersion(),
     description: "Utoo pack cli",
   },
   subCommands: {
