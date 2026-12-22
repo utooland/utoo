@@ -328,6 +328,39 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
     expect(MockWorker.stopDevCalls).toEqual([1]);
   });
 
+  it("forwards explicit devServer.hot: false and build mode: development unchanged", async () => {
+    MockWorker.buildImpl = async () => ({ issues: [] });
+    project = createProject();
+
+    const session = await project.dev({
+      config: {
+        mode: "development",
+        devServer: { hot: false },
+        output: { path: "dist-dev-no-hot" },
+      } as any,
+    });
+    await session.close();
+
+    await project.build({
+      config: {
+        mode: "development",
+        output: { path: "dist-preview" },
+      } as any,
+    });
+
+    expect(MockWorker.devCalls[0].config).toEqual({
+      mode: "development",
+      devServer: { hot: false },
+      output: { path: "dist-dev-no-hot" },
+    });
+    expect(MockWorker.buildCalls[0].options).toEqual({
+      config: {
+        mode: "development",
+        output: { path: "dist-preview" },
+      },
+    });
+  });
+
   it("allows build() with watchOptions while a DevSession remains active", async () => {
     MockWorker.buildImpl = async () => ({ issues: [] });
     project = createProject();

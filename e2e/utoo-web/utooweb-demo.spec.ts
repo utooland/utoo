@@ -393,6 +393,275 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       (await project.readFile("dist-standalone-a/stats.json", "utf8")).length >
       0;
 
+    const readAllJsFiles = async (dirPath: string): Promise<string> => {
+      const contents: string[] = [];
+      const walk = async (currentDir: string) => {
+        const entries = await project.readdir(currentDir);
+        for (const entry of entries) {
+          const fullPath = `${currentDir}/${entry.name}`;
+          if (entry.isDirectory()) {
+            await walk(fullPath);
+          } else if (entry.name.endsWith(".js")) {
+            contents.push(await project.readFile(fullPath, "utf8"));
+          }
+        }
+      };
+      await walk(dirPath);
+      return contents.join("\n");
+    };
+
+    const loaderWatchOptions = { ignored: [".build-cache"] };
+    const previewLoaderTag = "PREVIEW_LOADER_MARKER";
+    const releaseLoaderTag = "RELEASE_LOADER_MARKER";
+    const previewLoaderPath = ".build-cache/loaders/preview-tag-loader.cjs";
+    const releaseLoaderPath = ".build-cache/loaders/release-tag-loader.cjs";
+    const loaderShardFile = ".build-cache/loader-shards/dev/app.json";
+
+    await project.mkdir(".build-cache/loaders", { recursive: true });
+    await project.writeFile(
+      previewLoaderPath,
+      [
+        'const fs = require("fs");',
+        'const path = require("path");',
+        "module.exports = function previewTagLoader(source) {",
+        "  const options = this.getOptions ? this.getOptions() : {};",
+        "  const resourcePath = this.resourcePath || '';",
+        "  if (resourcePath.endsWith('App.tsx')) {",
+        "    if (options.shardFile) {",
+        "      fs.mkdirSync(path.dirname(options.shardFile), { recursive: true });",
+        "      fs.writeFileSync(",
+        "        options.shardFile,",
+        "        JSON.stringify({ resourcePath, tag: options.tag, hasMarker: source.includes(options.marker || '') }),",
+        '        "utf8",',
+        "      );",
+        "    }",
+        "    return source.replace('>Footer</Footer>', '>' + options.tag + '</Footer>');",
+        "  }",
+        "  return source;",
+        "};",
+      ].join("\n"),
+    );
+    await project.writeFile(
+      releaseLoaderPath,
+      [
+        "module.exports = function releaseTagLoader(source) {",
+        "  const options = this.getOptions ? this.getOptions() : {};",
+        "  const resourcePath = this.resourcePath || '';",
+        "  if (resourcePath.endsWith('App.tsx')) {",
+        "    return source.replace('>Footer</Footer>', '>' + options.tag + '</Footer>');",
+        "  }",
+        "  return source;",
+        "};",
+      ].join("\n"),
+    );
+
+    const marker = "UTOOWEB_MULTI_BUILD_MARKER_V2";
+    const previewConfig = {
+      entry: [{ import: "./src/index.tsx", name: "index" }],
+      mode: "development",
+      output: {
+        path: ".build-cache/dist",
+        publicPath: "/preview/.build-cache/dist",
+      },
+      module: {
+        rules: {
+          "*.tsx": {
+            condition: { not: "foreign" },
+            loaders: [
+              {
+                loader: `/utooweb-demo/${previewLoaderPath}`,
+                options: {
+                  tag: previewLoaderTag,
+                  shardFile: loaderShardFile,
+                  marker,
+                },
+              },
+            ],
+          },
+        },
+      },
+      nodePolyFill: true,
+      stats: true,
+    };
+    const releaseCachedConfig = {
+      entry: [{ import: "./src/index.tsx", name: "index" }],
+      mode: "production",
+      output: {
+        path: ".build-cache/release-dist",
+        publicPath: "/preview/.build-cache/release-dist",
+        clean: true,
+      },
+      module: {
+        rules: {
+          "*.tsx": {
+            condition: { not: "foreign" },
+            loaders: [
+              {
+                loader: `/utooweb-demo/${releaseLoaderPath}`,
+                options: {
+                  tag: releaseLoaderTag,
+                },
+              },
+            ],
+          },
+        },
+      },
+      nodePolyFill: true,
+      stats: true,
+    };
+
+    const originalAppTsx = await project.readFile("src/App.tsx", "utf8");
+    const hmrOrRefreshPattern =
+      /initHMR\(|bootstrap-messageport|react-refresh\/runtime|react-refresh-runtime\.development|prevRefreshReg|\$RefreshReg\$\(/;
+    const defaultBuildJs = await readAllJsFiles("dist-clean-check");
+    const defaultBuildHasDevMarker =
+      /jsxDEV|jsx-dev-runtime|react\.development/.test(defaultBuildJs);
+    let previewDevHasHmrOrRefresh = false;
+    let previewDevHasDevMarker = false;
+    let previewHasOwnLoaderTag = false;
+    let previewLeaksReleaseLoaderTag = false;
+    let previewShardCreated = false;
+    let releaseHasStats = false;
+    let releaseHasDevMarker = false;
+    let releaseHasOwnLoaderTag = false;
+    let releaseLeaksPreviewLoaderTag = false;
+    let previewSeesUpdatedMarker = false;
+    let previewStillHasOwnLoaderTagAfterSwitch = false;
+    let previewShardHasUpdatedMarker = false;
+    let releaseSeesUpdatedMarker = false;
+    let releaseStillHasOwnLoaderTagAfterSwitch = false;
+    let cleanupResetHasStats = false;
+    let cleanupResetHasPreviewLoaderTag = false;
+    let devNoHotHasHmrOrRefresh = false;
+    let devNoHotHasDevMarker = false;
+    let devNoHotHasPreviewLoaderTag = false;
+    let devNoHotUpdated = false;
+    try {
+      await project.build({
+        config: previewConfig,
+        watchOptions: loaderWatchOptions,
+      });
+      const previewJs1 = await readAllJsFiles(".build-cache/dist");
+      previewDevHasHmrOrRefresh = hmrOrRefreshPattern.test(previewJs1);
+      previewDevHasDevMarker =
+        /jsxDEV|jsx-dev-runtime|react\.development/.test(previewJs1);
+      previewHasOwnLoaderTag = previewJs1.includes(previewLoaderTag);
+      previewLeaksReleaseLoaderTag = previewJs1.includes(releaseLoaderTag);
+      const shard1 = JSON.parse(await project.readFile(loaderShardFile, "utf8"));
+      previewShardCreated =
+        shard1.tag === previewLoaderTag && shard1.hasMarker === false;
+
+      await project.build({
+        config: releaseCachedConfig,
+        watchOptions: loaderWatchOptions,
+      });
+      releaseHasStats =
+        (
+          await project.readFile(
+            ".build-cache/release-dist/stats.json",
+            "utf8",
+          )
+        ).length > 0;
+      const releaseJs1 = await readAllJsFiles(".build-cache/release-dist");
+      releaseHasDevMarker =
+        /jsxDEV|jsx-dev-runtime|react\.development/.test(releaseJs1);
+      releaseHasOwnLoaderTag = releaseJs1.includes(releaseLoaderTag);
+      releaseLeaksPreviewLoaderTag = releaseJs1.includes(previewLoaderTag);
+
+      const updatedAppTsx = originalAppTsx.replace(
+        ">Header</Header>",
+        `>${marker}</Header>`,
+      );
+      if (updatedAppTsx === originalAppTsx) {
+        throw new Error("Expected >Header</Header> anchor in src/App.tsx");
+      }
+      await project.writeFile("src/App.tsx", updatedAppTsx);
+
+      await project.build({
+        config: previewConfig,
+        watchOptions: loaderWatchOptions,
+      });
+      const previewJs2 = await readAllJsFiles(".build-cache/dist");
+      previewSeesUpdatedMarker = previewJs2.includes(marker);
+      previewStillHasOwnLoaderTagAfterSwitch =
+        previewJs2.includes(previewLoaderTag) &&
+        !previewJs2.includes(releaseLoaderTag);
+      const shard2 = JSON.parse(await project.readFile(loaderShardFile, "utf8"));
+      previewShardHasUpdatedMarker =
+        shard2.tag === previewLoaderTag && shard2.hasMarker === true;
+
+      await project.build({
+        config: releaseCachedConfig,
+        watchOptions: loaderWatchOptions,
+      });
+      const releaseJs2 = await readAllJsFiles(".build-cache/release-dist");
+      releaseSeesUpdatedMarker = releaseJs2.includes(marker);
+      releaseStillHasOwnLoaderTagAfterSwitch =
+        releaseJs2.includes(releaseLoaderTag) &&
+        !releaseJs2.includes(previewLoaderTag);
+
+      await project.build({
+        config: previewConfig,
+        cleanup: true,
+        watchOptions: loaderWatchOptions,
+      });
+      cleanupResetHasStats =
+        (await project.readFile(".build-cache/dist/stats.json", "utf8"))
+          .length > 0;
+      const previewJs3 = await readAllJsFiles(".build-cache/dist");
+      cleanupResetHasPreviewLoaderTag = previewJs3.includes(previewLoaderTag);
+
+      let resolveDevNoHotUpdate!: () => void;
+      const devNoHotReady = new Promise<void>((resolve) => {
+        resolveDevNoHotUpdate = resolve;
+      });
+      const devNoHotSession = await project.dev({
+        config: {
+          entry: [{ import: "./src/index.tsx", name: "index" }],
+          devServer: { hot: false },
+          module: previewConfig.module,
+          output: {
+            path: "dist-dev-no-hot",
+            publicPath: "/preview/dist-dev-no-hot",
+            clean: true,
+          },
+          nodePolyFill: true,
+        },
+        watchOptions: loaderWatchOptions,
+        onUpdate: () => {
+          devNoHotUpdated = true;
+          resolveDevNoHotUpdate();
+        },
+      });
+      try {
+        await Promise.race([
+          devNoHotReady,
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () =>
+                reject(new Error("Timed out waiting for hot:false dev build")),
+              120_000,
+            ),
+          ),
+        ]);
+        const devNoHotJs = await readAllJsFiles("dist-dev-no-hot");
+        devNoHotHasHmrOrRefresh = hmrOrRefreshPattern.test(devNoHotJs);
+        devNoHotHasDevMarker =
+          /jsxDEV|jsx-dev-runtime|react\.development/.test(devNoHotJs);
+        devNoHotHasPreviewLoaderTag = devNoHotJs.includes(previewLoaderTag);
+      } finally {
+        await devNoHotSession.close();
+      }
+    } finally {
+      await project.writeFile("src/App.tsx", originalAppTsx);
+      await project
+        .rm(".build-cache/loaders", { recursive: true })
+        .catch(() => {});
+      await project
+        .rm(".build-cache/loader-shards", { recursive: true })
+        .catch(() => {});
+    }
+
     const disposeAbortController = new AbortController();
     await project.dev({
       config: {
@@ -427,6 +696,27 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       hasStandaloneBStats,
       hasRebuiltAStats,
       hasRebuiltAStatsAfterDev,
+      defaultBuildHasDevMarker,
+      previewDevHasHmrOrRefresh,
+      previewDevHasDevMarker,
+      previewHasOwnLoaderTag,
+      previewLeaksReleaseLoaderTag,
+      previewShardCreated,
+      releaseHasStats,
+      releaseHasDevMarker,
+      releaseHasOwnLoaderTag,
+      releaseLeaksPreviewLoaderTag,
+      previewSeesUpdatedMarker,
+      previewStillHasOwnLoaderTagAfterSwitch,
+      previewShardHasUpdatedMarker,
+      releaseSeesUpdatedMarker,
+      releaseStillHasOwnLoaderTagAfterSwitch,
+      cleanupResetHasStats,
+      cleanupResetHasPreviewLoaderTag,
+      devNoHotHasHmrOrRefresh,
+      devNoHotHasDevMarker,
+      devNoHotHasPreviewLoaderTag,
+      devNoHotUpdated,
     };
   });
 
@@ -462,6 +752,27 @@ test("output.clean and dev/build output isolation work against real OPFS", async
   expect(result.hasStandaloneBStats).toBe(true);
   expect(result.hasRebuiltAStats).toBe(true);
   expect(result.hasRebuiltAStatsAfterDev).toBe(true);
+  expect(result.defaultBuildHasDevMarker).toBe(false);
+  expect(result.previewDevHasHmrOrRefresh).toBe(false);
+  expect(result.previewDevHasDevMarker).toBe(true);
+  expect(result.previewHasOwnLoaderTag).toBe(true);
+  expect(result.previewLeaksReleaseLoaderTag).toBe(false);
+  expect(result.previewShardCreated).toBe(true);
+  expect(result.releaseHasStats).toBe(true);
+  expect(result.releaseHasDevMarker).toBe(false);
+  expect(result.releaseHasOwnLoaderTag).toBe(true);
+  expect(result.releaseLeaksPreviewLoaderTag).toBe(false);
+  expect(result.previewSeesUpdatedMarker).toBe(true);
+  expect(result.previewStillHasOwnLoaderTagAfterSwitch).toBe(true);
+  expect(result.previewShardHasUpdatedMarker).toBe(true);
+  expect(result.releaseSeesUpdatedMarker).toBe(true);
+  expect(result.releaseStillHasOwnLoaderTagAfterSwitch).toBe(true);
+  expect(result.cleanupResetHasStats).toBe(true);
+  expect(result.cleanupResetHasPreviewLoaderTag).toBe(true);
+  expect(result.devNoHotUpdated).toBe(true);
+  expect(result.devNoHotHasDevMarker).toBe(true);
+  expect(result.devNoHotHasPreviewLoaderTag).toBe(true);
+  expect(result.devNoHotHasHmrOrRefresh).toBe(false);
 
   expect(
     consoleMessages.some((m) => /Rust project disposal exceeded/i.test(m)),

@@ -53,9 +53,12 @@ unsafe extern "C" {
 }
 
 /// Global dev and build pack project instances are isolated so `build()` can run
-/// cleanly while a live `dev()` session remains active.
+/// cleanly while a live `dev()` session remains active. Multiple non-overlapping
+/// standalone build containers are cached in MRU order (tail = most recently used)
+/// and share a single `TurboTasks` runtime whenever their root and watcher ignores match.
+const MAX_CACHED_BUILD_PROJECTS: usize = 2;
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
-static GLOBAL_BUILD_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
+static GLOBAL_BUILD_PROJECTS: RwLock<Vec<Arc<PackProject>>> = RwLock::new(Vec::new());
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReservationKind {
@@ -96,14 +99,57 @@ impl SharedRuntimeLease {
 fn is_turbo_tasks_referenced_locked(
     turbo_tasks: &UtooTurboTasks,
     dev: Option<&Arc<PackProject>>,
-    build: Option<&Arc<PackProject>>,
+    builds: &[Arc<PackProject>],
     leases: &[(u64, Arc<PackProject>)],
 ) -> bool {
     dev.is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, turbo_tasks))
-        || build.is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, turbo_tasks))
+        || builds
+            .iter()
+            .any(|p| Arc::ptr_eq(&p.turbo_tasks, turbo_tasks))
         || leases
             .iter()
             .any(|(_, p)| Arc::ptr_eq(&p.turbo_tasks, turbo_tasks))
+}
+
+fn push_draining_reservations_locked(
+    in_flight: &mut Vec<OutputReservation>,
+    candidates: impl IntoIterator<Item = Arc<PackProject>>,
+    dev: Option<&Arc<PackProject>>,
+    builds: &[Arc<PackProject>],
+    leases: &[(u64, Arc<PackProject>)],
+) -> Vec<(Arc<PackProject>, OutputReservationGuard)> {
+    let mut grouped: Vec<(Arc<PackProject>, Vec<PathBuf>)> = Vec::new();
+    for project in candidates {
+        if is_turbo_tasks_referenced_locked(&project.turbo_tasks, dev, builds, leases) {
+            continue;
+        }
+        if let Some((_, paths)) = grouped
+            .iter_mut()
+            .find(|(existing, _)| Arc::ptr_eq(&existing.turbo_tasks, &project.turbo_tasks))
+        {
+            for path in &project.output_paths {
+                if !paths.contains(path) {
+                    paths.push(path.clone());
+                }
+            }
+        } else {
+            let paths = project.output_paths.clone();
+            grouped.push((project, paths));
+        }
+    }
+
+    grouped
+        .into_iter()
+        .map(|(project, paths)| {
+            let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
+            in_flight.push(OutputReservation {
+                id,
+                kind: ReservationKind::Draining,
+                paths,
+            });
+            (project, OutputReservationGuard { id })
+        })
+        .collect()
 }
 
 impl Drop for SharedRuntimeLease {
@@ -116,26 +162,21 @@ impl Drop for SharedRuntimeLease {
         let orphan = {
             let mut in_flight = IN_FLIGHT_OUTPUTS.write();
             let dev_guard = GLOBAL_DEV_PROJECT.read();
-            let build_guard = GLOBAL_BUILD_PROJECT.read();
+            let build_guard = GLOBAL_BUILD_PROJECTS.read();
             let mut leases = SHARED_RUNTIME_LEASES.write();
             let prev_len = leases.len();
             leases.retain(|(id, _)| *id != self.id);
             let was_present = leases.len() != prev_len;
-            if was_present
-                && !is_turbo_tasks_referenced_locked(
-                    &self.owner.turbo_tasks,
+            if was_present {
+                push_draining_reservations_locked(
+                    &mut in_flight,
+                    [self.owner.clone()],
                     dev_guard.as_ref(),
-                    build_guard.as_ref(),
+                    &build_guard,
                     &leases,
                 )
-            {
-                let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
-                in_flight.push(OutputReservation {
-                    id,
-                    kind: ReservationKind::Draining,
-                    paths: self.owner.output_paths.clone(),
-                });
-                Some((self.owner.clone(), OutputReservationGuard { id }))
+                .into_iter()
+                .next()
             } else {
                 None
             }
@@ -157,26 +198,21 @@ async fn release_shared_runtime_lease(mut lease: SharedRuntimeLease) -> Result<(
     let orphan = {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
         let dev_guard = GLOBAL_DEV_PROJECT.read();
-        let build_guard = GLOBAL_BUILD_PROJECT.read();
+        let build_guard = GLOBAL_BUILD_PROJECTS.read();
         let mut leases = SHARED_RUNTIME_LEASES.write();
         let prev_len = leases.len();
         leases.retain(|(id, _)| *id != lease.id);
         let was_present = leases.len() != prev_len;
-        if was_present
-            && !is_turbo_tasks_referenced_locked(
-                &lease.owner.turbo_tasks,
+        if was_present {
+            push_draining_reservations_locked(
+                &mut in_flight,
+                [lease.owner.clone()],
                 dev_guard.as_ref(),
-                build_guard.as_ref(),
+                &build_guard,
                 &leases,
             )
-        {
-            let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
-            in_flight.push(OutputReservation {
-                id,
-                kind: ReservationKind::Draining,
-                paths: lease.owner.output_paths.clone(),
-            });
-            Some((lease.owner.clone(), OutputReservationGuard { id }))
+            .into_iter()
+            .next()
         } else {
             None
         }
@@ -359,70 +395,93 @@ async fn finish_retired_slot(retired: RetiredSlot) -> Result<()> {
     }
 }
 
+async fn finish_retired_slots(
+    draining: Vec<(Arc<PackProject>, OutputReservationGuard)>,
+) -> Result<()> {
+    let mut first_err: Option<anyhow::Error> = None;
+    for (project, _draining_guard) in draining {
+        if let Err(err) = shutdown_pack_project(project).await {
+            first_err.get_or_insert(err);
+        }
+    }
+    match first_err {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
+
 fn retire_dev_slot() -> RetiredSlot {
-    // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECT -> SHARED_RUNTIME_LEASES.
+    // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS -> SHARED_RUNTIME_LEASES.
     let mut in_flight = IN_FLIGHT_OUTPUTS.write();
     let mut dev_guard = GLOBAL_DEV_PROJECT.write();
-    let build_guard = GLOBAL_BUILD_PROJECT.read();
+    let build_guard = GLOBAL_BUILD_PROJECTS.read();
     let leases = SHARED_RUNTIME_LEASES.read();
     let Some(project) = dev_guard.take() else {
         return RetiredSlot::None;
     };
-    let still_referenced =
-        is_turbo_tasks_referenced_locked(&project.turbo_tasks, None, build_guard.as_ref(), &leases);
-    if still_referenced {
-        return RetiredSlot::DetachedShared;
+    match push_draining_reservations_locked(&mut in_flight, [project], None, &build_guard, &leases)
+        .into_iter()
+        .next()
+    {
+        Some((project, guard)) => RetiredSlot::Drain(project, guard),
+        None => RetiredSlot::DetachedShared,
     }
-    let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
-    in_flight.push(OutputReservation {
-        id,
-        kind: ReservationKind::Draining,
-        paths: project.output_paths.clone(),
-    });
-    RetiredSlot::Drain(project, OutputReservationGuard { id })
 }
 
-fn retire_build_slot(filter_paths: Option<&[PathBuf]>) -> RetiredSlot {
-    // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECT -> SHARED_RUNTIME_LEASES.
+fn retire_build_slots<F>(mut predicate: F) -> Vec<(Arc<PackProject>, OutputReservationGuard)>
+where
+    F: FnMut(&PackProject) -> bool,
+{
+    // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS -> SHARED_RUNTIME_LEASES.
     let mut in_flight = IN_FLIGHT_OUTPUTS.write();
     let dev_guard = GLOBAL_DEV_PROJECT.read();
-    let mut build_guard = GLOBAL_BUILD_PROJECT.write();
+    let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
     let leases = SHARED_RUNTIME_LEASES.read();
-    if let Some(paths) = filter_paths {
-        let overlaps = build_guard
-            .as_ref()
-            .is_some_and(|p| has_overlapping_paths(&p.output_paths, paths));
-        if !overlaps {
-            return RetiredSlot::None;
+    let mut removed = Vec::new();
+    let mut remaining = Vec::with_capacity(build_guard.len());
+    for project in build_guard.drain(..) {
+        if predicate(&project) {
+            removed.push(project);
+        } else {
+            remaining.push(project);
         }
     }
-    let Some(project) = build_guard.take() else {
-        return RetiredSlot::None;
-    };
-    let still_referenced =
-        is_turbo_tasks_referenced_locked(&project.turbo_tasks, dev_guard.as_ref(), None, &leases);
-    if still_referenced {
-        return RetiredSlot::DetachedShared;
+    *build_guard = remaining;
+    if removed.is_empty() {
+        return Vec::new();
     }
-    let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
-    in_flight.push(OutputReservation {
-        id,
-        kind: ReservationKind::Draining,
-        paths: project.output_paths.clone(),
-    });
-    RetiredSlot::Drain(project, OutputReservationGuard { id })
+    push_draining_reservations_locked(
+        &mut in_flight,
+        removed,
+        dev_guard.as_ref(),
+        &build_guard,
+        &leases,
+    )
 }
 
 pub async fn stop_dev_project() -> Result<()> {
     finish_retired_slot(retire_dev_slot()).await
 }
 
-async fn stop_build_project() -> Result<()> {
-    finish_retired_slot(retire_build_slot(None)).await
+async fn stop_build_projects() -> Result<()> {
+    finish_retired_slots(retire_build_slots(|_| true)).await
 }
 
-async fn stop_overlapping_build_project(output_paths: &[PathBuf]) -> Result<()> {
-    finish_retired_slot(retire_build_slot(Some(output_paths))).await
+async fn stop_overlapping_build_projects(output_paths: &[PathBuf]) -> Result<()> {
+    finish_retired_slots(retire_build_slots(|p| {
+        has_overlapping_paths(&p.output_paths, output_paths)
+    }))
+    .await
+}
+
+async fn stop_incompatible_build_projects(
+    project_root: &str,
+    watch_ignored: &[RcStr],
+) -> Result<()> {
+    finish_retired_slots(retire_build_slots(|p| {
+        p.project_root != project_root || !watch_ignored_equivalent(&p.watch_ignored, watch_ignored)
+    }))
+    .await
 }
 
 async fn await_active_shutdowns() -> Result<()> {
@@ -451,38 +510,17 @@ pub async fn dispose_pack_project() -> Result<()> {
     let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
         let mut dev_guard = GLOBAL_DEV_PROJECT.write();
-        let mut build_guard = GLOBAL_BUILD_PROJECT.write();
+        let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
         let mut leases = SHARED_RUNTIME_LEASES.write();
-        let mut seen_ptrs: Vec<*const TurboTasks<TurboTasksBackend>> = Vec::new();
-        let mut projects = Vec::new();
-        for maybe in [dev_guard.take(), build_guard.take()]
+        let candidates = dev_guard
+            .take()
             .into_iter()
-            .chain(leases.drain(..).map(|(_, project)| Some(project)))
-        {
-            if let Some(project) = maybe {
-                let ptr = Arc::as_ptr(&project.turbo_tasks);
-                if !seen_ptrs.contains(&ptr) {
-                    seen_ptrs.push(ptr);
-                    let id = NEXT_RESERVATION_ID.fetch_add(1, Ordering::Relaxed);
-                    let paths = project.output_paths.clone();
-                    in_flight.push(OutputReservation {
-                        id,
-                        kind: ReservationKind::Draining,
-                        paths,
-                    });
-                    projects.push((project, OutputReservationGuard { id }));
-                }
-            }
-        }
-        projects
+            .chain(build_guard.drain(..))
+            .chain(leases.drain(..).map(|(_, project)| project));
+        push_draining_reservations_locked(&mut in_flight, candidates, None, &[], &[])
     };
 
-    let mut first_err: Option<anyhow::Error> = None;
-    for (project, _guard) in draining {
-        if let Err(err) = shutdown_pack_project(project).await {
-            first_err.get_or_insert(err);
-        }
-    }
+    let mut first_err = finish_retired_slots(draining).await.err();
     if let Err(err) = await_active_shutdowns().await {
         first_err.get_or_insert(err);
     }
@@ -758,6 +796,36 @@ struct EffectivePackConfig {
     watch_ignored: Vec<RcStr>,
 }
 
+fn apply_default_mode_and_hmr(config: &mut Value, dev: bool) -> Result<()> {
+    let config_obj = config
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Invalid configuration: expected a JSON object"))?;
+
+    if config_obj.get("mode").is_none_or(Value::is_null) {
+        config_obj.insert(
+            "mode".to_string(),
+            json!(if dev { "development" } else { "production" }),
+        );
+    }
+
+    if dev {
+        let dev_server = config_obj
+            .entry("devServer".to_string())
+            .or_insert_with(|| json!({}));
+        if dev_server.is_null() {
+            *dev_server = json!({});
+        }
+        let dev_server_obj = dev_server
+            .as_object_mut()
+            .ok_or_else(|| anyhow::anyhow!("Invalid `devServer`: expected an object"))?;
+        if dev_server_obj.get("hot").is_none_or(Value::is_null) {
+            dev_server_obj.insert("hot".to_string(), json!(true));
+        }
+    }
+
+    Ok(())
+}
+
 fn extract_output_settings(config: &Value) -> Result<(String, bool, Option<String>)> {
     let config_obj = config
         .as_object()
@@ -834,14 +902,8 @@ async fn load_effective_config(
         }
     }
 
-    // Inject mode and HMR settings
-    config["mode"] = json!(if dev { "development" } else { "production" });
-    if dev {
-        if config.get("devServer").is_none() {
-            config["devServer"] = json!({});
-        }
-        config["devServer"]["hot"] = json!(true);
-    }
+    // Apply default mode and HMR settings only when omitted or null.
+    apply_default_mode_and_hmr(&mut config, dev)?;
 
     let (raw_output_path, output_clean, raw_server_output_path) = extract_output_settings(&config)?;
 
@@ -1116,21 +1178,36 @@ async fn collect_expected_output_assets_operation(
     Ok(Vc::cell(out))
 }
 
-// Only used after `clean_output_dir` cleared a reused `output_fs` directory so unchanged
-// chunks skipped by Turbopack's `EffectStateStorage` write-dedup are restored to OPFS.
-async fn write_cleaned_unchanged_assets(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputAssetSyncMode {
+    None,
+    MissingOnly,
+    All,
+}
+
+// Reconciles OPFS output files when Turbopack's shared `EffectStateStorage` write-dedup
+// may have skipped unchanged assets: `MissingOnly` restores files deleted by `output.clean`
+// on a reused cached slot, while `All` overwrites stale files on a newly created shared
+// container after an overlapping ephemeral build or `dev()` may have touched `output.path`.
+async fn sync_expected_output_assets(
     pack_project: &PackProject,
     expected_assets: &[(RcStr, ResolvedVc<Box<dyn OutputAsset>>)],
+    sync_mode: OutputAssetSyncMode,
 ) -> Result<()> {
-    let mut missing: Vec<(PathBuf, ResolvedVc<Box<dyn OutputAsset>>)> = Vec::new();
+    let mut targets: Vec<(PathBuf, ResolvedVc<Box<dyn OutputAsset>>)> = Vec::new();
     for (path_str, asset) in expected_assets {
         let path = PathBuf::from(path_str.as_str());
-        if tokio_fs_ext::metadata(&path).await.is_err() {
-            missing.push((path, *asset));
+        let should_write = match sync_mode {
+            OutputAssetSyncMode::None => false,
+            OutputAssetSyncMode::MissingOnly => tokio_fs_ext::metadata(&path).await.is_err(),
+            OutputAssetSyncMode::All => true,
+        };
+        if should_write {
+            targets.push((path, *asset));
         }
     }
 
-    if missing.is_empty() {
+    if targets.is_empty() {
         return Ok(());
     }
 
@@ -1139,8 +1216,8 @@ async fn write_cleaned_unchanged_assets(
         .spawn(async move {
             turbo_tasks
                 .run(async move {
-                    let mut contents = Vec::with_capacity(missing.len());
-                    for (path, asset) in missing {
+                    let mut contents = Vec::with_capacity(targets.len());
+                    for (path, asset) in targets {
                         let AssetContent::File(file_content) = *asset.content().await? else {
                             continue;
                         };
@@ -1169,7 +1246,7 @@ async fn write_cleaned_unchanged_assets(
 
 async fn run_entrypoints_build(
     pack_project: Arc<PackProject>,
-    rewrite_cleaned_assets: bool,
+    sync_mode: OutputAssetSyncMode,
 ) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
@@ -1195,7 +1272,7 @@ async fn run_entrypoints_build(
                 } = &*entrypoints_with_issues;
 
                 let has_fatal_issue = issues.iter().any(|i| i.severity <= IssueSeverity::Error);
-                let expected = if !rewrite_cleaned_assets || has_fatal_issue {
+                let expected = if sync_mode == OutputAssetSyncMode::None || has_fatal_issue {
                     None
                 } else {
                     Some(
@@ -1234,7 +1311,7 @@ async fn run_entrypoints_build(
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
 
     if let Some(expected_assets) = expected_assets {
-        write_cleaned_unchanged_assets(&pack_project, &expected_assets)
+        sync_expected_output_assets(&pack_project, &expected_assets, sync_mode)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
@@ -1247,15 +1324,41 @@ fn watch_ignored_equivalent(a: &[RcStr], b: &[RcStr]) -> bool {
     a.len() == b.len() && a.iter().all(|item| b.contains(item))
 }
 
+fn find_and_touch_matching_build_project(
+    project_root: &str,
+    config_json: &str,
+    watch_ignored: &[RcStr],
+) -> Option<Arc<PackProject>> {
+    let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
+    let idx = build_guard.iter().position(|existing| {
+        existing.project_root == project_root
+            && existing.config_json == config_json
+            && watch_ignored_equivalent(&existing.watch_ignored, watch_ignored)
+    })?;
+    let matched = build_guard.remove(idx);
+    build_guard.push(matched.clone());
+    Some(matched)
+}
+
 fn acquire_shared_owner_for_build(
     project_root: &str,
     watch_ignored: &[RcStr],
 ) -> Option<SharedRuntimeLease> {
+    // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS -> SHARED_RUNTIME_LEASES.
     let dev_guard = GLOBAL_DEV_PROJECT.read();
-    let owner = dev_guard.as_ref().filter(|dev| {
-        dev.project_root == project_root
-            && watch_ignored_equivalent(&dev.watch_ignored, watch_ignored)
-    })?;
+    let build_guard = GLOBAL_BUILD_PROJECTS.read();
+    let owner = dev_guard
+        .as_ref()
+        .filter(|dev| {
+            dev.project_root == project_root
+                && watch_ignored_equivalent(&dev.watch_ignored, watch_ignored)
+        })
+        .or_else(|| {
+            build_guard.iter().rev().find(|build| {
+                build.project_root == project_root
+                    && watch_ignored_equivalent(&build.watch_ignored, watch_ignored)
+            })
+        })?;
     let mut leases = SHARED_RUNTIME_LEASES.write();
     let id = NEXT_LEASE_ID.fetch_add(1, Ordering::Relaxed);
     let owner = owner.clone();
@@ -1271,8 +1374,8 @@ fn acquire_shared_owner_for_dev(
     project_root: &str,
     watch_ignored: &[RcStr],
 ) -> Option<SharedRuntimeLease> {
-    let build_guard = GLOBAL_BUILD_PROJECT.read();
-    let owner = build_guard.as_ref().filter(|build| {
+    let build_guard = GLOBAL_BUILD_PROJECTS.read();
+    let owner = build_guard.iter().rev().find(|build| {
         build.project_root == project_root
             && watch_ignored_equivalent(&build.watch_ignored, watch_ignored)
     })?;
@@ -1312,12 +1415,44 @@ async fn init_and_store_build_project(
         ),
     };
 
-    let mut build_guard = GLOBAL_BUILD_PROJECT.write();
-    *build_guard = Some(created.clone());
-    if let Some(mut active_lease) = lease.take() {
+    let evicted = {
+        // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS -> SHARED_RUNTIME_LEASES.
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        let dev_guard = GLOBAL_DEV_PROJECT.read();
+        let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
         let mut leases = SHARED_RUNTIME_LEASES.write();
-        leases.retain(|(id, _)| *id != active_lease.id);
-        active_lease.released = true;
+
+        let mut removed = Vec::new();
+        let mut remaining = Vec::with_capacity(build_guard.len() + 1);
+        for existing in build_guard.drain(..) {
+            if has_overlapping_paths(&existing.output_paths, &created.output_paths) {
+                removed.push(existing);
+            } else {
+                remaining.push(existing);
+            }
+        }
+        remaining.push(created.clone());
+        while remaining.len() > MAX_CACHED_BUILD_PROJECTS {
+            removed.push(remaining.remove(0));
+        }
+        *build_guard = remaining;
+
+        if let Some(mut active_lease) = lease.take() {
+            leases.retain(|(id, _)| *id != active_lease.id);
+            active_lease.released = true;
+        }
+
+        push_draining_reservations_locked(
+            &mut in_flight,
+            removed,
+            dev_guard.as_ref(),
+            &build_guard,
+            &leases,
+        )
+    };
+
+    if let Err(err) = finish_retired_slots(evicted).await {
+        tracing::warn!("Failed to shut down evicted build container: {:?}", err);
     }
     Ok((created, reused_output_fs))
 }
@@ -1350,8 +1485,8 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
 
     if reservation.other_build_in_flight {
         // Concurrent build mode: use an isolated ephemeral container without dependency tracking
-        // or filesystem watching so the primary cached compiler and live dev session stay intact.
-        stop_overlapping_build_project(&effective.output_paths)
+        // or filesystem watching so the primary cached compilers and live dev session stay intact.
+        stop_overlapping_build_projects(&effective.output_paths)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
         if effective.output_clean {
@@ -1362,7 +1497,8 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         let ephemeral_project = create_pack_project(project_root, &effective, false, false, false)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-        let build_res = run_entrypoints_build(ephemeral_project.clone(), false).await;
+        let build_res =
+            run_entrypoints_build(ephemeral_project.clone(), OutputAssetSyncMode::None).await;
         if let Err(err) = shutdown_pack_project(ephemeral_project).await {
             tracing::warn!("Failed to shut down ephemeral build container: {:?}", err);
         }
@@ -1370,8 +1506,8 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
     }
 
     if options.cleanup {
-        tracing::info!("cleanup: disposing cached build compiler instance");
-        stop_build_project()
+        tracing::info!("cleanup: disposing cached build compiler instances");
+        stop_build_projects()
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
@@ -1382,29 +1518,42 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
-    let existing_build = GLOBAL_BUILD_PROJECT.read().as_ref().cloned();
-    let (pack_project, reused_output_fs) = match existing_build {
-        Some(existing)
-            if existing.project_root == project_root
-                && existing.config_json == effective.config_json
-                && existing.watch_ignored == effective.watch_ignored =>
-        {
-            (existing, true)
-        }
-        Some(_) => {
-            stop_build_project()
+    let (pack_project, sync_mode) = match find_and_touch_matching_build_project(
+        &project_root,
+        &effective.config_json,
+        &effective.watch_ignored,
+    ) {
+        Some(existing) => (
+            existing,
+            if effective.output_clean {
+                OutputAssetSyncMode::MissingOnly
+            } else {
+                OutputAssetSyncMode::None
+            },
+        ),
+        None => {
+            stop_incompatible_build_projects(&project_root, &effective.watch_ignored)
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-            init_and_store_build_project(project_root, &effective)
+            stop_overlapping_build_projects(&effective.output_paths)
                 .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            let (project, reused_output_fs) =
+                init_and_store_build_project(project_root, &effective)
+                    .await
+                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            (
+                project,
+                if reused_output_fs {
+                    OutputAssetSyncMode::All
+                } else {
+                    OutputAssetSyncMode::None
+                },
+            )
         }
-        None => init_and_store_build_project(project_root, &effective)
-            .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?,
     };
 
-    run_entrypoints_build(pack_project, effective.output_clean && reused_output_fs).await
+    run_entrypoints_build(pack_project, sync_mode).await
 }
 
 /// Subscribe to entrypoints changes.
@@ -1440,7 +1589,7 @@ pub async fn project_entrypoints_subscribe(
     stop_dev_project()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    stop_overlapping_build_project(&effective.output_paths)
+    stop_overlapping_build_projects(&effective.output_paths)
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
 
@@ -1450,7 +1599,7 @@ pub async fn project_entrypoints_subscribe(
         .any(|r| r.kind == ReservationKind::Build);
     let mut build_lease = acquire_shared_owner_for_dev(&project_root, &effective.watch_ignored);
     if build_lease.is_none() && !has_in_flight_build {
-        stop_build_project()
+        stop_build_projects()
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
@@ -1568,7 +1717,7 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
             .read()
             .as_ref()
             .cloned()
-            .or_else(|| GLOBAL_BUILD_PROJECT.read().as_ref().cloned())
+            .or_else(|| GLOBAL_BUILD_PROJECTS.read().last().cloned())
         {
             Some(p) => p,
             None => {
@@ -1763,7 +1912,7 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
             .read()
             .as_ref()
             .cloned()
-            .or_else(|| GLOBAL_BUILD_PROJECT.read().as_ref().cloned())
+            .or_else(|| GLOBAL_BUILD_PROJECTS.read().last().cloned())
         {
             Some(p) => p,
             None => {
@@ -1779,10 +1928,10 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
                 .read()
                 .as_ref()
                 .is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks))
-                || GLOBAL_BUILD_PROJECT
+                || GLOBAL_BUILD_PROJECTS
                     .read()
-                    .as_ref()
-                    .is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks));
+                    .iter()
+                    .any(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks));
             if !still_active {
                 break;
             }
