@@ -19,7 +19,7 @@ use std::{
     path::{Component, Path, PathBuf},
     str::FromStr,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
@@ -57,6 +57,11 @@ unsafe extern "C" {
 /// standalone build containers are cached in MRU order (tail = most recently used)
 /// and share a single `TurboTasks` runtime whenever their root and watcher ignores match.
 const MAX_CACHED_BUILD_PROJECTS: usize = 2;
+/// Hard ceiling on `ProjectContainer` instances allocated inside a single shared
+/// `TurboTasks` runtime (at most one active `dev()` container plus `MAX_CACHED_BUILD_PROJECTS`
+/// build containers). Because the WASM backend runs with `EvictionMode::Off`, graphs of
+/// evicted containers stay alive until their owning runtime is stopped via `stop_and_wait()`.
+const MAX_CONTAINERS_PER_SHARED_RUNTIME: usize = MAX_CACHED_BUILD_PROJECTS + 1;
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 static GLOBAL_BUILD_PROJECTS: RwLock<Vec<Arc<PackProject>>> = RwLock::new(Vec::new());
 
@@ -259,6 +264,8 @@ pub struct PackProject {
     pub output_paths: Vec<PathBuf>,
     pub config_json: String,
     pub watch_ignored: Vec<RcStr>,
+    /// Total number of `ProjectContainer` instances ever created on `turbo_tasks`.
+    pub shared_container_count: Arc<AtomicUsize>,
 }
 
 /// Options for the build operation, exposed to JS with auto-generated typings.
@@ -482,6 +489,59 @@ async fn stop_incompatible_build_projects(
         p.project_root != project_root || !watch_ignored_equivalent(&p.watch_ignored, watch_ignored)
     }))
     .await
+}
+
+async fn stop_saturated_standalone_build_projects() -> Result<()> {
+    let draining = {
+        // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS -> SHARED_RUNTIME_LEASES.
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        let dev_guard = GLOBAL_DEV_PROJECT.read();
+        let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
+        let leases = SHARED_RUNTIME_LEASES.read();
+
+        let saturated_runtimes: Vec<UtooTurboTasks> = build_guard
+            .iter()
+            .filter(|project| {
+                !dev_guard
+                    .as_ref()
+                    .is_some_and(|dev| Arc::ptr_eq(&dev.turbo_tasks, &project.turbo_tasks))
+                    && !leases
+                        .iter()
+                        .any(|(_, owner)| Arc::ptr_eq(&owner.turbo_tasks, &project.turbo_tasks))
+                    && project.shared_container_count.load(Ordering::Relaxed)
+                        >= MAX_CACHED_BUILD_PROJECTS
+            })
+            .map(|project| project.turbo_tasks.clone())
+            .collect();
+
+        if saturated_runtimes.is_empty() {
+            return Ok(());
+        }
+
+        let mut removed = Vec::new();
+        let mut remaining = Vec::with_capacity(build_guard.len());
+        for project in build_guard.drain(..) {
+            if saturated_runtimes
+                .iter()
+                .any(|rt| Arc::ptr_eq(rt, &project.turbo_tasks))
+            {
+                removed.push(project);
+            } else {
+                remaining.push(project);
+            }
+        }
+        *build_guard = remaining;
+
+        push_draining_reservations_locked(
+            &mut in_flight,
+            removed,
+            dev_guard.as_ref(),
+            &build_guard,
+            &leases,
+        )
+    };
+
+    finish_retired_slots(draining).await
 }
 
 async fn await_active_shutdowns() -> Result<()> {
@@ -1070,6 +1130,7 @@ async fn create_pack_project(
             output_paths,
             config_json,
             watch_ignored,
+            shared_container_count: Arc::new(AtomicUsize::new(1)),
         })
     });
     let _operation = OperationGuard::track_tokio(&init_task);
@@ -1097,12 +1158,16 @@ async fn create_shared_pack_project(
     .into();
     let turbo_tasks = source_owner.turbo_tasks.clone();
     let owner_container = source_owner.container;
+    let shared_container_count = source_owner.shared_container_count.clone();
     let config_json = effective.config_json.clone();
     let watch_ignored = effective.watch_ignored.clone();
     let output_path = effective.output_path.clone();
     let output_paths = effective.output_paths.clone();
 
     let init_task = runtime().spawn(async move {
+        // Count conservatively before allocating the container so even a failed initialization
+        // counts toward the runtime bound when `EvictionMode::Off` retains partial graph state.
+        shared_container_count.fetch_add(1, Ordering::Relaxed);
         let turbo_tasks_for_run = turbo_tasks.clone();
         let container = turbo_tasks_for_run
             .run(async move {
@@ -1128,6 +1193,7 @@ async fn create_shared_pack_project(
             output_paths,
             config_json,
             watch_ignored,
+            shared_container_count,
         })
     });
     let _operation = OperationGuard::track_tokio(&init_task);
@@ -1352,11 +1418,15 @@ fn acquire_shared_owner_for_build(
         .filter(|dev| {
             dev.project_root == project_root
                 && watch_ignored_equivalent(&dev.watch_ignored, watch_ignored)
+                && dev.shared_container_count.load(Ordering::Relaxed)
+                    < MAX_CONTAINERS_PER_SHARED_RUNTIME
         })
         .or_else(|| {
             build_guard.iter().rev().find(|build| {
                 build.project_root == project_root
                     && watch_ignored_equivalent(&build.watch_ignored, watch_ignored)
+                    && build.shared_container_count.load(Ordering::Relaxed)
+                        < MAX_CACHED_BUILD_PROJECTS
             })
         })?;
     let mut leases = SHARED_RUNTIME_LEASES.write();
@@ -1378,6 +1448,8 @@ fn acquire_shared_owner_for_dev(
     let owner = build_guard.iter().rev().find(|build| {
         build.project_root == project_root
             && watch_ignored_equivalent(&build.watch_ignored, watch_ignored)
+            && build.shared_container_count.load(Ordering::Relaxed)
+                < MAX_CONTAINERS_PER_SHARED_RUNTIME
     })?;
     let mut leases = SHARED_RUNTIME_LEASES.write();
     let id = NEXT_LEASE_ID.fetch_add(1, Ordering::Relaxed);
@@ -1536,6 +1608,11 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
             stop_overlapping_build_projects(&effective.output_paths)
+                .await
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            // Reclaim any standalone build runtime that has already allocated its full container
+            // quota so evicted `evict = "never"` graphs are freed via `stop_and_wait()`.
+            stop_saturated_standalone_build_projects()
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
             let (project, reused_output_fs) =

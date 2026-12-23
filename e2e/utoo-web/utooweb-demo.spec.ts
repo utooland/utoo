@@ -536,6 +536,8 @@ test("output.clean and dev/build output isolation work against real OPFS", async
     let devNoHotHasDevMarker = false;
     let devNoHotHasPreviewLoaderTag = false;
     let devNoHotUpdated = false;
+    let rotateHasAllStats = false;
+    let rotateModesIsolated = false;
     try {
       await project.build({
         config: previewConfig,
@@ -610,6 +612,68 @@ test("output.clean and dev/build output isolation work against real OPFS", async
           .length > 0;
       const previewJs3 = await readAllJsFiles(".build-cache/dist");
       cleanupResetHasPreviewLoaderTag = previewJs3.includes(previewLoaderTag);
+
+      // Cycle across three non-overlapping output directories (A -> B -> C -> A)
+      // to verify rotating past the cached build slot limit reclaims the saturated
+      // runtime cleanly without losing output assets or leaking HMR/Refresh code.
+      const rotateA = {
+        ...previewConfig,
+        output: {
+          path: ".build-cache/rotate-a",
+          publicPath: "/preview/rotate-a",
+          clean: true,
+        },
+      };
+      const rotateB = {
+        ...releaseCachedConfig,
+        output: {
+          path: ".build-cache/rotate-b",
+          publicPath: "/preview/rotate-b",
+          clean: true,
+        },
+      };
+      const rotateC = {
+        ...previewConfig,
+        output: {
+          path: ".build-cache/rotate-c",
+          publicPath: "/preview/rotate-c",
+          clean: true,
+        },
+      };
+      await project.build({
+        config: rotateA,
+        watchOptions: loaderWatchOptions,
+      });
+      await project.build({
+        config: rotateB,
+        watchOptions: loaderWatchOptions,
+      });
+      await project.build({
+        config: rotateC,
+        watchOptions: loaderWatchOptions,
+      });
+      await project.build({
+        config: rotateA,
+        watchOptions: loaderWatchOptions,
+      });
+      const [rotateAStats, rotateBStats, rotateCStats, rotateAJs, rotateBJs] =
+        await Promise.all([
+          project.readFile(".build-cache/rotate-a/stats.json", "utf8"),
+          project.readFile(".build-cache/rotate-b/stats.json", "utf8"),
+          project.readFile(".build-cache/rotate-c/stats.json", "utf8"),
+          readAllJsFiles(".build-cache/rotate-a"),
+          readAllJsFiles(".build-cache/rotate-b"),
+        ]);
+      rotateHasAllStats =
+        rotateAStats.length > 0 &&
+        rotateBStats.length > 0 &&
+        rotateCStats.length > 0;
+      rotateModesIsolated =
+        rotateAJs.includes(previewLoaderTag) &&
+        !rotateAJs.includes(releaseLoaderTag) &&
+        !hmrOrRefreshPattern.test(rotateAJs) &&
+        rotateBJs.includes(releaseLoaderTag) &&
+        !rotateBJs.includes(previewLoaderTag);
 
       let resolveDevNoHotUpdate!: () => void;
       const devNoHotReady = new Promise<void>((resolve) => {
@@ -717,6 +781,8 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       devNoHotHasDevMarker,
       devNoHotHasPreviewLoaderTag,
       devNoHotUpdated,
+      rotateHasAllStats,
+      rotateModesIsolated,
     };
   });
 
@@ -773,6 +839,8 @@ test("output.clean and dev/build output isolation work against real OPFS", async
   expect(result.devNoHotHasDevMarker).toBe(true);
   expect(result.devNoHotHasPreviewLoaderTag).toBe(true);
   expect(result.devNoHotHasHmrOrRefresh).toBe(false);
+  expect(result.rotateHasAllStats).toBe(true);
+  expect(result.rotateModesIsolated).toBe(true);
 
   expect(
     consoleMessages.some((m) => /Rust project disposal exceeded/i.test(m)),
