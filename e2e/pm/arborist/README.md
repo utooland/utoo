@@ -49,11 +49,14 @@ skips in this category are issues unrelated to simple data absence:
 
 ---
 
-### Optional transitive dep failure tolerance
+### Optional transitive dep resolution failures
 
-**Fixtures (3):** `optional-dep-tgz-missing`, `optional-metadep-missing`, `optional-metadep-enotarget`
+**Fixtures (2):** `optional-metadep-missing`, `optional-metadep-enotarget`
 
-When an optional dependency has a transitive dep that is missing or unreachable, utoo hard-fails the entire install instead of silently skipping the optional subtree.
+The optional dependency itself resolves, but one of its production dependencies does not. The resolver only skips a failed edge when that edge is itself optional, so the production edge below it aborts the entire install instead of pruning the optional subtree.
+
+- `optional-metadep-missing` — `@isaacs/this-does-not-exist-at-all` returns HTTP 404.
+- `optional-metadep-enotarget` — no published version matches `tap@9999.0000.9999`.
 
 ---
 
