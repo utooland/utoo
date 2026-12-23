@@ -105,10 +105,12 @@ SKIP_FILE_SEMANTIC=(
   audit-mkdirp
 )
 
-# [SKIP:optional-transitive] optional dep subtree with missing transitive deps
-# should be silently skipped; utoo still hard-fails the whole install.
+# [SKIP:optional-transitive] the optional dep itself resolves, but one of its
+# prod deps does not (404 / no matching version). The resolver only tolerates a
+# failure on an edge that is itself optional, so a prod edge below an optional
+# parent aborts the install instead of pruning the optional subtree.
 SKIP_OPTIONAL_TRANSITIVE=(
-  optional-dep-tgz-missing optional-metadep-missing optional-metadep-enotarget
+  optional-metadep-missing optional-metadep-enotarget
 )
 
 # [SKIP:peer-strict] utoo does not emit ERESOLVE for unsatisfiable peer deps.
@@ -146,7 +148,7 @@ _add_skip() {
 }
 _add_skip "file: target missing from fixture port" "${SKIP_FILE_TARGET_MISSING[@]}"
 _add_skip "file: resolver limitation"              "${SKIP_FILE_SEMANTIC[@]}"
-_add_skip "optional transitive"  "${SKIP_OPTIONAL_TRANSITIVE[@]}"
+_add_skip "unresolvable prod dep of optional dep" "${SKIP_OPTIONAL_TRANSITIVE[@]}"
 _add_skip "strict peer deps"    "${SKIP_PEER_STRICT[@]}"
 _add_skip "dep cycle OOM"       "${SKIP_DEP_CYCLE[@]}"
 _add_skip "mock registry only"  "${SKIP_REGISTRY_ONLY[@]}"
