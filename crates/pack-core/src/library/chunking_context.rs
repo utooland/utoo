@@ -19,8 +19,8 @@ use turbopack_core::{
     chunk::{
         ChunkGroupResult, ChunkItem, ChunkItemOrBatchWithAsyncModuleInfo,
         ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingConfig, ChunkingConfigs,
-        ChunkingContext, EntryChunkGroupResult, EvaluatableAsset, MinifyType, SourceMapSourceType,
-        SourceMapsType, UnusedReferences,
+        ChunkingContext, EmitOption, EmitOptions, EntryChunkGroupResult, EvaluatableAsset,
+        NamedAsyncGroup, SourceMapSourceType, UnusedReferences,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
         chunk_id_strategy::ModuleIdStrategy,
@@ -35,11 +35,13 @@ use turbopack_core::{
         style_groups::StyleGroupsAlgorithm,
     },
     output::{OutputAsset, OutputAssets},
+    source_map::{OptionSourceMapType, SourceMapGenerationOptions, SourceMapType},
 };
-use turbopack_css::chunk::{CssChunk, CssChunkType, source_map::CssChunkSourceMapAsset};
+use turbopack_css::chunk::{CssChunk, CssChunkType};
 use turbopack_ecmascript::{
     async_chunk::module::AsyncLoaderModule,
-    chunk::{ChunkMinification, EcmascriptChunk, EcmascriptChunkType},
+    chunk::{EcmascriptChunk, EcmascriptChunkType},
+    emit_options::EcmascriptEmitOptions,
     manifest::{chunk_asset::ManifestAsyncModule, loader_module::ManifestLoaderModule},
 };
 use turbopack_ecmascript_runtime::RuntimeType;
@@ -104,8 +106,11 @@ impl LibraryChunkingContextBuilder {
         self
     }
 
-    pub fn minify_type(mut self, minify_type: MinifyType) -> Self {
-        self.chunking_context.minify_type = minify_type;
+    pub fn emit_options(
+        mut self,
+        options: impl IntoIterator<Item = ResolvedVc<Box<dyn EmitOption>>>,
+    ) -> Self {
+        self.chunking_context.emit_options.extend(options);
         self
     }
 
@@ -119,8 +124,13 @@ impl LibraryChunkingContextBuilder {
         self
     }
 
-    pub fn source_maps(mut self, source_maps: SourceMapsType) -> Self {
-        self.chunking_context.source_maps_type = source_maps;
+    pub fn emitted_source_map_type(mut self, source_map_type: Option<SourceMapType>) -> Self {
+        self.chunking_context.emitted_source_map_type = source_map_type;
+        self
+    }
+
+    pub fn source_map_generation_options(mut self, options: SourceMapGenerationOptions) -> Self {
+        self.chunking_context.source_map_generation_options = Some(options);
         self
     }
 
@@ -223,12 +233,14 @@ pub struct LibraryChunkingContext {
     enable_module_merging: bool,
     /// The kind of runtime to include in the output.
     runtime_type: RuntimeType,
-    /// Whether to minify resulting chunks
-    minify_type: MinifyType,
+    /// JavaScript and CSS emission settings.
+    emit_options: Vec<ResolvedVc<Box<dyn EmitOption>>>,
     /// Whether to extract legal comments from minified library chunks.
     extract_comments: bool,
-    /// Whether to generate source maps
-    source_maps_type: SourceMapsType,
+    /// The source map variant emitted to disk.
+    emitted_source_map_type: Option<SourceMapType>,
+    /// Source maps generated for chunk code, including any maps used only for analysis.
+    source_map_generation_options: Option<SourceMapGenerationOptions>,
     /// Whether to use manifest chunks for lazy compilation
     manifest_chunks: bool,
     /// The module id strategy to use
@@ -279,9 +291,10 @@ impl LibraryChunkingContext {
                 asset_base_path: None,
                 environment,
                 runtime_type,
-                minify_type: MinifyType::NoMinify,
+                emit_options: vec![],
                 extract_comments: false,
-                source_maps_type: SourceMapsType::Full,
+                emitted_source_map_type: Some(SourceMapType::Full),
+                source_map_generation_options: None,
                 module_id_strategy: None,
                 export_usage: None,
                 unused_references: None,
@@ -309,16 +322,6 @@ impl LibraryChunkingContext {
     /// when `RuntimeType` has a single variant.
     pub fn runtime_type(&self) -> RuntimeType {
         self.runtime_type
-    }
-
-    /// Returns the minify type.
-    pub fn source_maps_type(&self) -> SourceMapsType {
-        self.source_maps_type
-    }
-
-    /// Returns the minify type.
-    pub fn minify_type(&self) -> MinifyType {
-        self.minify_type
     }
 
     /// Returns whether legal comments should be extracted from minified chunks.
@@ -407,7 +410,18 @@ impl LibraryChunkingContext {
                 hasher.write_value(this.is_node_platform);
                 hasher.write_value(this.output_root_to_root_path.as_str());
                 hasher.write_ref(&this.asset_base_path);
-                hasher.write_ref(&this.source_maps_type);
+                // Keep the source map mode's original discriminant in the filename hash.
+                #[derive(DeterministicHash)]
+                enum FilenameSourceMapMode {
+                    Full,
+                    Partial,
+                    None,
+                }
+                hasher.write_value(match this.emitted_source_map_type {
+                    Some(SourceMapType::Full) => FilenameSourceMapMode::Full,
+                    Some(SourceMapType::Shallow) => FilenameSourceMapMode::Partial,
+                    None => FilenameSourceMapMode::None,
+                });
                 for asset in other_chunks.iter() {
                     hasher.write_value(asset.path().await?.path.as_str());
                 }
@@ -443,18 +457,16 @@ impl LibraryChunkingContext {
         self: Vc<Self>,
         ecmascript_chunk: Vc<EcmascriptChunk>,
     ) -> Result<Vc<RcStr>> {
-        let (minify_type, extract_comments) = {
-            let this = self.await?;
-            (this.minify_type(), this.extract_comments())
-        };
+        let emit_options = EcmascriptEmitOptions::get_or_default(Vc::upcast(self)).await?;
+        let extract_comments = self.await?.extract_comments();
         let chunk_items = ecmascript_chunk
             .chunk_content()
             .await?
-            .chunk_item_code_module_ids_and_paths(ChunkMinification::None, false)
+            .chunk_item_code_module_ids_and_paths(None, false)
             .await?;
 
         let mut hasher = Xxh3Hash64Hasher::new();
-        hasher.write_ref(&minify_type);
+        hasher.write_value(emit_options.deterministic_hash());
         hasher.write_value(extract_comments);
         hasher.write_value(chunk_items.len());
 
@@ -534,12 +546,18 @@ impl ChunkingContext for LibraryChunkingContext {
         let filename_prefix = filename_template
             .and_then(|filename| filename.rsplit_once("/").map(|(prefix, _)| prefix.into()));
 
-        let output_name = ident_to_output_filename(
-            ident,
-            self.root_path.clone(),
-            extension.clone(),
-            filename_prefix,
-        )
+        let output_name = if self.shared_chunks && extension == ".css" {
+            // Shared server CSS groups may have the same common path but contain different
+            // modules or cascade orders. Preserve the full chunk identity in their names.
+            ident.output_name(self.root_path.clone(), None, extension.clone())
+        } else {
+            ident_to_output_filename(
+                ident,
+                self.root_path.clone(),
+                extension.clone(),
+                filename_prefix,
+            )
+        }
         .owned()
         .await?
         .to_string();
@@ -550,18 +568,17 @@ impl ChunkingContext for LibraryChunkingContext {
             match asset {
                 Some(asset) => {
                     let resolved_asset = asset.to_resolved().await?;
-                    if ResolvedVc::try_downcast_type::<CssChunk>(resolved_asset).is_some()
-                        || ResolvedVc::try_downcast_type::<CssChunkSourceMapAsset>(resolved_asset)
-                            .is_some()
-                    {
+                    if ResolvedVc::try_downcast_type::<CssChunk>(resolved_asset).is_some() {
                         match &self.css_filename {
                             Some(filename_template) => {
                                 let query = QString::from(ident.await?.query.as_str());
 
-                                let name = query
-                                    .get("name")
-                                    .or_else(|| self.name.as_ref().map(|name| name.as_str()))
-                                    .unwrap_or(output_name.as_str());
+                                let fallback_name = if self.shared_chunks {
+                                    output_name.as_str()
+                                } else {
+                                    self.name.as_deref().unwrap_or(output_name.as_str())
+                                };
+                                let name = query.get("name").unwrap_or(fallback_name);
                                 let name = escape_file_path(name);
 
                                 let mut filename = filename_template.to_string();
@@ -615,8 +632,8 @@ impl ChunkingContext for LibraryChunkingContext {
     }
 
     #[turbo_tasks::function]
-    pub fn minify_type(&self) -> Vc<MinifyType> {
-        self.minify_type.cell()
+    fn emit_options(&self) -> Vc<EmitOptions> {
+        Vc::cell(self.emit_options.clone())
     }
 
     #[turbo_tasks::function]
@@ -638,20 +655,21 @@ impl ChunkingContext for LibraryChunkingContext {
 
     #[turbo_tasks::function]
     fn reference_chunk_source_maps(&self, _chunk: Vc<Box<dyn OutputAsset>>) -> Vc<bool> {
-        Vc::cell(match self.source_maps_type {
-            SourceMapsType::Full => true,
-            SourceMapsType::Partial => true,
-            SourceMapsType::None => false,
-        })
+        Vc::cell(self.emitted_source_map_type.is_some())
     }
 
     #[turbo_tasks::function]
-    fn reference_module_source_maps(&self, _module: Vc<Box<dyn Module>>) -> Vc<bool> {
-        Vc::cell(match self.source_maps_type {
-            SourceMapsType::Full => true,
-            SourceMapsType::Partial => true,
-            SourceMapsType::None => false,
-        })
+    fn emitted_source_map_type(&self) -> Vc<OptionSourceMapType> {
+        Vc::cell(self.emitted_source_map_type)
+    }
+
+    #[turbo_tasks::function]
+    fn source_map_generation_options(&self) -> Vc<SourceMapGenerationOptions> {
+        self.source_map_generation_options
+            .unwrap_or_else(|| {
+                SourceMapGenerationOptions::from_emitted(self.emitted_source_map_type)
+            })
+            .cell()
     }
 
     #[turbo_tasks::function]
@@ -766,6 +784,7 @@ impl ChunkingContext for LibraryChunkingContext {
             chunks,
             references,
             availability_info,
+            async_loader_availability,
         } = make_chunk_group(
             groups,
             module_graph,
@@ -804,6 +823,7 @@ impl ChunkingContext for LibraryChunkingContext {
             referenced_assets: OutputAssets::empty_resolved(),
             availability_info,
             chunk_group_bootstrap_params: None,
+            async_loader_availability: vec![async_loader_availability],
         }
         .cell())
     }
@@ -822,16 +842,16 @@ impl ChunkingContext for LibraryChunkingContext {
         let chunk = chunk_type
             .chunk(
                 Vc::upcast(*self),
-                vec![ChunkItemOrBatchWithAsyncModuleInfo::ChunkItem(
+                Box::new([ChunkItemOrBatchWithAsyncModuleInfo::ChunkItem(
                     ChunkItemWithAsyncModuleInfo {
                         chunk_item,
                         chunk_type,
                         module: None,
                         async_info: None,
                     },
-                )],
-                Vec::new(),
-                Vec::new(),
+                )]),
+                Box::default(),
+                Box::default(),
             )
             .to_resolved()
             .await?;
@@ -900,6 +920,7 @@ impl ChunkingContext for LibraryChunkingContext {
                 chunks,
                 references,
                 availability_info,
+                async_loader_availability,
             } = make_chunk_group(
                 smallvec![chunk_group.clone()],
                 module_graph,
@@ -976,6 +997,7 @@ impl ChunkingContext for LibraryChunkingContext {
                 referenced_assets: OutputAssets::empty_resolved(),
                 availability_info,
                 chunk_group_bootstrap_params: None,
+                async_loader_availability: vec![async_loader_availability],
             }
             .cell())
         }
@@ -1002,6 +1024,7 @@ impl ChunkingContext for LibraryChunkingContext {
         module: Vc<Box<dyn ChunkableModule>>,
         module_graph: Vc<ModuleGraph>,
         availability_info: AvailabilityInfo,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<Box<dyn ChunkItem>>> {
         let chunking_context: ResolvedVc<Box<dyn ChunkingContext>> =
             Vc::upcast::<Box<dyn ChunkingContext>>(self)
@@ -1013,13 +1036,15 @@ impl ChunkingContext for LibraryChunkingContext {
                 module_graph,
                 *chunking_context,
                 availability_info,
+                group,
             )
             .to_resolved()
             .await?;
-            let loader_module = ManifestLoaderModule::new(*manifest_asset);
+            let loader_module = ManifestLoaderModule::new(*manifest_asset, module);
             loader_module.as_chunk_item(module_graph, *chunking_context)
         } else {
-            let module = AsyncLoaderModule::new(module, *chunking_context, availability_info);
+            let module =
+                AsyncLoaderModule::new(module, *chunking_context, availability_info, group);
             module.as_chunk_item(module_graph, *chunking_context)
         })
     }
@@ -1035,8 +1060,13 @@ impl ChunkingContext for LibraryChunkingContext {
     async fn async_loader_chunk_item_ident(
         self: Vc<Self>,
         module: Vc<Box<dyn ChunkableModule>>,
+        group: Option<NamedAsyncGroup>,
     ) -> Result<Vc<AssetIdent>> {
-        Ok(AsyncLoaderModule::asset_ident_for(module))
+        Ok(if self.await?.manifest_chunks {
+            ManifestLoaderModule::asset_ident_for(module, group)
+        } else {
+            AsyncLoaderModule::asset_ident_for(module, group)
+        })
     }
 
     #[turbo_tasks::function]

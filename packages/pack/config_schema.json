@@ -4,6 +4,14 @@
   "description": "Top-level configuration for utoopack.json This represents the JSON config file structure, aligned with pack-core's `Config` struct.",
   "type": "object",
   "properties": {
+    "additionalRoots": {
+      "description": "Named filesystem roots that symlinked dependencies can resolve into.",
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/SchemaAdditionalRootConfig"
+      }
+    },
     "cacheDirectory": {
       "description": "Directory for the persistent cache, lock file and traces. Relative paths resolve from the project path. Defaults to `.turbopack`",
       "type": [
@@ -231,7 +239,7 @@
       ]
     },
     "turbopackGc": {
-      "description": "Run the turbo-tasks reference-counting garbage collector",
+      "description": "Collect unreachable TurboTasks work during persistent cache snapshots. Defaults to true. Set to false to disable it. GC during background snapshots requires memory eviction.",
       "type": [
         "boolean",
         "null"
@@ -250,6 +258,23 @@
     }
   },
   "definitions": {
+    "SchemaAdditionalRootConfig": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "ignoreIfMissing": {
+          "description": "Skip this root if the directory does not exist.",
+          "default": false,
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Directory to make available. Relative paths resolve from the project path.",
+          "type": "string"
+        }
+      }
+    },
     "SchemaBrowserToTerminal": {
       "anyOf": [
         {
@@ -698,6 +723,16 @@
       "description": "Development server configuration",
       "type": "object",
       "properties": {
+        "allowedHmrOrigins": {
+          "description": "Additional trusted HTTP(S) page origins for HMR, without paths or wildcards",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
         "browserToTerminal": {
           "description": "Forward browser console output to the development terminal",
           "anyOf": [
@@ -710,7 +745,7 @@
           ]
         },
         "dynamicHmrChunkLists": {
-          "description": "Register HMR chunk lists as dynamic chunks are loaded",
+          "description": "Register HMR chunk lists as dynamic chunks load. Defaults to true for lazy imports with HMR.",
           "type": [
             "boolean",
             "null"
@@ -725,6 +760,13 @@
         },
         "lazyDynamicImports": {
           "description": "Defer compiling client dynamic import targets until the browser requests them",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "shareAsyncChunks": {
+          "description": "Share JavaScript across dynamic imports in development (default true)",
           "type": [
             "boolean",
             "null"
@@ -1090,6 +1132,46 @@
         }
       }
     },
+    "SchemaJsSplitChunkConfig": {
+      "description": "JavaScript split chunk configuration",
+      "type": "object",
+      "properties": {
+        "maxChunkCountPerGroup": {
+          "description": "Maximum chunk count per group. Defaults to 40.",
+          "default": 40,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "maxChunkSize": {
+          "description": "Best-effort JavaScript chunk size in estimated bytes. Defaults to 400,000 with pre-chunk minification or 1,000,000 without it. Zero disables the limit. Positive values are raised to at least three times minChunkSize. An indivisible module can exceed the limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "maxMergeChunkSize": {
+          "description": "Maximum size of a chunk eligible for merging. Defaults to 80,000 bytes with pre-chunk minification or 200,000 without it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "minChunkSize": {
+          "description": "Minimum chunk size in estimated bytes. Defaults to 20,000 with pre-chunk minification or 50,000 without it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
     "SchemaLibraryOptions": {
       "description": "Library output configuration",
       "type": "object",
@@ -1250,6 +1332,16 @@
       "description": "Module configuration",
       "type": "object",
       "properties": {
+        "references": {
+          "description": "Exact source modules replaced with generated references in browser builds.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/SchemaModuleReferenceConfig"
+          }
+        },
         "rules": {
           "description": "Module rules configuration",
           "type": [
@@ -1269,6 +1361,86 @@
         "named",
         "deterministic"
       ]
+    },
+    "SchemaModuleReference": {
+      "type": "object",
+      "required": [
+        "data",
+        "factory",
+        "id"
+      ],
+      "properties": {
+        "data": {
+          "description": "Browser-visible JSON passed to the factory without protocol interpretation."
+        },
+        "factory": {
+          "$ref": "#/definitions/SchemaModuleReferenceFactory"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SchemaModuleReferenceConfig": {
+      "type": "object",
+      "required": [
+        "exports",
+        "references",
+        "resource"
+      ],
+      "properties": {
+        "exports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SchemaModuleReferenceExport"
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SchemaModuleReference"
+          }
+        },
+        "resource": {
+          "description": "Project-relative path, or absolute path within the project.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SchemaModuleReferenceExport": {
+      "type": "object",
+      "required": [
+        "name",
+        "reference"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SchemaModuleReferenceFactory": {
+      "type": "object",
+      "required": [
+        "export",
+        "module"
+      ],
+      "properties": {
+        "export": {
+          "type": "string"
+        },
+        "module": {
+          "description": "Resolved from the replaced resource's directory.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     },
     "SchemaModuleRule": {
       "description": "Module rule configuration",
@@ -1315,6 +1487,17 @@
       "description": "Optimization configuration",
       "type": "object",
       "properties": {
+        "asyncGroups": {
+          "description": "Named async groups for literal package imports in browser applications.",
+          "default": {},
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
         "compress": {
           "description": "Whether to enable compression when minifying",
           "anyOf": [
@@ -1358,8 +1541,22 @@
             "null"
           ]
         },
+        "mergeEntryChunks": {
+          "description": "Merge initial JavaScript chunks used exclusively by one entry into its bootstrap in production browser applications. Chunks used by other entries, dynamic imports or workers stay separate. Works with shared and inline runtimes. The merged file can exceed splitChunks.js.maxChunkSize. Defaults to false. Ignored with output.entryRootExport.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "minify": {
           "description": "Whether to minify the output",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "minifyBeforeChunking": {
+          "description": "Minify each JavaScript chunk item before grouping production browser chunks. Defaults to true when minification is enabled.",
           "type": [
             "boolean",
             "null"
@@ -1444,13 +1641,14 @@
         },
         "splitChunks": {
           "description": "Split chunks configuration",
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": {
-            "$ref": "#/definitions/SchemaSplitChunkConfig"
-          }
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaSplitChunksConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "transpilePackages": {
           "description": "Packages to transpile",
@@ -1582,6 +1780,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "workerPublicPath": {
+          "description": "Static URL prefix for browser worker scripts and their chunks. Defaults to publicPath. An empty string uses the site root.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       }
@@ -1959,6 +2164,32 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0.0
+        }
+      }
+    },
+    "SchemaSplitChunksConfig": {
+      "description": "Chunking options for production browser applications",
+      "type": "object",
+      "properties": {
+        "css": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaSplitChunkConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "js": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SchemaJsSplitChunkConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

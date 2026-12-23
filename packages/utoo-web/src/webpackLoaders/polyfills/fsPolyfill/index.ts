@@ -7,6 +7,17 @@ import { getFs, resolvePath, translateError } from "./utils";
 
 const textDecoder = new TextDecoder();
 
+export function getMutationVersion(): number | undefined {
+  try {
+    const fs = getFs();
+    return typeof fs.mutationVersion === "function"
+      ? fs.mutationVersion()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function readFileSync(path: string, options: any) {
   const fs = getFs();
   const resolvedPath = resolvePath(path);
@@ -434,6 +445,7 @@ export default {
   access,
   accessSync,
   existsSync,
+  getMutationVersion,
   promises,
   constants,
 };

@@ -13,9 +13,21 @@ const mainBase = "https://main.example/assets/";
 const childBase = "https://child.example/assets/";
 const overrideBase = "https://main.example/new-assets/";
 const requestedScripts = [];
+const requestedStyles = [];
+const headLinks = [];
+const bodyLinks = [];
+function existingLink(href, rel = "stylesheet", attrs = {}) {
+  return {
+    href: new URL(href, document.baseURI).href,
+    getAttribute: (name) => ({ href, rel, ...attrs })[name],
+  };
+}
 let context;
 
 const document = {
+  baseURI: mainBase + "index.html",
+  getElementsByTagName: (tag) =>
+    tag === "link" ? [...headLinks, ...bodyLinks] : [],
   currentScript: null,
   querySelectorAll: () => [],
   createElement(tagName) {
@@ -29,8 +41,13 @@ const document = {
     };
   },
   head: {
-    getElementsByTagName: () => [],
+    getElementsByTagName: (tag) => (tag === "link" ? headLinks : []),
     appendChild(element) {
+      if (element.tagName === "link") {
+        requestedStyles.push(element.href);
+        element.onload();
+        return;
+      }
       if (element.tagName !== "script") {
         throw new Error(`unexpected element: ${element.tagName}`);
       }
@@ -79,6 +96,62 @@ async function main() {
   const api = await waitForEntry();
   const initialRequestCount = requestedScripts.length;
   assert.ok(initialRequestCount > 0, "expected the entry chunk to load");
+
+  // The initial HTML uses a relative URL. The runtime sees an absolute one.
+  headLinks.push(existingLink("./initial.css"));
+  bodyLinks.push(existingLink("initial-body.css"), existingLink("lazy-body.css"));
+  await context.TURBOPACK.push({
+    otherChunks: ["initial.css", "initial-body.css"],
+    runtimeModuleIds: [],
+  });
+  assert.deepEqual(requestedStyles, []);
+
+  // Conditional or disabled stylesheets cannot supply the initial styles.
+  headLinks.push(
+    existingLink("./print.css", "stylesheet", { media: "print" }),
+    existingLink("./disabled.css", "stylesheet", { disabled: "" }),
+    existingLink("./all.css", "stylesheet", { media: "ALL" }),
+  );
+  await context.TURBOPACK.push({
+    otherChunks: ["print.css", "disabled.css", "all.css"],
+    runtimeModuleIds: [],
+  });
+  assert.deepEqual(requestedStyles.splice(0), [
+    mainBase + "print.css",
+    mainBase + "disabled.css",
+  ]);
+
+  // Lazy CSS can also be requested using the inverse spelling.
+  headLinks.push(
+    existingLink(mainBase + "lazy.css"),
+    existingLink("cached.css?dpl=1&ts=2"),
+    existingLink("theme.css?theme=dark"),
+    existingLink("variant.css?ts=1&theme=dark"),
+    existingLink("./same.css?v=1"),
+    existingLink("lazy-print.css", "stylesheet", { media: "print" }),
+    { ...existingLink("lazy-disabled.css"), disabled: true },
+    existingLink("version.css?v=1"),
+    existingLink("preload.css", "preload"),
+  );
+  await api.loadStyle("lazy.css");
+  await api.loadStyle(mainBase + "cached.css");
+  await api.loadStyle(mainBase + "same.css?v=1");
+  assert.deepEqual(requestedStyles, []);
+
+  // Dynamic loads only reuse stylesheets in the head.
+  for (const url of [
+    mainBase + "lazy-body.css",
+    childBase + "initial.css",
+    mainBase + "version.css?v=2",
+    mainBase + "theme.css",
+    mainBase + "variant.css",
+    mainBase + "lazy-print.css",
+    mainBase + "lazy-disabled.css",
+    mainBase + "preload.css",
+  ]) {
+    await api.loadStyle(url);
+    assert.equal(requestedStyles.at(-1), url);
+  }
 
   context.publicPath = childBase;
   const first = await api.loadFirst();

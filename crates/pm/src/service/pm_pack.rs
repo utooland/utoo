@@ -3,9 +3,11 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use ignore::WalkBuilder;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use tar::{Builder, EntryType, Header};
 use utoo_ruborist::manifest::PackageJson;
 
@@ -36,15 +38,63 @@ impl PackResult {
     ///
     /// Scoped packages have `@` and `/` stripped, e.g. `@scope/pkg` → `scope-pkg-1.0.0.tgz`.
     pub fn tarball_filename(&self) -> String {
-        format!(
-            "{}-{}.tgz",
-            self.name.replace('/', "-").replace('@', ""),
-            self.version
-        )
+        tarball_filename(&self.name, &self.version)
     }
 }
 
-pub async fn pack(package_root: &Path, output: ScriptOutput) -> Result<PackResult> {
+fn tarball_filename(name: &str, version: &str) -> String {
+    format!("{}-{version}.tgz", name.replace('/', "-").replace('@', ""))
+}
+
+/// Previous outputs can be inside a selected member. Exclude those exact
+/// files, including outputs of members that have not run their hooks yet.
+pub struct PackOutputs<'a> {
+    destination: Option<&'a Path>,
+    existing: Arc<HashSet<PathBuf>>,
+}
+
+impl<'a> PackOutputs<'a> {
+    pub fn new(destination: Option<&'a Path>) -> Self {
+        Self {
+            destination,
+            existing: Arc::default(),
+        }
+    }
+
+    pub async fn for_workspaces(roots: &[PathBuf], destination: Option<&'a Path>) -> Result<Self> {
+        let mut outputs = Self::new(destination);
+        // The first member records its actual output before collection.
+        for root in roots.iter().skip(1) {
+            let pkg = get_or_load_package_json(root)
+                .await
+                .with_context(|| format!("Failed to pack {}", root.display()))?;
+            outputs.record(root, &pkg).await;
+        }
+        Ok(outputs)
+    }
+
+    async fn record(&mut self, root: &Path, pkg: &PackageJson) {
+        let name = pkg
+            .publish_config
+            .as_ref()
+            .and_then(|config| config.extra.get("name"))
+            .and_then(|name| name.as_str())
+            .unwrap_or(&pkg.name);
+        let path = self
+            .destination
+            .unwrap_or(root)
+            .join(tarball_filename(name, &pkg.version));
+        if let Ok(path) = crate::fs::canonicalize(path).await {
+            Arc::make_mut(&mut self.existing).insert(path);
+        }
+    }
+}
+
+pub async fn pack(
+    package_root: &Path,
+    output: ScriptOutput,
+    outputs: Option<&mut PackOutputs<'_>>,
+) -> Result<PackResult> {
     let pkg = get_or_load_package_json(package_root).await?;
     let package_info = PackageInfo::from_package_json(package_root, &pkg)?;
     if pkg.version.is_empty() {
@@ -67,6 +117,14 @@ pub async fn pack(package_root: &Path, output: ScriptOutput) -> Result<PackResul
     let packed_manifest = normalized.unwrap_or_else(|| pkg.clone());
     validate_pack_name(&packed_manifest.name)?;
 
+    // A prepack script may have changed the name or version.
+    let excluded = if let Some(outputs) = outputs {
+        outputs.record(package_root, &packed_manifest).await;
+        Arc::clone(&outputs.existing)
+    } else {
+        Arc::default()
+    };
+
     // collect_pack_files uses ignore::WalkBuilder which does synchronous I/O.
     // Run on a blocking thread to avoid stalling the tokio runtime.
     let package_root_owned = package_root.to_path_buf();
@@ -75,7 +133,19 @@ pub async fn pack(package_root: &Path, output: ScriptOutput) -> Result<PackResul
         // referenced files, so file selection must use the packed manifest.
         let data = packed_manifest.to_value();
         let package_root = package_root_owned.clone();
-        move || collect_pack_files(&package_root, &data)
+        move || {
+            let mut files = collect_pack_files(&package_root, &data)?;
+            if !excluded.is_empty() {
+                files.retain(|(path, _)| {
+                    !path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("tgz"))
+                        || !fs::canonicalize(package_root.join(path))
+                            .is_ok_and(|path| excluded.contains(&path))
+                });
+            }
+            Ok::<_, anyhow::Error>(files)
+        }
     })
     .await??;
 

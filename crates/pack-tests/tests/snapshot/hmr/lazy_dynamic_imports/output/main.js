@@ -1,6 +1,6 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["input_lazy_11mlgucw-bu1y.js","input_index_0v35ad79qwm9a.js"],"runtimeModuleIds":["[project]/hmr/lazy_dynamic_imports/input/index.js [client] (ecmascript)"]}
+    {"otherChunks":["input_0zjqzsunadhjj.js","input_index_0v35ad79qwm9a.js"],"runtimeModuleIds":["[project]/hmr/lazy_dynamic_imports/input/index.js [client] (ecmascript)"]}
 ]);
 (() => {
 var chunksToRegister = globalThis["TURBOPACK"];
@@ -35,7 +35,7 @@ var WORKER_FORWARDED_GLOBALS = [];
 /**
  * Describes why a module was instantiated.
  * Shared between browser and Node.js runtimes.
- */ var SourceType = function(SourceType) {
+ */ var SourceType = /*#__PURE__*/ function(SourceType) {
     /**
    * The module was instantiated because it was included in an evaluated chunk's
    * runtime.
@@ -503,7 +503,7 @@ contextPrototype.A = asyncLoader;
 // Add a simple runtime require so that environments without one can still pass
 // `typeof require` CommonJS checks so that exports are correctly registered.
 const runtimeRequire = // @ts-ignore
-typeof require === 'function' ? require : function require1() {
+typeof require === 'function' ? require : function require() {
     throw new Error('Unexpected use of runtime require');
 };
 contextPrototype.t = runtimeRequire;
@@ -532,7 +532,39 @@ contextPrototype.r = commonJsRequire;
 }
 /**
  * `require.context` and require/import expression runtime.
- */ function moduleContext(map) {
+ */ function moduleContextFactory(ids, mode = 0) {
+    const context = this;
+    const parentModule = this.m;
+    const map = {};
+    for(let i = 0; i < ids.length; i += 2){
+        const entry = ids[i + 1];
+        let id;
+        let module;
+        if (typeof entry === 'function') {
+            // A function is given for a module without an id to load it by: mostly a
+            // request that throws an error (e.g. one that can't be resolved), and also an
+            // external. As there is no id, `resolve` calls the function too, so that it
+            // throws the same error.
+            id = module = entry;
+        } else {
+            id = ()=>entry;
+            if (mode === 0) {
+                // inlined require implementation, which gives an ignored module empty exports
+                module = ()=>entry === undefined ? {} : getOrInstantiateModuleFromParent(entry, parentModule).exports;
+            } else if (entry === undefined) {
+                module = ()=>Promise.resolve({});
+            } else if (mode === 1) {
+                // Like `import()`, the module is evaluated asynchronously.
+                module = ()=>Promise.resolve().then(()=>esmImport.call(context, entry));
+            } else {
+                module = ()=>asyncLoader.call(context, entry);
+            }
+        }
+        map[ids[i]] = {
+            id,
+            module
+        };
+    }
     function moduleContext(id) {
         id = parseRequest(id);
         if (hasOwnProperty.call(map, id)) {
@@ -559,7 +591,7 @@ contextPrototype.r = commonJsRequire;
     };
     return moduleContext;
 }
-contextPrototype.f = moduleContext;
+contextPrototype.f = moduleContextFactory;
 /**
  * Returns the path of a chunk defined by its data.
  */ function getChunkPath(chunkData) {
@@ -893,6 +925,9 @@ function registerWorkerChunks(params) {
         }
     }
 }
+// The load caches below dedupe in-flight and successful loads. A failed load must not stay
+// cached, or every later load of the same chunk would reuse the rejection without requesting
+// the chunk again, so entries are added with `cacheLoadPromise`.
 const availableModules = new Map();
 const availableModuleChunks = new Map();
 // Registry mapping a merged chunk's path to its constituent component chunk paths.
@@ -907,6 +942,20 @@ function registerComponentChunkSizes(componentChunks, sizes) {
             componentChunkSizes.set(componentChunks[i], size);
         }
     }
+}
+/**
+ * Caches `promise` under `key` and evicts it again if it rejects, so a later load retries
+ * instead of reusing the failure.
+ */ function cacheLoadPromise(cache, key, promise) {
+    cache.set(key, promise);
+    promise.catch(()=>{
+        // HMR's `disposeChunk` can delete the entry while this load is pending, and a later load
+        // can then cache a new promise under the same key. Only evict our own entry, or a late
+        // rejection here would drop the newer promise and cause a duplicate fetch.
+        if (cache.get(key) === promise) {
+            cache.delete(key);
+        }
+    });
 }
 // Memoizes the composite promise returned for a merged chunk loaded by URL, keyed by URL.
 const splitChunkPromises = new Map();
@@ -947,7 +996,7 @@ async function loadChunkInternal(sourceType, sourceData, chunkData) {
         if (!availableModules.has(included)) {
             // It might be better to race old and new promises, but it's rare that the new promise will be faster than a request started earlier.
             // In production it's even more rare, because the chunk optimization tries to deduplicate modules anyway.
-            availableModules.set(included, promise);
+            cacheLoadPromise(availableModules, included, promise);
         }
     }
     await promise;
@@ -996,7 +1045,7 @@ async function loadChunkInternal(sourceType, sourceData, chunkData) {
         for (const componentChunk of componentChunks){
             if (!availableModuleChunks.has(componentChunk)) {
                 const promise = loadChunkPath(sourceType, sourceData, componentChunk);
-                availableModuleChunks.set(componentChunk, promise);
+                cacheLoadPromise(availableModuleChunks, componentChunk, promise);
                 componentChunkPromises.push(promise);
             }
         }
@@ -1007,7 +1056,7 @@ async function loadChunkInternal(sourceType, sourceData, chunkData) {
     const promise = loadChunkByUrlWhole(sourceType, sourceData, chunkUrl);
     for (const componentChunk of componentChunks){
         if (!availableModuleChunks.has(componentChunk)) {
-            availableModuleChunks.set(componentChunk, promise);
+            cacheLoadPromise(availableModuleChunks, componentChunk, promise);
         }
     }
     return promise;
@@ -1069,7 +1118,7 @@ function loadChunkByUrlInternal(sourceType, sourceData, chunkEntry) {
             let promise = splitChunkPromises.get(chunkUrl);
             if (promise === undefined) {
                 promise = loadComponentChunksOrWhole(sourceType, sourceData, components, chunkUrl);
-                splitChunkPromises.set(chunkUrl, promise);
+                cacheLoadPromise(splitChunkPromises, chunkUrl, promise);
             }
             return promise;
         }
@@ -1081,7 +1130,7 @@ function loadChunkByUrlInternal(sourceType, sourceData, chunkEntry) {
             return existing === true ? loadedChunk : existing;
         }
         const promise = loadChunkByUrlWhole(sourceType, sourceData, chunkUrl);
-        availableModuleChunks.set(chunkPath, promise);
+        cacheLoadPromise(availableModuleChunks, chunkPath, promise);
         return promise;
     }
     // Component chunks are disabled, so the chunking context never emits merged arrays and every
@@ -1979,12 +2028,23 @@ const devContextPrototype = Context.prototype;
 runtimeModules = new Set();
 // Set flag to indicate we use ModuleWithDirection
 createModuleWithDirectionFlag = true;
-function getRefreshBoundaryExports(exports) {
+function unwrapAsyncExports(exports) {
     if (typeof isAsyncModuleExt === 'function' && exports != null && typeof exports === 'object' && isAsyncModuleExt(exports)) {
         return exports[turbopackExports];
     }
     return exports;
 }
+// A facade can outlive its self-accepted locals. Its normal import handles
+// evaluation and top-level await. Getters need the current exports synchronously.
+devContextPrototype.H = function(id, original) {
+    // Reading an old namespace after disposal must not re-create a removed module.
+    if (!this.m.hot.active) return original;
+    if (original === undefined) {
+        // A cycle can read this getter before the facade's import has run.
+        return unwrapAsyncExports(getOrInstantiateModuleFromParent(id, this.m).exports);
+    }
+    return unwrapAsyncExports(getCachedModule(moduleCache, id)?.exports ?? original);
+};
 /**
  * Map from module ID to the chunks that contain this module.
  *
@@ -2066,7 +2126,7 @@ const DUMMY_REFRESH_CONTEXT = {
 /**
  * This is adapted from https://github.com/vercel/next.js/blob/3466862d9dc9c8bb3131712134d38757b918d1c0/packages/react-refresh-utils/internal/ReactRefreshModule.runtime.ts
  */ function registerExportsAndSetupBoundaryForReactRefresh(module, helpers) {
-    const currentExports = getRefreshBoundaryExports(module.exports);
+    const currentExports = unwrapAsyncExports(module.exports);
     const prevExports = module.hot.data.prevExports ?? null;
     helpers.registerExportsForReactRefresh(currentExports, module.id);
     // A module can be accepted automatically based on its exports, e.g. when
@@ -2130,21 +2190,21 @@ const DUMMY_REFRESH_CONTEXT = {
         disposedModules
     };
 }
-function applyUpdate(update) {
+function applyUpdate(chunkListPath, update) {
     switch(update.type){
         case 'ChunkListUpdate':
-            applyChunkListUpdate(update);
+            applyChunkListUpdate(chunkListPath, update);
             break;
         default:
             invariant(update, (update)=>`Unknown update type: ${update.type}`);
     }
 }
-function applyChunkListUpdate(update) {
+function applyChunkListUpdate(chunkListPath, update) {
     if (update.merged != null) {
         for (const merged of update.merged){
             switch(merged.type){
                 case 'EcmascriptMergedUpdate':
-                    applyEcmascriptMergedUpdate(merged);
+                    applyEcmascriptMergedUpdate(chunkListPath, merged);
                     break;
                 default:
                     invariant(merged, (merged)=>`Unknown merged type: ${merged.type}`);
@@ -2173,17 +2233,56 @@ function applyChunkListUpdate(update) {
         }
     }
 }
-function applyEcmascriptMergedUpdate(update) {
+// The same edit can arrive in separate messages from different chunk lists.
+// Compare the active factory's code, since each chunk can give it a different URL.
+const hotFactorySources = new WeakMap();
+function applyEcmascriptMergedUpdate(chunkListPath, update) {
     // Browser-specific chunk management phase
     const { entries = {}, chunks = {} } = update;
     const { added, modified, chunksAdded, chunksDeleted } = computeChangedModules(entries, chunks, chunkModulesMap);
+    // A deleted chunk left this list. Other loaded lists can still use it.
+    // Partial updates, in contrast, change the contents of the chunk itself.
+    for (const path of chunksAdded.keys()){
+        if (chunks[path].type === 'added') addChunkToList(chunkListPath, path);
+    }
+    for (const path of chunksDeleted.keys()){
+        if (chunks[path].type === 'deleted') {
+            if (!removeChunkFromList(chunkListPath, path)) {
+                chunksDeleted.delete(path);
+            }
+        }
+    }
+    for (const id of Object.keys(entries)){
+        const entry = entries[id];
+        const factory = moduleFactories.get(id);
+        if (entry.fallback != null) {
+            // The entry list includes unvisited routes. When an import starts using
+            // one of their chunks, install missing factories without invalidating
+            // any modules already running. Record moves before deleting old owners.
+            addModuleToChunk(id, entry.fallback);
+            modified.delete(id);
+            if (factory) added.delete(id);
+            else added.set(id, entry);
+        } else if (added.has(id) && moduleCache.has(id)) {
+            // Another list already runs this module. Only its edit can invalidate
+            // the instance. Replacing the factory here would mask that edit.
+            added.delete(id);
+        } else if (factory && hotFactorySources.get(factory) === entry.code) {
+            added.delete(id);
+            modified.delete(id);
+        }
+    }
     const { disposedModules } = updateChunksPhase(chunksAdded, chunksDeleted);
     // Use shared HMR update implementation
     applyEcmascriptMergedUpdateShared({
         added,
         modified,
         disposedModules,
-        evalModuleEntry: _eval,
+        evalModuleEntry (entry) {
+            const factory = _eval(entry);
+            hotFactorySources.set(factory, entry.code);
+            return factory;
+        },
         instantiateModule,
         applyModuleFactoryName,
         autoAcceptRootModules: false
@@ -2193,8 +2292,7 @@ function handleApply(chunkListPath, update) {
     switch(update.type){
         case 'partial':
             {
-                // This indicates that the update is can be applied to the current state of the application.
-                applyUpdate(update.instruction);
+                applyUpdate(chunkListPath, update.instruction);
                 break;
             }
         case 'restart':
@@ -2226,8 +2324,9 @@ function handleApply(chunkListPath, update) {
  * Removes a module from a chunk.
  * Returns `true` if there are no remaining chunks including this module.
  */ function removeModuleFromChunk(moduleId, chunkPath) {
+    // Multiple lists can report the same partial update.
     const moduleChunks = moduleChunksMap.get(moduleId);
-    moduleChunks.delete(chunkPath);
+    if (!moduleChunks?.delete(chunkPath)) return false;
     const chunkModules = chunkModulesMap.get(chunkPath);
     chunkModules.delete(moduleId);
     const noRemainingModules = chunkModules.size === 0;
@@ -2240,6 +2339,19 @@ function handleApply(chunkListPath, update) {
     }
     return noRemainingChunks;
 }
+function addChunkToList(list, chunk) {
+    chunkListChunksMap.get(list).add(chunk);
+    let lists = chunkChunkListsMap.get(chunk);
+    if (!lists) chunkChunkListsMap.set(chunk, lists = new Set());
+    lists.add(list);
+}
+/** Returns true when the chunk no longer belongs to any loaded list. */ function removeChunkFromList(list, chunk) {
+    chunkListChunksMap.get(list)?.delete(chunk);
+    const lists = chunkChunkListsMap.get(chunk);
+    if (!lists?.delete(list) || lists.size > 0) return false;
+    chunkChunkListsMap.delete(chunk);
+    return true;
+}
 /**
  * Disposes of a chunk list and its corresponding exclusive chunks.
  */ function disposeChunkList(chunkListPath) {
@@ -2247,15 +2359,12 @@ function handleApply(chunkListPath, update) {
     if (chunkPaths == null) {
         return false;
     }
-    chunkListChunksMap.delete(chunkListPath);
     for (const chunkPath of chunkPaths){
-        const chunkChunkLists = chunkChunkListsMap.get(chunkPath);
-        chunkChunkLists.delete(chunkListPath);
-        if (chunkChunkLists.size === 0) {
-            chunkChunkListsMap.delete(chunkPath);
+        if (removeChunkFromList(chunkListPath, chunkPath)) {
             disposeChunk(chunkPath);
         }
     }
+    chunkListChunksMap.delete(chunkListPath);
     // We must also dispose of the chunk list's chunk itself to ensure it may
     // be reloaded properly in the future.
     const chunkListUrl = getChunkRelativeUrl(chunkListPath);
@@ -2275,7 +2384,7 @@ function handleApply(chunkListPath, update) {
     if (chunkModules == null) {
         return false;
     }
-    chunkModules.delete(chunkPath);
+    chunkModulesMap.delete(chunkPath);
     for (const moduleId of chunkModules){
         const moduleChunks = moduleChunksMap.get(moduleId);
         moduleChunks.delete(chunkPath);
@@ -2317,6 +2426,15 @@ function handleApply(chunkListPath, update) {
  */ function markChunkListAsRuntime(chunkListPath) {
     runtimeChunkLists.add(chunkListPath);
 }
+// A factory is installed once, but HMR must track every chunk that owns it.
+// Strict-mode factories can be nested at the start of the registration.
+function registerChunkModules(path, factories, offset) {
+    for(let i = offset; i < factories.length; i++){
+        const item = factories[i];
+        if (Array.isArray(item)) registerChunkModules(path, item, 0);
+        else if (typeof item !== 'function') addModuleToChunk(item, path);
+    }
+}
 function registerChunk(registration) {
     // An inlined entry-only registration is a bare params object (no source chunk).
     if (!Array.isArray(registration)) {
@@ -2326,16 +2444,13 @@ function registerChunk(registration) {
     if (SUPPORT_COMPONENT_CHUNKS) {
         markChunkComponentsAvailable(chunk);
     }
-    let runtimeParams;
-    // When bootstrapping we are passed a single runtimeParams object so we can distinguish purely based on length
-    if (registration.length === 2) {
-        runtimeParams = registration[1];
-    } else {
-        let chunkPath = getPathFromScript(chunk);
-        runtimeParams = undefined;
-        installCompressedModuleFactories(registration, /* offset= */ 1, (id)=>addModuleToChunk(id, chunkPath));
+    if (registration.length === 2 && !Array.isArray(registration[1])) {
+        return BACKEND.registerChunk(chunk, registration[1]);
     }
-    return BACKEND.registerChunk(chunk, runtimeParams);
+    const factories = registration;
+    installCompressedModuleFactories(factories, 1);
+    registerChunkModules(getPathFromScript(chunk), factories, 1);
+    return BACKEND.registerChunk(chunk);
 }
 /**
  * Subscribes to chunk list updates from the update server and applies them.
@@ -2350,18 +2465,9 @@ function registerChunk(registration) {
         chunkList.version
     ]);
     // Adding chunks to chunk lists and vice versa.
-    const chunkPaths = new Set(chunkList.chunks.map(getChunkPath));
-    chunkListChunksMap.set(chunkListPath, chunkPaths);
-    for (const chunkPath of chunkPaths){
-        let chunkChunkLists = chunkChunkListsMap.get(chunkPath);
-        if (!chunkChunkLists) {
-            chunkChunkLists = new Set([
-                chunkListPath
-            ]);
-            chunkChunkListsMap.set(chunkPath, chunkChunkLists);
-        } else {
-            chunkChunkLists.add(chunkListPath);
-        }
+    chunkListChunksMap.set(chunkListPath, new Set());
+    for (const chunk of chunkList.chunks){
+        addChunkToList(chunkListPath, getChunkPath(chunk));
     }
     if (chunkList.source === 'entry') {
         markChunkListAsRuntime(chunkListPath);
@@ -2466,16 +2572,9 @@ function getAssetSuffixFromScriptSrc() {
  */ function matchesChunkUrl(value, url, decodedUrl) {
     return value != null && (value === url || value.startsWith(url + '?') || value === decodedUrl || value.startsWith(decodedUrl + '?'));
 }
-// These lookups only search `<head>`: the runtime inserts its chunk tags there,
-// and chunk tags rendered into the HTML are expected there too. Tags in
-// `<body>` are deliberately ignored, so that the cost of a lookup does not grow
-// with the size of the page content. A chunk whose tag is only in `<body>` is
-// loaded again through a new tag in `<head>`, and unloading a chunk leaves its
-// `<body>` tags in place.
-//
-// They iterate the tag collection and compare attribute values as plain
-// strings. `querySelectorAll` with attribute selectors would need the URL to be
-// CSS-escaped.
+// Dynamic loads and HMR only search <head> to keep the lookup cost independent
+// of page size. Initial CSS can also be present in <body>, so it passes document.
+// Compare attribute values directly to avoid interpolating URLs into selectors.
 /**
  * Returns all `<script>` elements in `<head>` whose `src` refers to `url`.
  */ function findChunkScripts(url) {
@@ -2490,27 +2589,45 @@ function getAssetSuffixFromScriptSrc() {
     }
     return result;
 }
+// A different spelling of the URL is safe to reuse only for unconditional
+// stylesheets. Keep application query parameters distinct, including in HMR.
+function matchesResolvedStylesheet(link, url) {
+    const href = link.href;
+    if (href !== url) {
+        if (!href.startsWith(url + '?')) return false;
+        const params = href.slice(url.length + 1).split('&');
+        if (!params.every((param)=>/^(ts|dpl)=[^#]*$/.test(param))) return false;
+    }
+    const media = link.getAttribute('media')?.trim().toLowerCase();
+    return !link.disabled && link.getAttribute('disabled') == null && (!media || media === 'all');
+}
 /**
- * Returns all `<link>` elements in `<head>` whose `href` refers to `url`.
- * With `stylesheetsOnly`, only links whose `rel` is exactly `stylesheet`
- * (ASCII case-insensitive) are returned.
- */ function findChunkLinks(url, stylesheetsOnly = false) {
+ * Match the original attribute (including decoded and cache-busted forms)
+ * and the URL the browser resolves against the document's base.
+ */ function findChunkLinks(url, stylesheetsOnly = false, root = document.head) {
     const decodedUrl = decodeURI(url);
-    const links = document.head.getElementsByTagName('link');
+    const links = root.getElementsByTagName('link');
     const result = [];
+    let resolvedUrl;
+    try {
+        resolvedUrl = new URL(url, document.baseURI).href;
+    } catch  {
+    // Relative URLs may have no usable base, for example in about:blank.
+    }
     for(let i = 0; i < links.length; i++){
         const link = links[i];
-        if ((!stylesheetsOnly || link.getAttribute('rel')?.toLowerCase() === 'stylesheet') && matchesChunkUrl(link.getAttribute('href'), url, decodedUrl)) {
+        const stylesheet = link.getAttribute('rel')?.toLowerCase() === 'stylesheet';
+        if (stylesheetsOnly && !stylesheet) continue;
+        const href = link.getAttribute('href');
+        if (href == null) continue;
+        if (matchesChunkUrl(href, url, decodedUrl) || stylesheet && resolvedUrl != null && matchesResolvedStylesheet(link, resolvedUrl)) {
             result.push(link);
         }
     }
     return result;
 }
-/**
- * Returns all `<link rel=stylesheet>` elements in `<head>` whose `href`
- * refers to `url`.
- */ function findChunkStylesheets(url) {
-    return findChunkLinks(url, true);
+function findChunkStylesheets(url, root) {
+    return findChunkLinks(url, true, root);
 }
 let BACKEND;
 /**
@@ -2629,8 +2746,7 @@ let BACKEND;
             resolver.loadingStarted = true;
             if (isCss(chunkUrl)) {
                 if (typeof importScripts !== 'function') {
-                    const decodedChunkUrl = decodeURI(chunkUrl);
-                    const previousLinks = document.querySelectorAll(`link[rel=stylesheet][href="${chunkUrl}"],link[rel=stylesheet][href^="${chunkUrl}?"],link[rel=stylesheet][href="${decodedChunkUrl}"],link[rel=stylesheet][href^="${decodedChunkUrl}?"]`);
+                    const previousLinks = findChunkStylesheets(chunkUrl, document);
                     if (previousLinks.length === 0) {
                         const link = document.createElement('link');
                         link.rel = 'stylesheet';

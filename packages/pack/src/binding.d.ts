@@ -13,6 +13,15 @@ export declare function endpointServerChangedSubscribe(endpoint: { __napiType: "
 
 export declare function endpointWriteToDisk(endpoint: { __napiType: "Endpoint" }): Promise<TurbopackResult<NapiWrittenEndpoint>>
 
+/** Embedding capability for dev sessions that release native subscriptions on close. */
+export declare function getDevSessionCloseVersion(): number
+
+/**
+ * Capability of the loaded native binary, used by framework integrations to
+ * reject unsupported module replacement instead of compiling original sources.
+ */
+export declare function getModuleReferencesVersion(): number
+
 export interface HmrIdentifiers {
   identifiers: Array<string>
 }
@@ -45,6 +54,16 @@ export declare const enum MemoryEvictionMode {
    * them from disk on demand.
    */
   Full = 'full'
+}
+
+export interface NapiAnalyzeEntry {
+  name: string
+  path: string
+  environment: 'client' | 'server'
+}
+
+export interface NapiAnalyzeResult {
+  entries: Array<NapiAnalyzeEntry>
 }
 
 export interface NapiEndpointConfig {
@@ -168,8 +187,8 @@ export interface NapiTurboEngineOptions {
   /** Avoid large backend preallocations to reduce startup memory. */
   smallPreallocation?: boolean
   /**
-   * Run the turbo-tasks reference-counting garbage collector. Defaults to the
-   * `TURBO_ENGINE_GC` environment variable.
+   * Run the turbo-tasks reference-counting garbage collector. Defaults to true
+   * when persistent caching is enabled.
    */
   turbopackGc?: boolean
   /**
@@ -263,11 +282,9 @@ export declare function projectNew(options: NapiProjectOptions, turboEngineOptio
 export declare function projectOnExit(project: { __napiType: "Project" }): Promise<void>
 
 /**
- * Runs `project_on_exit`, and then waits for turbo_tasks to gracefully shut down.
+ * Waits for TurboTasks to stop, then runs the project's exit handlers.
  *
- * This is used in builds where it's important that we completely persist turbo-tasks to disk, but
- * it's skipped in the development server (`project_on_exit` is used instead with a short timeout),
- * where we prioritize fast exit and user responsiveness over all else.
+ * Use this when disposing a project while its host process remains running.
  */
 export declare function projectShutdown(project: { __napiType: "Project" }): Promise<void>
 
@@ -291,6 +308,8 @@ export declare function projectUpdate(project: { __napiType: "Project" }, option
 export declare function projectUpdateInfoSubscribe(project: { __napiType: "Project" }, aggregationMs: number, func: (err: Error, value: NapiUpdateMessage) => void): void
 
 export declare function projectWriteAllEntrypointsToDisk(project: { __napiType: "Project" }): Promise<TurbopackResult<NapiEntrypoints>>
+
+export declare function projectWriteAnalyzeData(project: { __napiType: "Project" }, outputPath: string): Promise<TurbopackResult<NapiAnalyzeResult>>
 
 export declare function recvTaskMessageInWorker(workerId: number): Promise<NapiTaskMessage>
 

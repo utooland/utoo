@@ -24,6 +24,7 @@ pack-core                         = { path = "./crates/pack-core", default-featu
 anyhow                            = "1.0.96"
 async-trait                       = "0.1.92"
 bincode                           = { version = "2.0.1", features = ["serde"] }
+byteorder                         = "1.5.0"
 clap                              = { version = "4.5.32", features = ["derive"] }
 console-subscriber                = "0.4.1"
 criterion                         = "0.6.0"
@@ -64,24 +65,24 @@ toml                              = "0.8"
 tracing                           = "0.1.41"
 tracing-subscriber                = { version = "0.3.19", features = ["env-filter", "fmt"] }
 # SWC crates
-swc_core                          = { version = "82.2.0", default-features = false, features = [
+swc_core                          = { version = "85.1.1", default-features = false, features = [
   "ecma_loader_lru",
   "ecma_loader_parking_lot",
   "parallel_rayon",
 ] }
-swc_plugin_backend_wasmtime       = { version = "17.0.0" }
-testing                           = "27.0.0"
+swc_plugin_backend_wasmtime       = { version = "19.0.0" }
+testing                           = "29.0.0"
 # Keep consistent with preset_env_base through swc_core
-browserslist-rs                   = "0.21.0"
+browserslist-rs                   = "0.22.0"
 mdxjs                             = "1.0.4"
-modularize_imports                = "22.0.0"
-preset_env_base                   = "10.0.0"
-react_remove_properties           = "22.0.0"
-remove_console                    = "22.0.0"
-styled_components                 = "22.0.0"
-styled_jsx                        = "22.0.0"
-swc_emotion                       = "22.0.0"
-swc_relay                         = "22.0.0"
+modularize_imports                = "26.0.0"
+preset_env_base                   = "12.0.0"
+react_remove_properties           = "26.0.0"
+remove_console                    = "26.0.0"
+styled_components                 = "26.0.0"
+styled_jsx                        = "26.0.0"
+swc_emotion                       = "26.0.0"
+swc_relay                         = "26.0.0"
 indoc                             = "2.0.0"
 parking_lot                       = "0.12.4"
 qstring                           = "0.7.2"
@@ -112,6 +113,7 @@ turbo-tasks-malloc                = { path = "./next.js/turbopack/crates/turbo-t
 turbo-unix-path                   = { path = "./next.js/turbopack/crates/turbo-unix-path" }
 ## # Dependencies for bundler specially.
 turbopack                         = { path = "./next.js/turbopack/crates/turbopack" }
+turbopack-analyze                 = { path = "./next.js/turbopack/crates/turbopack-analyze" }
 turbopack-browser                 = { path = "./next.js/turbopack/crates/turbopack-browser" }
 turbopack-cli-utils               = { path = "./next.js/turbopack/crates/turbopack-cli-utils" }
 turbopack-core                    = { path = "./next.js/turbopack/crates/turbopack-core" }
@@ -136,10 +138,8 @@ too_many_arguments = "allow"
 [patch.crates-io]
 bincode          = { git = "https://github.com/vercel-labs/bincode-fork.git", branch = "main" }
 include_dir      = { git = "https://github.com/vercel-labs/include_dir", branch = "turbopack" }
-libmimalloc-sys  = { git = "https://github.com/utooland/mimalloc_rust.git" }
 lightningcss     = { git = "https://github.com/utooland/lightningcss", branch = "support-css-module-global" }
-mdxjs            = { git = "https://github.com/vercel-labs/mdxjs-rs-turbopack.git", branch = "turbopack" }
-mimalloc         = { git = "https://github.com/utooland/mimalloc_rust.git" }
+mdxjs            = { git = "https://github.com/vercel-labs/mdxjs-rs-turbopack.git", rev = "43ec1f6f9a62d732e2a0cfda47fdd4cedbfd6095" }
 parcel_selectors = { git = "https://github.com/utooland/lightningcss", branch = "support-css-module-global" }
 tokio            = { package = "tokio", git = "https://github.com/utooland/tokio.git" }
 tokio-util       = { package = "tokio-util", git = "https://github.com/utooland/tokio.git" }

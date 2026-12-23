@@ -4,13 +4,16 @@ import type { Context, Next } from "hono";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HtmlPlugin } from "../plugins/HtmlPlugin";
 
 const serverMocks = vi.hoisted(() => ({
   serve: vi.fn((_options: unknown) => ({ listening: true })),
+  onFound: vi.fn<(file: string) => void>(),
   proxy: vi.fn(async () => new Response("upstream response")),
   hotReloader: {
     start: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
+    activateLazyChunk: vi.fn(async (_chunkPath: string) => true),
     getClientPaths: vi.fn(() => []),
     registerClient: vi.fn(),
     handleClientMessage: vi.fn(),
@@ -18,7 +21,22 @@ const serverMocks = vi.hoisted(() => ({
   },
 }));
 
+// Supported Hono 4.12 releases export Context only as a type.
+vi.mock(import("hono"), async (load) => ({ Hono: (await load()).Hono }));
 vi.mock("@hono/node-server", () => ({ serve: serverMocks.serve }));
+vi.mock(import("@hono/node-server/serve-static"), async (importOriginal) => {
+  const { serveStatic } = await importOriginal();
+  return {
+    serveStatic: (options) =>
+      serveStatic({
+        ...options,
+        onFound(file, context) {
+          serverMocks.onFound(file);
+          return options?.onFound?.(file, context);
+        },
+      }),
+  };
+});
 vi.mock("@hono/node-ws", () => ({
   createNodeWebSocket: () => ({
     injectWebSocket: vi.fn(),
@@ -120,6 +138,128 @@ async function startServer(
 }
 
 describe("shared serve() history fallback option", () => {
+  it.each([
+    ["/index.html", "index.html"],
+    ["/index.xhtml", "index.xhtml"],
+    ["/home", "index.html"],
+  ])(
+    "serves one complete document when %s is replaced between stat and open",
+    async (pathname, document) => {
+      const request = await startServer();
+      const filename = path.join(distPath, document);
+      fs.writeFileSync(filename, SPA_HTML);
+      const replacement = `${SPA_HTML}<script>console.log("更新")</script>`;
+      const candidate = path.join(distPath, "next.html");
+      fs.writeFileSync(candidate, replacement);
+      // Hono calls onFound after setting the original Content-Length and
+      // before opening the stream. Replace the file at that exact point.
+      serverMocks.onFound.mockImplementationOnce((file) => {
+        expect(file).toBe(filename);
+        fs.renameSync(candidate, filename);
+      });
+      const response = await request(pathname, {
+        headers: { accept: "text/html" },
+      });
+      expect(serverMocks.onFound).toHaveBeenCalledOnce();
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(replacement);
+      expect(response.headers.get("content-length")).toBe(
+        String(Buffer.byteLength(replacement)),
+      );
+    },
+  );
+  it("uses the complete generated HTML when a read races a rewrite", async () => {
+    const request = await startServer();
+    const filename = path.join(distPath, "index.html");
+    // A libuv read can observe the brief truncation inside writeFileSync.
+    vi.spyOn(fs.promises, "readFile").mockImplementationOnce(async () => {
+      await new HtmlPlugin({ title: "Updated" }).generate(distPath, {
+        js: ["app.js"],
+        css: [],
+      });
+      return Buffer.alloc(0);
+    });
+    const response = await request("/");
+    const updated = fs.readFileSync(filename, "utf8");
+    expect(updated).toContain("Updated");
+    expect(await response.text()).toBe(updated);
+    expect(response.headers.get("content-length")).toBe(
+      String(Buffer.byteLength(updated)),
+    );
+    // A later read must still see changes made outside the plugin.
+    fs.writeFileSync(filename, OTHER_HTML);
+    expect(await (await request("/")).text()).toBe(OTHER_HTML);
+  });
+
+  it.each([
+    ["b_123.js", "", JS_ASSET],
+    ["b_123.js", JS_ASSET.repeat(3), JS_ASSET],
+    ["b_123.css", "body{}", "body{color:red}"],
+  ])(
+    "streams the current lazy asset %s when replaced between stat and open",
+    async (name, previous, replacement) => {
+      const request = await startServer({
+        devServer: { lazyDynamicImports: true },
+      });
+      // These follow-up requests use ordinary asset filenames. Activating a
+      // sibling route can rewrite one after Hono has already taken its stat.
+      const file = path.join(distPath, name);
+      fs.writeFileSync(file, previous);
+      serverMocks.onFound.mockImplementationOnce((resolved) => {
+        expect(resolved).toBe(file);
+        fs.writeFileSync(file, replacement);
+      });
+      const response = await request(`/${name}`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(replacement);
+      expect(response.headers.get("content-length")).toBe(
+        String(Buffer.byteLength(replacement)),
+      );
+    },
+  );
+
+  it("closes the lazy asset file when a streaming response is cancelled", async () => {
+    const request = await startServer({
+      devServer: { lazyDynamicImports: true },
+    });
+    fs.writeFileSync(path.join(distPath, "large.js"), JS_ASSET.repeat(32_768));
+    const open = vi.spyOn(fs.promises, "open");
+    const response = await request("/large.js");
+    expect(open).toHaveBeenCalledOnce();
+    const file = await open.mock.results[0].value;
+    await response.body?.cancel();
+    await vi.waitFor(() => expect(file.fd).toBe(-1));
+  });
+
+  it("preserves HEAD and range lengths for lazy scripts", async () => {
+    const request = await startServer({
+      devServer: { lazyDynamicImports: true },
+    });
+    const head = await request("/app.js", { method: "HEAD" });
+    expect(head.headers.get("content-length")).toBe(String(JS_ASSET.length));
+    expect(await head.text()).toBe("");
+    const partial = await request("/app.js", {
+      headers: { range: "bytes=0-6" },
+    });
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("content-length")).toBe("7");
+    expect(await partial.text()).toBe(JS_ASSET.slice(0, 7));
+  });
+
+  it("keeps simultaneous document reads separate and respects byte ranges", async () => {
+    const request = await startServer();
+    const [index, other, partial] = await Promise.all([
+      request("/index.html"),
+      request("/other.html"),
+      request("/index.html", { headers: { range: "bytes=0-8" } }),
+    ]);
+    expect(await index.text()).toBe(SPA_HTML);
+    expect(await other.text()).toBe(OTHER_HTML);
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("content-length")).toBe("9");
+    expect(await partial.text()).toBe(SPA_HTML.slice(0, 9));
+  });
+
   it.each([undefined, false])(
     "preserves unmatched navigation and API responses when fallback is %s",
     async (historyApiFallback) => {
@@ -279,23 +419,76 @@ describe("dev server SPA history fallback", () => {
 
   it("supports HEAD navigation under output.publicPath", async () => {
     const request = await startServer({ output: { publicPath: "/app/" } });
+    const snapshots = vi.spyOn(fs.promises, "readFile");
     const page = await request("/app/home/settings?tab=details", {
       headers: { accept: "text/html" },
     });
+    expect(snapshots).toHaveBeenCalledTimes(1);
     expect(page.status).toBe(200);
     expect(await page.text()).toBe(SPA_HTML);
 
+    snapshots.mockClear();
     const response = await request("/app/home/settings?tab=details", {
       method: "HEAD",
       headers: { accept: "text/html" },
     });
 
+    expect(snapshots).not.toHaveBeenCalled();
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("text/html");
     expect(await response.text()).toBe("");
 
     const asset = await request("/app/app.js");
     expect(await asset.text()).toBe(JS_ASSET);
+    expect(snapshots).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/js/", "/js/workers/", "/js/app.js", "/js/workers/app.js"],
+    ["/assets/js/", "assets", "/assets/js/app.js", "/assets/app.js"],
+    ["https://cdn.example/assets/", "", "/app.js", "/app.js"],
+    ["auto", "https://example.test/workers/", "/app.js", "/workers/app.js"],
+    ["runtime", "//example.test/workers", "/app.js", "/workers/app.js"],
+    ["/client", "auto", "/client/app.js", "/auto/app.js"],
+    ["/", "/worker files/", "/app.js", "/worker%20files/app.js"],
+  ])(
+    "serves output files under publicPath %s and workerPublicPath %s",
+    async (publicPath, workerPublicPath, appUrl, workerUrl) => {
+      const request = await startServer({
+        output: { publicPath, workerPublicPath },
+      });
+      const appAsset = await request(appUrl);
+      expect(await appAsset.text()).toBe(JS_ASSET);
+      const workerAsset = await request(`${workerUrl}?params=[]`);
+      expect(await workerAsset.text()).toBe(JS_ASSET);
+    },
+  );
+
+  it("activates lazy chunks on the worker mount and serves their latest content hash", async () => {
+    fs.writeFileSync(
+      path.join(distPath, "lazy-compilation-job.abcdef.js"),
+      JS_ASSET,
+    );
+    const request = await startServer({
+      output: { publicPath: "/app/", workerPublicPath: "/app/worker files/" },
+      devServer: { lazyDynamicImports: true },
+    });
+    const chunk = "lazy-compilation-job.123456.js";
+    const response = await request(`/app/worker%20files/${chunk}`);
+    expect(serverMocks.hotReloader.activateLazyChunk).toHaveBeenCalledWith(
+      chunk,
+    );
+    expect(await response.text()).toBe(JS_ASSET);
+  });
+
+  it("matches the worker mount at a path boundary and preserves missing asset responses", async () => {
+    fs.writeFileSync(path.join(distPath, "workers-extra.js"), JS_ASSET);
+    const request = await startServer({
+      output: { publicPath: "/client/", workerPublicPath: "/workers/" },
+    });
+    expect(await (await request("/workers-extra.js")).text()).toBe(JS_ASSET);
+    expect((await request("/workers/missing.js")).status).toBe(404);
+    expect(await (await request("/dashboard")).text()).toBe(SPA_HTML);
   });
 
   it("keeps configured HTTP proxies ahead of fallback", async () => {
@@ -326,11 +519,53 @@ describe("dev server SPA history fallback", () => {
       },
     });
     const response = await request("/turbopack-hmr", {
-      headers: { accept: "text/html", upgrade: "websocket" },
+      headers: {
+        accept: "text/html",
+        upgrade: "websocket",
+        host: "localhost:43127",
+        origin: "http://localhost:43127",
+      },
     });
 
     expect(response.status).toBe(426);
     expect(await response.text()).toBe("HMR upgrade");
+    expect(serverMocks.proxy).not.toHaveBeenCalled();
+  });
+
+  it("accepts the configured page origin behind a TLS proxy", async () => {
+    const request = await startServer({
+      devServer: { allowedHmrOrigins: ["https://localhost:8000"] },
+    });
+    const response = await request("/turbopack-hmr", {
+      headers: {
+        upgrade: "websocket",
+        host: "localhost:8000",
+        origin: "https://localhost:8000",
+      },
+    });
+
+    expect(await response.text()).toBe("HMR upgrade");
+  });
+
+  it("blocks cross-origin HMR before upgrade, proxy or fallback", async () => {
+    const request = await startServer({
+      devServer: {
+        proxy: [
+          { context: "/turbopack-hmr", target: "http://upstream.invalid" },
+        ],
+      },
+    });
+    const response = await request("/turbopack-hmr", {
+      headers: {
+        upgrade: "WebSocket",
+        host: "localhost:43127",
+        origin: "https://other.test",
+        "x-forwarded-host": "other.test",
+        "x-forwarded-proto": "https",
+      },
+    });
+
+    expect(response.status).toBe(403);
     expect(serverMocks.proxy).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,7 @@
 {
   "name": "@utoo/pack",
   "version": "1.3.1",
+  "nativeDevSessionCloseVersion": 1,
   "main": "cjs/index.js",
   "module": "esm/index.js",
   "types": "esm/index.d.ts",
@@ -10,12 +11,43 @@
       "import": "./esm/index.js",
       "require": "./cjs/index.js"
     },
+    "./build": {
+      "types": "./esm/commands/build.d.ts",
+      "import": "./esm/commands/build.js",
+      "require": "./cjs/commands/build.js"
+    },
+    "./dev-capabilities": {
+      "types": "./esm/dev-capabilities.d.ts",
+      "import": "./esm/dev-capabilities.js",
+      "require": "./cjs/dev-capabilities.js"
+    },
+    "./analyze": {
+      "types": "./esm/commands/exportAnalyzeReport.d.ts",
+      "import": "./esm/commands/exportAnalyzeReport.js",
+      "require": "./cjs/commands/exportAnalyzeReport.js"
+    },
+    "./analyze/graph-v1.schema.json": "./analyze/graph-v1.schema.json",
     "./cjs/*": "./cjs/*",
     "./esm/*": "./esm/*",
     "./config_schema.json": "./config_schema.json",
     "./package.json": "./package.json"
   },
+  "typesVersions": {
+    "*": {
+      "analyze": [
+        "esm/commands/exportAnalyzeReport.d.ts"
+      ],
+      "dev-capabilities": [
+        "esm/dev-capabilities.d.ts"
+      ],
+      "build": [
+        "esm/commands/build.d.ts"
+      ]
+    }
+  },
   "files": [
+    "analyze",
+    "analyzer",
     "cjs",
     "esm",
     "config_schema.json"
@@ -35,8 +67,8 @@
   "license": "MIT",
   "dependencies": {
     "@babel/code-frame": "7.22.5",
-    "@hono/node-server": "^1.19.11",
-    "@hono/node-ws": "^1.3.0",
+    "@hono/node-server": "^2.1.6",
+    "@hono/node-ws": "^1.3.2",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@swc/helpers": "0.5.23",
     "@utoo/pack-shared": "*",
@@ -52,8 +84,8 @@
   },
   "peerDependencies": {
     "less": "^4.0.0",
-    "less-loader": "^12.0.0",
-    "postcss": "8.4.31",
+    "less-loader": "^11.1.0 || ^12.0.0",
+    "postcss": "^8.4.31",
     "resolve-url-loader": "^5.0.0",
     "sass": "1.54.0",
     "sass-loader": "^13.2.0",
@@ -73,17 +105,18 @@
     "node": ">= 20"
   },
   "scripts": {
-    "build": "npm run build:binding && npm run build:cjs && npm run build:esm",
-    "build:js": "npm run build:cjs && npm run build:esm",
+    "build": "npm run build:binding && npm run build:js",
+    "build:js": "npm run build:cjs && npm run build:esm && npm run build:analyzer",
+    "build:analyzer": "npm run bundle --prefix ../.. --workspace=@utoo/pack-analyzer",
     "build:cjs": "rm -rf cjs && tsc -p ./tsconfig.json --module commonjs --outDir cjs && cp src/*.d.ts cjs/",
     "build:esm": "rm -rf esm && tsc -p ./tsconfig.json --module esnext --outDir esm && cp src/*.d.ts esm/ && node ../../scripts/add-esm-extensions.cjs && node scripts/inject-esm-dirname.cjs",
-    "build:local": "npm run build:binding:local && npx turbo run build --filter=@utoo/pack-shared && npm run build:cjs && npm run build:esm && cp src/*.node cjs/ && cp src/*.node esm/",
+    "build:local": "npm run build:binding:local && npx turbo run build --filter=@utoo/pack-shared && npm run build:js && cp src/*.node cjs/ && cp src/*.node esm/",
     "artifacts": "napi artifacts --output-dir ./src --npm-dir npm",
     "build:binding": "napi build --platform --release -p pack-napi --manifest-path ../../Cargo.toml -o src --features plugin --js binding.js --dts binding.d.ts",
     "build:binding:local": "napi build --platform --profile release-local -p pack-napi --manifest-path ../../Cargo.toml -o src --features plugin --js binding.js --dts binding.d.ts",
     "check:binding-version": "node scripts/check-binding-version.cjs",
     "test": "vitest run",
-    "clean": "rm -rf cjs esm",
+    "clean": "rm -rf analyzer cjs esm",
     "prepublishOnly": "npm run build:js && napi pre-publish -t npm --no-gh-release",
     "version": "napi version",
     "generate-features-list": "node ./scripts/generate-feature-list.js"

@@ -10,6 +10,7 @@ use futures::stream::{self, StreamExt};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use utoo_ruborist::builder::DevDeps;
 use utoo_ruborist::compat::{is_cpu_compatible, is_os_compatible};
 use utoo_ruborist::lock::{LockPackage, PackageLock};
 use utoo_ruborist::manifest::ScriptsView;
@@ -180,6 +181,7 @@ impl PackageService {
         package_lock: &PackageLock,
         root_path: &Path,
         scripts: ScriptPolicy,
+        dev_deps: DevDeps,
     ) -> Result<Vec<(PackageInfo, bool)>> {
         tracing::debug!("Collecting packages from memory lock...");
 
@@ -279,7 +281,7 @@ impl PackageService {
             .await?;
 
             // Check if this package is an optional dependency (based on edge type)
-            let is_optional = lock_package.is_optional();
+            let is_optional = lock_package.is_optional_for(dev_deps);
 
             let package_info = PackageInfo {
                 path: package_path,
@@ -615,6 +617,14 @@ mod tests {
     use tempfile::TempDir;
     use utoo_ruborist::manifest::BinField;
 
+    const RECORD_PACKAGE_JSON: &str =
+        r#"node -e "require('fs').writeFileSync('hook-path',process.env.npm_package_json)""#;
+
+    fn assert_hook_path(project: &Path) {
+        let actual = fs::read_to_string(project.join("hook-path")).unwrap();
+        assert_eq!(Path::new(&actual), project.join("package.json"));
+    }
+
     /// Test helper: build a single-binary `BinField::Map`.
     fn bin_map(name: &str, path: &str) -> Option<BinField> {
         Some(BinField::Map(std::collections::BTreeMap::from([(
@@ -759,7 +769,7 @@ mod tests {
             "name": "test-subproject",
             "version": "1.0.0",
             "scripts": {
-                "preinstall": "pwd | grep subproject"
+                "preinstall": r#"node -e "require('assert').strictEqual(require('path').basename(process.cwd()),'subproject')""#
             }
         });
 
@@ -789,7 +799,7 @@ mod tests {
             "name": "test-project",
             "version": "1.0.0",
             "scripts": {
-                "preinstall": format!("test \"$npm_package_json\" = \"{}\"", expected_package_json_path.display())
+                "preinstall": RECORD_PACKAGE_JSON
             }
         });
 
@@ -806,6 +816,7 @@ mod tests {
             result.is_ok(),
             "npm_package_json environment variable should point to the correct package.json path"
         );
+        assert_hook_path(project_path);
     }
 
     #[tokio::test]
@@ -914,7 +925,7 @@ mod tests {
             "name": "project1",
             "version": "1.0.0",
             "scripts": {
-                "preinstall": format!("test \"$npm_package_json\" = \"{}\"", project1_path.join("package.json").display())
+                "preinstall": RECORD_PACKAGE_JSON
             }
         });
 
@@ -922,7 +933,7 @@ mod tests {
             "name": "project2",
             "version": "2.0.0",
             "scripts": {
-                "preinstall": format!("test \"$npm_package_json\" = \"{}\"", project2_path.join("package.json").display())
+                "preinstall": RECORD_PACKAGE_JSON
             }
         });
 
@@ -952,6 +963,8 @@ mod tests {
             result2.is_ok(),
             "Project2 hooks should succeed with correct environment"
         );
+        assert_hook_path(&project1_path);
+        assert_hook_path(&project2_path);
     }
 
     #[tokio::test]
@@ -1087,6 +1100,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Run,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1098,6 +1112,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Ignore,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1206,6 +1221,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Run,
+            DevDeps::Include,
         )
         .await
         .unwrap();
@@ -1279,6 +1295,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Run,
+            DevDeps::Include,
         )
         .await;
         assert!(
@@ -1349,6 +1366,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Ignore,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1433,6 +1451,7 @@ mod tests {
             &package_lock,
             temp_dir.path(),
             ScriptPolicy::Ignore,
+            DevDeps::Include,
         )
         .await;
         assert!(result.is_ok());
@@ -1449,11 +1468,24 @@ mod tests {
                     assert!(is_optional, "optional-pkg should be optional");
                 }
                 "dev-optional-pkg" => {
-                    assert!(is_optional, "dev-optional-pkg should be optional");
+                    assert!(!is_optional, "the dev path is required");
                 }
                 _ => panic!("Unexpected package: {}", pkg_info.name),
             }
         }
+
+        let prod = PackageService::collect_packages_from_lock(
+            &package_lock,
+            temp_dir.path(),
+            ScriptPolicy::Ignore,
+            DevDeps::Exclude,
+        )
+        .await
+        .unwrap();
+        assert!(
+            prod.iter()
+                .any(|(pkg, optional)| pkg.name == "dev-optional-pkg" && *optional)
+        );
     }
 
     #[tokio::test]
@@ -1660,12 +1692,12 @@ mod tests {
         // distinct marker file from a `prepare` script.
         fs::write(
             a_dir.join("package.json"),
-            r#"{ "scripts": { "prepare": "touch marker-a" } }"#,
+            r#"{ "scripts": { "prepare": "echo ok>marker-a" } }"#,
         )
         .unwrap();
         fs::write(
             b_dir.join("package.json"),
-            r#"{ "scripts": { "prepare": "touch marker-b" } }"#,
+            r#"{ "scripts": { "prepare": "echo ok>marker-b" } }"#,
         )
         .unwrap();
 

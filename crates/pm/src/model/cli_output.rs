@@ -445,7 +445,7 @@ pub struct PackFile {
     pub size: u64,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PackResult {
     pub name: String,
@@ -458,6 +458,20 @@ pub struct PackResult {
     pub unpacked_size: u64,
     pub packed_size: u64,
     pub integrity: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspacePackResult {
+    pub dry_run: bool,
+    pub packages: Vec<PackResult>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum PackOutput {
+    Single(PackResult),
+    Workspace(WorkspacePackResult),
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -639,7 +653,7 @@ success_schema!(
 );
 success_schema!(ViewSuccessSchema, ViewCommand, "view", ViewResult);
 success_schema!(LinkSuccessSchema, LinkCommand, "link", LinkResult);
-success_schema!(PackSuccessSchema, PackCommand, "pack", PackResult);
+success_schema!(PackSuccessSchema, PackCommand, "pack", PackOutput);
 success_schema!(
     PublishSuccessSchema,
     PublishCommand,

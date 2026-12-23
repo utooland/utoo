@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": [],
+  "sections": [
+    {"offset": {"line": 0, "column": 206}, "map": {"version":3,"sources":["turbopack:///[project]/target_web/arrow_function_target/input/lazy.js"],"sourcesContent":["export const value = 42;\n"],"names":["value"],"mappings":"eAAqB"}},
+    {"offset": {"line": 0, "column": 226}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}}]
+}

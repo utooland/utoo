@@ -1,0 +1,12 @@
+{
+  "runtimeType": "dummy",
+  "config": {
+    "entry": [{ "import": "input/index.js", "name": "main" }],
+    "images": { "inlineLimit": 8192 },
+    "output": {
+      "cssFilename": "styles.css",
+      "assetModuleFilename": "static/[name].[contenthash:8]"
+    },
+    "sourceMaps": false
+  }
+}

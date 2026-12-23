@@ -49,6 +49,7 @@ pub fn init_tokio_runtime(worker_url: String) {
 
         #[cfg(feature = "utoopack")]
         builder
+            .enable_time()
             .on_thread_stop(|| {
                 turbo_tasks_malloc::TurboMalloc::thread_stop();
             })

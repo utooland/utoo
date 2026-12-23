@@ -214,8 +214,7 @@ export function getCacheDirectory(fileDirectory: string, envPath?: string) {
       }
 
       if (!systemCacheDirectory) {
-        console.error(new Error("Unsupported platform: " + process.platform));
-        process.exit(0);
+        throw new Error("Unsupported platform: " + process.platform);
       }
     }
     result = path.join(systemCacheDirectory, fileDirectory);

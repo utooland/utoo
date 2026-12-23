@@ -14,7 +14,9 @@ use crate::model::cli_output::{
 use crate::model::package::{PackageInfo, PublishMeta};
 use crate::service::publish::{self as publish_service, PublishOptions, PublishOutcome, WebAuth};
 use crate::service::script::{ScriptOutput, script_failure_details};
-use crate::service::workspace::{ResolvedWorkspaces, WorkspaceFilter, WorkspaceService};
+use crate::service::workspace::{
+    OrderedWorkspaceRoots, PrivateMemberPolicy, WorkspaceFilter, WorkspaceService,
+};
 use crate::util::cli_enum::{ProvenancePolicy, PublishAccess};
 use crate::util::invocation;
 use crate::util::presenter::emit;
@@ -94,20 +96,19 @@ async fn resolve_publish_roots(cwd: &Path, filter: WorkspaceFilter) -> Result<Ve
             // `workspace:`/`catalog:` rewriting resolves against the workspace
             // root, so anchor resolution there regardless of the cwd.
             let root = init_project_root(cwd).await?;
-            match WorkspaceService::resolve_layers(&root, filter).await? {
+            match WorkspaceService::resolve_ordered_roots(
+                &root,
+                filter,
+                PrivateMemberPolicy::Include,
+            )
+            .await?
+            {
                 // No workspaces (standalone project): publish the root package.
-                ResolvedWorkspaces::Current => Ok(vec![root]),
-                ResolvedWorkspaces::Layers { layers, paths } => {
-                    let roots: Vec<PathBuf> = layers
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|name| paths.get(&name).cloned())
-                        .collect();
-                    if roots.is_empty() {
-                        anyhow::bail!("No workspace packages matched the given --filter");
-                    }
-                    Ok(roots)
+                OrderedWorkspaceRoots::Current => Ok(vec![root]),
+                OrderedWorkspaceRoots::Members(roots) if roots.is_empty() => {
+                    anyhow::bail!("No workspace packages matched the given --filter");
                 }
+                OrderedWorkspaceRoots::Members(roots) => Ok(roots),
             }
         }
     }

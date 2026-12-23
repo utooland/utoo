@@ -283,10 +283,16 @@
           "remarks": "ESM and CommonJS tree shaking"
         },
         {
+          "featureLevel2": "`asyncGroups`",
+          "featureStatus": "✅",
+          "featureDetails": "[Group dynamic imports](../README.md#group-dynamic-imports)",
+          "remarks": "Group literal dynamic imports by exact package specifier in browser builds"
+        },
+        {
           "featureLevel2": "`splitChunks`",
           "featureStatus": "🟠",
           "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Turbopack heuristics for production browser builds: JS size/count thresholds and CSS `maxMergeChunkSize`"
+          "remarks": "Production browser builds support JS size/count thresholds and CSS `maxMergeChunkSize`. An explicit `splitChunks.chunks: \"initial\"` with a matching `cacheGroups.common` preserves CSS order and limits JS duplication."
         },
         {
           "featureLevel2": "`modularizeImports`",
@@ -316,7 +322,7 @@
           "featureLevel2": "`cssChunking`",
           "featureStatus": "✅",
           "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Production CSS grouping with `true`, `loose` or `graph`; graph supports `requestCost` and `weightDistribution`. `false` and `strict` are unsupported"
+          "remarks": "Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported."
         },
         {
           "featureLevel2": "`inferModuleSideEffects`",
@@ -347,6 +353,12 @@
           "featureStatus": "✅",
           "featureDetails": "[Pack configuration](../config_schema.json)",
           "remarks": "Share a browser runtime across production application entries; disabled by default and ignored in development, Node.js and library builds"
+        },
+        {
+          "featureLevel2": "`mergeEntryChunks`",
+          "featureStatus": "✅",
+          "featureDetails": "[Merge initial JavaScript into the entry bootstrap](../README.md#merge-initial-javascript-into-the-entry-bootstrap)",
+          "remarks": "Merge initial JavaScript used exclusively by one entry into its bootstrap in production browser builds. Disabled by default."
         },
         {
           "featureLevel2": "`nestedAsyncChunking`",
@@ -492,10 +504,10 @@
       "featureLevel1": "Magic Comments",
       "children": [
         {
-          "featureLevel2": "`webpackChunkName`",
+          "featureLevel2": "`webpackChunkName`, `turbopackChunkName`",
           "featureStatus": "🟠",
-          "featureDetails": "[Webpack `module` methods](https://webpack.js.org/api/module-methods/#magic-comments)",
-          "remarks": "Chunk naming via this comment is not implemented"
+          "featureDetails": "[Group dynamic imports](../README.md#group-dynamic-imports)",
+          "remarks": "Group literal dynamic imports sharing a name in browser builds"
         },
         {
           "featureLevel2": "`webpackIgnore`",
@@ -534,7 +546,7 @@
           "featureLevel2": "",
           "featureStatus": "✅",
           "featureDetails": "",
-          "remarks": "React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and opt-in `devServer.dynamicHmrChunkLists`"
+          "remarks": "React Fast Refresh, `module.hot`, `import.meta.turbopackHot` and configurable `devServer.dynamicHmrChunkLists`"
         }
       ]
     },
@@ -560,10 +572,16 @@
           "remarks": "Watch selected node_modules packages with `watch.nodeModulesRegexes` or negated `watch.ignored` patterns"
         },
         {
+          "featureLevel2": "`shareAsyncChunks`",
+          "featureStatus": "✅",
+          "featureDetails": "[Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development)",
+          "remarks": "Share JavaScript across dynamic imports by default in development"
+        },
+        {
           "featureLevel2": "`lazyDynamicImports`",
           "featureStatus": "✅",
           "featureDetails": "[Shared configuration types](../../pack-shared/src/config.ts)",
-          "remarks": "Compile client `import()` targets on first browser request in development; disabled by default. Pair with HMR and `dynamicHmrChunkLists`"
+          "remarks": "Compile client `import()` targets on first request in development. Off by default. Enables dynamic chunk lists with HMR unless overridden"
         }
       ]
     },
@@ -698,7 +716,7 @@
           "featureLevel2": "`turbopackGc`",
           "featureStatus": "✅",
           "featureDetails": "[Shared configuration types](../../pack-shared/src/config.ts)",
-          "remarks": "Opt-in reference-counting GC for unreachable turbo-tasks; disabled by default. Read/write persistent cache mode requires memory eviction"
+          "remarks": "Enabled by default during persistent cache snapshots. Set `turbopackGc: false` to disable it. GC during background snapshots requires memory eviction."
         }
       ]
     },

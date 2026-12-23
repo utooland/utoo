@@ -1,7 +1,11 @@
+import { once } from "events";
 import fs from "fs";
+import { createServer } from "http";
+import type { AddressInfo } from "net";
 import os from "os";
 import path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
 
 const projectMocks = vi.hoisted(() => {
   const restart = {
@@ -67,25 +71,81 @@ afterEach(async () => {
   }
   tempDirs.length = 0;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
+function createTestReloader(persistentCaching?: boolean) {
+  const projectPath = fs.mkdtempSync(
+    path.join(os.tmpdir(), "utoo-hmr-client-"),
+  );
+  tempDirs.push(projectPath);
+  return createHotReloader(
+    {
+      config: {
+        entry: [],
+        output: { clean: true, path: "./dist" },
+        persistentCaching,
+      },
+    } as never,
+    projectPath,
+    projectPath,
+  );
+}
+
 describe("HMR client isolation", () => {
+  it("validates the origin before upgrading legacy HMR clients", async () => {
+    const reloader = await createTestReloader();
+    hotReloader = reloader;
+    const onUpgrade = vi.fn();
+    const server = createServer();
+    server.on("upgrade", (req, socket, head) => {
+      reloader.onHMR(req, socket, head, onUpgrade);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const url = `ws://${host}/turbopack-hmr`;
+    try {
+      const blocked = new WebSocket(url, { origin: "http://other.test" });
+      await expect(once(blocked, "open")).rejects.toThrow(
+        "Unexpected server response: 403",
+      );
+      expect(onUpgrade).not.toHaveBeenCalled();
+
+      const allowed = new WebSocket(url, { origin: `http://${host}` });
+      try {
+        await once(allowed, "open");
+        expect(onUpgrade).toHaveBeenCalledTimes(1);
+      } finally {
+        allowed.terminate();
+      }
+    } finally {
+      server.close();
+    }
+  });
+
+  it("changes the handshake session only when the reloader is replaced", async () => {
+    function register(reloader: HotReloaderInterface) {
+      const client = createClient();
+      reloader.registerClient(client);
+      expect(client.messages[0]).toMatchObject({
+        action: "turbopack-connected",
+        data: { sessionId: expect.any(Number) },
+      });
+      return (client.messages[0] as { data: { sessionId: number } }).data
+        .sessionId;
+    }
+    hotReloader = await createTestReloader();
+    const first = register(hotReloader);
+    expect(register(hotReloader)).toBe(first);
+    await hotReloader.close();
+    hotReloader = await createTestReloader();
+    expect(register(hotReloader)).not.toBe(first);
+  });
+
   it("sends a stale subscription restart only to its client", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
-    const projectPath = fs.mkdtempSync(
-      path.join(os.tmpdir(), "utoo-hmr-client-"),
-    );
-    tempDirs.push(projectPath);
-    hotReloader = await createHotReloader(
-      {
-        config: {
-          entry: [],
-          output: { clean: true, path: "./dist" },
-        },
-      } as never,
-      projectPath,
-      projectPath,
-    );
+    hotReloader = await createTestReloader();
 
     const staleClient = createClient();
     const healthyClient = createClient();
@@ -111,4 +171,33 @@ describe("HMR client isolation", () => {
     });
     expect(healthyClient.messages).toEqual([]);
   });
+});
+
+describe("HMR project shutdown", () => {
+  it.each([
+    [false, false, "shutdown"],
+    [false, true, "onExit"],
+    [true, false, "shutdown"],
+    [true, true, "shutdown"],
+  ] as const)(
+    "closes a project (cache=%s, process exit=%s) with %s",
+    async (persistentCaching, processExit, expected) => {
+      vi.stubEnv("DISABLE_PERSISTENT_CACHE", "0");
+      projectMocks.project.shutdown.mockClear();
+      projectMocks.project.onExit.mockClear();
+      hotReloader = await createTestReloader(persistentCaching);
+
+      await Promise.all([
+        hotReloader.close(processExit ? "process-exit" : undefined),
+        hotReloader.close(),
+      ]);
+
+      expect(projectMocks.project.shutdown).toHaveBeenCalledTimes(
+        expected === "shutdown" ? 1 : 0,
+      );
+      expect(projectMocks.project.onExit).toHaveBeenCalledTimes(
+        expected === "onExit" ? 1 : 0,
+      );
+    },
+  );
 });

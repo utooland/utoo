@@ -1,7 +1,8 @@
-import { type ConfigComplete } from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import {
+  BuildCallOptions,
   DepsOptions,
+  DevOptions,
   InstallOptions,
   PackFile,
   ProjectEndpoint,
@@ -21,6 +22,7 @@ export class ForkedProject implements ProjectEndpoint {
     return await this.endpoint.deps({
       registry: options?.registry ?? undefined,
       concurrency: options?.concurrency ?? undefined,
+      packageJson: options?.packageJson ?? undefined,
     });
   }
 
@@ -30,14 +32,11 @@ export class ForkedProject implements ProjectEndpoint {
     });
   }
 
-  public async build(options?: { config?: ConfigComplete; cleanup?: boolean }) {
+  public async build(options?: BuildCallOptions) {
     return await this.endpoint.build(options);
   }
 
-  public dev(options?: {
-    config?: ConfigComplete;
-    onUpdate?: (result: any) => void;
-  }): void {
+  public dev(options?: DevOptions): void {
     this.endpoint.dev(options);
   }
 

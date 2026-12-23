@@ -18,9 +18,7 @@ use turbopack_core::{
     reference::all_assets_from_entries,
 };
 use turbopack_css::chunk::CssChunk;
-use turbopack_ecmascript::chunk::{
-    ChunkMinification, EcmascriptChunk, StrictFactoryMode, strict_factory_mode,
-};
+use turbopack_ecmascript::chunk::{EcmascriptChunk, StrictFactoryMode, strict_factory_mode};
 use turbopack_nodejs::{EcmascriptBuildNodeChunk, EcmascriptBuildNodeEntryChunk};
 
 #[turbo_tasks::value]
@@ -71,7 +69,7 @@ async fn get_chunk_modules(
         .collect::<FxHashMap<_, _>>();
     let content = content.await?;
     let chunk_items = content
-        .chunk_item_code_module_ids_and_paths(ChunkMinification::None, false)
+        .chunk_item_code_module_ids_and_paths(None, false)
         .await?;
     let strict_mode = match factory_format {
         ModuleFactoryFormat::Grouped => {
@@ -141,6 +139,16 @@ pub async fn get_asset_intermediate_info(
             id: entry_path.clone(),
             ..Default::default()
         });
+
+        for embedded in &chunk.await?.embedded_chunks {
+            let inner = embedded.chunk().to_resolved().await?;
+            if let Some(inner) = ResolvedVc::try_downcast_type::<EcmascriptChunk>(inner) {
+                local_modules.extend(
+                    get_chunk_modules(inner, entry_path.clone(), ModuleFactoryFormat::Grouped)
+                        .await?,
+                );
+            }
+        }
 
         let entry_referenced_assets = chunk.chunks_data().await?;
         let futures: Vec<_> = entry_referenced_assets

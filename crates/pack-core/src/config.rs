@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::{collections::BTreeMap, sync::LazyLock};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value as JsonValue;
 use turbo_esregex::EsRegex;
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{FxIndexMap, NonLocalValue, OperationValue, ResolvedVc, Vc};
+use turbo_tasks::{FxIndexMap, NonLocalValue, OperationValue, OrderedAutoMap, ResolvedVc, Vc};
 use turbo_tasks_env::EnvMap;
 use turbo_tasks_fs::{FileJsonContent, FileSystemPath};
 use turbopack::module_options::{
@@ -18,21 +18,25 @@ use turbopack::module_options::{
 };
 use turbopack_core::{
     chunk::{
-        ChunkingConfig, CompressOptions as MinifyCompressOptions, CompressType,
-        CrossOrigin as RuntimeCrossOriginLoading,
+        ChunkingConfig, CrossOrigin as RuntimeCrossOriginLoading,
+        chunking::DEFAULT_ESTIMATED_REQUEST_COST_BYTES,
     },
     issue::{Issue, IssueExt, IssueStage, StyledString},
+    loader::{WebpackLoaderItem, WebpackLoaderItems},
     module_graph::style_groups::StyleGroupsAlgorithm,
     resolve::ResolveAliasMap,
+    source_map::{OptionSourceMapType, SourceMapGenerationOptions, SourceMapType},
 };
-use turbopack_ecmascript::transform::{
-    OptionReactCompilerTransformOptions, ReactCompilerCompilationMode, ReactCompilerTarget,
-    ReactCompilerTransformOptions,
+use turbopack_ecmascript::{
+    AsyncImportGroups,
+    transform::{
+        OptionReactCompilerTransformOptions, ReactCompilerCompilationMode, ReactCompilerTarget,
+        ReactCompilerTransformOptions,
+    },
 };
 use turbopack_ecmascript_plugins::transform::{
     emotion::EmotionTransformConfig, styled_components::StyledComponentsTransformConfig,
 };
-use turbopack_node::transforms::webpack::{WebpackLoaderItem, WebpackLoaderItems};
 
 use crate::{
     mode::Mode,
@@ -41,70 +45,8 @@ use crate::{
     },
 };
 
-mod option_indexmap {
-    use std::hash::Hash;
-
-    use bincode::{
-        BorrowDecode, Decode, Encode,
-        de::{BorrowDecoder, Decoder},
-        enc::Encoder,
-        error::{DecodeError, EncodeError},
-    };
-    use turbo_tasks::FxIndexMap;
-
-    pub fn encode<E, K, V>(
-        map: &Option<FxIndexMap<K, V>>,
-        encoder: &mut E,
-    ) -> Result<(), EncodeError>
-    where
-        E: Encoder,
-        K: Encode,
-        V: Encode,
-    {
-        match map {
-            Some(map) => {
-                true.encode(encoder)?;
-                turbo_bincode::indexmap::encode(map, encoder)
-            }
-            None => false.encode(encoder),
-        }
-    }
-
-    pub fn decode<Context, D, K, V>(
-        decoder: &mut D,
-    ) -> Result<Option<FxIndexMap<K, V>>, DecodeError>
-    where
-        D: Decoder<Context = Context>,
-        K: Decode<Context> + Eq + Hash,
-        V: Decode<Context>,
-    {
-        if bool::decode(decoder)? {
-            turbo_bincode::indexmap::decode(decoder).map(Some)
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub fn borrow_decode<'de, Context, D, K, V>(
-        decoder: &mut D,
-    ) -> Result<Option<FxIndexMap<K, V>>, DecodeError>
-    where
-        D: BorrowDecoder<'de, Context = Context>,
-        K: BorrowDecode<'de, Context> + Eq + Hash,
-        V: BorrowDecode<'de, Context>,
-    {
-        if bool::borrow_decode(decoder)? {
-            turbo_bincode::indexmap::borrow_decode(decoder).map(Some)
-        } else {
-            Ok(None)
-        }
-    }
-}
-
 #[turbo_tasks::value(transparent)]
-pub struct ModularizeImports(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<String, ModularizeImportPackageConfig>,
-);
+pub struct ModularizeImports(OrderedAutoMap<String, ModularizeImportPackageConfig>);
 
 #[turbo_tasks::value(transparent)]
 pub struct OptionalJsonValue(
@@ -137,8 +79,69 @@ pub struct Entries(Vec<EntryOptions>);
 pub struct DevServer {
     pub hot: Option<bool>,
     pub dynamic_hmr_chunk_lists: Option<bool>,
+    /// Group development JavaScript by the dynamic imports that consume it.
+    pub share_async_chunks: Option<bool>,
     /// Compile client dynamic import targets when their manifest chunk is first requested.
     pub lazy_dynamic_imports: Option<bool>,
+    /// Forward browser console output to the development terminal.
+    pub browser_to_terminal: Option<BrowserToTerminal>,
+}
+
+impl DevServer {
+    pub fn share_async_chunks_enabled(&self) -> bool {
+        self.share_async_chunks.unwrap_or(true)
+    }
+
+    pub fn dynamic_hmr_enabled(&self) -> bool {
+        self.hot.unwrap_or_default()
+            && self
+                .dynamic_hmr_chunk_lists
+                .unwrap_or(self.lazy_dynamic_imports.unwrap_or_default())
+    }
+}
+
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    NonLocalValue,
+    OperationValue,
+    Encode,
+    Decode,
+)]
+#[serde(untagged)]
+pub enum BrowserToTerminal {
+    Enabled(bool),
+    Level(BrowserToTerminalLevel),
+}
+
+impl Default for BrowserToTerminal {
+    fn default() -> Self {
+        Self::Enabled(false)
+    }
+}
+
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    NonLocalValue,
+    OperationValue,
+    Encode,
+    Decode,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserToTerminalLevel {
+    Error,
+    Warn,
 }
 
 /// Provider configuration item - can be a module name string or [module, export] tuple.
@@ -154,9 +157,7 @@ pub enum ProviderConfigValue {
 }
 
 #[turbo_tasks::value(transparent)]
-pub struct ProviderConfig(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<RcStr, ProviderConfigValue>,
-);
+pub struct ProviderConfig(OrderedAutoMap<RcStr, ProviderConfigValue>);
 
 #[turbo_tasks::value(eq = "manual")]
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, OperationValue)]
@@ -171,8 +172,7 @@ pub struct ServerConfig {
     /// configuration is used for backwards compatibility. When present, including an
     /// empty object, this completely replaces the top-level configuration for server
     /// entries and Server Functions.
-    #[bincode(with = "option_indexmap")]
-    pub externals: Option<FxIndexMap<RcStr, ExternalConfig>>,
+    pub externals: Option<OrderedAutoMap<RcStr, ExternalConfig>>,
     /// Configuration for Server Functions (RPC)
     pub function: Option<ServerFunctionConfig>,
     /*
@@ -264,6 +264,16 @@ pub struct ServerOutputConfig {
 /// and other internal files.
 pub const DEFAULT_CACHE_DIRECTORY: &str = ".turbopack";
 
+#[derive(
+    Clone, Debug, PartialEq, Eq, Deserialize, NonLocalValue, OperationValue, Encode, Decode,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct AdditionalRootConfig {
+    pub path: String,
+    #[serde(default)]
+    pub ignore_if_missing: bool,
+}
+
 #[turbo_tasks::value(serialization = "custom", eq = "manual")]
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, OperationValue, Encode, Decode)]
 #[serde(rename_all = "camelCase")]
@@ -272,15 +282,15 @@ pub struct Config {
     entry: Vec<EntryOptions>,
     module: Option<ModuleConfig>,
     resolve: Option<ResolveConfig>,
-    #[bincode(with = "option_indexmap")]
-    externals: Option<FxIndexMap<RcStr, ExternalConfig>>,
+    externals: Option<OrderedAutoMap<RcStr, ExternalConfig>>,
     output: Option<OutputConfig>,
     target: Option<RcStr>,
     source_maps: Option<bool>,
+    #[serde(skip)]
+    bundle_analysis: bool,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     define: Option<FxIndexMap<String, JsonValue>>,
-    #[bincode(with = "option_indexmap")]
-    provider: Option<FxIndexMap<RcStr, ProviderConfigValue>>,
+    provider: Option<OrderedAutoMap<RcStr, ProviderConfigValue>>,
     images: Option<ImageConfig>,
     pub styles: Option<StyleConfig>,
     react: Option<ReactConfig>,
@@ -294,6 +304,8 @@ pub struct Config {
     plugin_runtime_strategy: Option<PluginRuntimeStrategy>,
     persistent_caching: Option<bool>,
     cache_directory: Option<RcStr>,
+    #[serde(default)]
+    additional_roots: OrderedAutoMap<String, AdditionalRootConfig>,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     turbopack_memory_eviction: Option<serde_json::Value>,
     node_polyfill: Option<bool>,
@@ -307,7 +319,23 @@ pub struct Config {
 }
 
 impl Config {
-    fn resolved_server_externals(&self) -> Option<&FxIndexMap<RcStr, ExternalConfig>> {
+    pub fn additional_roots(&self) -> &OrderedAutoMap<String, AdditionalRootConfig> {
+        &self.additional_roots
+    }
+
+    fn bundle_source_map_type(&self) -> Option<SourceMapType> {
+        if self.bundle_analysis {
+            // Keep output attribution on the files Turbopack resolved, so source
+            // map paths can be joined with the module graph's paths.
+            Some(SourceMapType::Shallow)
+        } else {
+            self.source_maps
+                .unwrap_or(true)
+                .then_some(SourceMapType::Full)
+        }
+    }
+
+    fn resolved_server_externals(&self) -> Option<&OrderedAutoMap<RcStr, ExternalConfig>> {
         self.server
             .as_ref()
             .and_then(|server| server.externals.as_ref())
@@ -529,9 +557,12 @@ fn normalize_css_modules_pattern(pattern: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, OperationValue)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveConfig {
+    // Set by the webpack adapter after applying resolve.conditionNames.
+    #[serde(default)]
+    webpack_condition: bool,
     #[serde(rename = "alias")]
     #[bincode(with = "turbo_bincode::serde_self_describing")]
-    resolve_alias: Option<FxIndexMap<RcStr, JsonValue>>,
+    resolve_alias: Option<OrderedAutoMap<RcStr, JsonValue>>,
     #[serde(rename = "extensions")]
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     resolve_extensions: Option<Vec<RcStr>>,
@@ -559,6 +590,8 @@ pub struct OptimizationConfig {
     #[bincode(with = "turbo_bincode::serde_self_describing")]
     pub compress: Option<JsonValue>,
     pub minify: Option<bool>,
+    /// Minify individual JavaScript chunk items before production browser chunking.
+    pub minify_before_chunking: Option<bool>,
     /// Extract legal comments to a separate LICENSE file when minifying library output.
     pub extract_comments: Option<bool>,
     pub tree_shaking: Option<bool>,
@@ -566,12 +599,13 @@ pub struct OptimizationConfig {
     /// Defaults to true, matching Next.js.
     pub infer_module_side_effects: Option<bool>,
     pub package_imports: Option<Vec<RcStr>>,
-    #[bincode(with = "option_indexmap")]
-    pub modularize_imports: Option<FxIndexMap<String, ModularizeImportPackageConfig>>,
+    pub modularize_imports: Option<OrderedAutoMap<String, ModularizeImportPackageConfig>>,
     pub transpile_packages: Option<Vec<RcStr>>,
     pub remove_console: Option<RemoveConsoleConfig>,
     #[bincode(with = "turbo_bincode::serde_self_describing")]
-    pub split_chunks: Option<FxIndexMap<RcStr, SplitChunkConfig>>,
+    pub split_chunks: Option<SplitChunksConfig>,
+    #[serde(default)]
+    pub async_groups: BTreeMap<RcStr, Vec<RcStr>>,
     pub css_chunking: Option<CssChunkingConfig>,
     /// Concatenate modules when possible to reduce the number of chunks.
     /// This can improve performance by reducing the number of requests and
@@ -580,6 +614,9 @@ pub struct OptimizationConfig {
     pub concatenate_modules: Option<bool>,
     /// Share the browser runtime across production application entries. Defaults to false.
     pub shared_runtime: Option<bool>,
+    /// Merge initial JavaScript chunks used by only one browser entry into its bootstrap.
+    /// Defaults to false.
+    pub merge_entry_chunks: Option<bool>,
     /// Defaults to false in development mode, true in production mode.
     pub remove_unused_exports: Option<bool>,
     /// Defaults to false in development mode, true in production mode.
@@ -630,24 +667,64 @@ pub struct CssChunkingGraphOptions {
 }
 
 impl OptimizationConfig {
+    pub fn async_import_groups(&self) -> Result<ResolvedVc<AsyncImportGroups>> {
+        let mut requests = BTreeMap::new();
+        for (name, members) in &self.async_groups {
+            anyhow::ensure!(
+                !name.trim().is_empty(),
+                "optimization.asyncGroups requires a non-empty group name"
+            );
+            for request in members {
+                anyhow::ensure!(
+                    !request.trim().is_empty(),
+                    "Empty import request in optimization.asyncGroups group {name:?}"
+                );
+                if let Some(previous) = requests.insert(request.clone(), name.clone()) {
+                    anyhow::bail!(
+                        "Duplicate import request {request:?} in optimization.asyncGroups ({previous:?}, {name:?})"
+                    );
+                }
+            }
+        }
+        Ok(ResolvedVc::cell(requests))
+    }
+
+    pub(crate) fn client_js_chunking_config(&self, minified_items: bool) -> ChunkingConfig {
+        let split = self.split_chunks.as_ref();
+        ChunkingConfig {
+            shared_entry_min_chunks: split.and_then(SplitChunksConfig::initial_common_min_chunks),
+            ..split
+                .and_then(|sc| sc.js)
+                .unwrap_or_default()
+                .chunking_config(minified_items)
+        }
+    }
+
+    pub(crate) fn client_css_chunking_algorithm(&self) -> Result<StyleGroupsAlgorithm> {
+        // Explicit native CSS grouping takes precedence over webpack compatibility.
+        if self.css_chunking.is_none()
+            && let Some(min_chunks) = self
+                .split_chunks
+                .as_ref()
+                .and_then(SplitChunksConfig::initial_common_min_chunks)
+        {
+            return Ok(StyleGroupsAlgorithm::EntryCommon { min_chunks });
+        }
+        self.css_chunking_algorithm()
+    }
+
     pub fn css_chunking_algorithm(&self) -> Result<StyleGroupsAlgorithm> {
         let Some(config) = &self.css_chunking else {
             return Ok(StyleGroupsAlgorithm::Default);
         };
 
         match config {
-            CssChunkingConfig::Boolean(false)
-            | CssChunkingConfig::Mode(CssChunkingMode::Strict) => {
-                anyhow::bail!(
-                    "`optimization.cssChunking: false` and `\"strict\"` are not supported by \
-                     utoopack"
-                )
+            CssChunkingConfig::Boolean(false) => {
+                anyhow::bail!("`optimization.cssChunking: false` is not supported by utoopack")
             }
-            CssChunkingConfig::Object(CssChunkingObject::Strict) => {
-                anyhow::bail!(
-                    "`optimization.cssChunking: {{ type: \"strict\" }}` is not supported by \
-                     utoopack"
-                )
+            CssChunkingConfig::Mode(CssChunkingMode::Strict)
+            | CssChunkingConfig::Object(CssChunkingObject::Strict) => {
+                Ok(StyleGroupsAlgorithm::Strict)
             }
             CssChunkingConfig::Boolean(true)
             | CssChunkingConfig::Mode(CssChunkingMode::Loose)
@@ -721,6 +798,8 @@ pub struct OutputConfig {
     /// Note: This path will not appear in chunk paths or chunk data on disk,
     /// it only affects the URLs used by the browser to fetch resources.
     pub public_path: Option<RcStr>,
+    /// Static URL prefix for browser worker entrypoints and their JavaScript chunks.
+    pub worker_public_path: Option<RcStr>,
     /// Controls the `crossorigin` attribute for dynamically loaded JS chunks.
     /// Webpack-compatible values: false, "anonymous", "use-credentials".
     pub cross_origin_loading: Option<OutputCrossOriginLoading>,
@@ -987,8 +1066,17 @@ pub enum ModuleIds {
 #[turbo_tasks::value(transparent)]
 pub struct OptionModuleIds(pub Option<ModuleIds>);
 
+#[turbo_tasks::task_input]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Encode, Decode)]
+pub struct CompressOptions {
+    pub(crate) passes: Option<u8>,
+    pub(crate) sequences: Option<u8>,
+    pub(crate) keep_classnames: Option<bool>,
+    pub(crate) keep_fnames: Option<bool>,
+}
+
 #[turbo_tasks::value(transparent)]
-pub struct OptionCompressType(pub Option<CompressType>);
+pub struct OptionCompressOptions(pub Option<CompressOptions>);
 
 // PluginRuntimeStrategy only makes sense when at least one pool backend is enabled.
 // On WASM targets (no pool features), skip this type entirely to avoid empty-enum
@@ -1075,9 +1163,50 @@ pub struct ExperimentalConfig {
 #[derive(Clone, Debug, Deserialize, OperationValue)]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleConfig {
-    #[bincode(with = "turbo_bincode::indexmap")]
-    pub rules: FxIndexMap<RcStr, RuleConfigCollection>,
+    #[serde(default)]
+    pub rules: OrderedAutoMap<RcStr, RuleConfigCollection>,
+    #[serde(default)]
+    pub references: Vec<ModuleReferenceConfig>,
 }
+
+/// Browser-only replacement of a source module with framework-provided references.
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModuleReferenceConfig {
+    pub resource: RcStr,
+    pub references: Vec<ModuleReference>,
+    pub exports: Vec<ModuleReferenceExport>,
+}
+
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleReference {
+    pub id: RcStr,
+    pub factory: ModuleReferenceFactory,
+    #[bincode(with = "turbo_bincode::serde_self_describing")]
+    pub data: JsonValue,
+}
+
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleReferenceFactory {
+    pub module: RcStr,
+    pub export: RcStr,
+}
+
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+#[serde(deny_unknown_fields)]
+pub struct ModuleReferenceExport {
+    pub name: RcStr,
+    pub reference: RcStr,
+}
+
+#[turbo_tasks::value(transparent)]
+pub struct ModuleReferences(Vec<ModuleReferenceConfig>);
 
 #[turbo_tasks::value]
 #[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
@@ -1215,10 +1344,71 @@ pub fn default_max_merge_chunk_size() -> usize {
     200_000
 }
 
-#[turbo_tasks::value(transparent)]
-pub struct SplitChunksConfig(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<RcStr, SplitChunkConfig>,
-);
+#[turbo_tasks::value]
+#[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitChunksConfig {
+    pub js: Option<JsSplitChunkConfig>,
+    pub css: Option<SplitChunkConfig>,
+    // The webpack adapter forwards only the serializable initial common rule.
+    chunks: Option<RcStr>,
+    #[bincode(with = "turbo_bincode::serde_self_describing")]
+    cache_groups: Option<JsonValue>,
+}
+
+impl SplitChunksConfig {
+    fn initial_common_min_chunks(&self) -> Option<usize> {
+        let common = self.cache_groups.as_ref()?.get("common")?;
+        // A group-level override alone is common in framework defaults.
+        if self.chunks.as_deref() != Some("initial")
+            || common
+                .get("chunks")
+                .is_some_and(|chunks| chunks != "initial")
+            || common.get("name")? != "common"
+            || ["test", "type", "layer"]
+                .iter()
+                .any(|key| common.get(key).is_some())
+        {
+            return None;
+        }
+        let count = usize::try_from(common.get("minChunks")?.as_u64()?).ok()?;
+        (count >= 2).then_some(count)
+    }
+}
+
+#[turbo_tasks::value]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, OperationValue)]
+#[serde(rename_all = "camelCase")]
+pub struct JsSplitChunkConfig {
+    pub min_chunk_size: Option<usize>,
+    pub max_chunk_count_per_group: Option<usize>,
+    pub max_merge_chunk_size: Option<usize>,
+    pub max_chunk_size: Option<usize>,
+}
+
+impl JsSplitChunkConfig {
+    pub(crate) fn chunking_config(self, minified_items: bool) -> ChunkingConfig {
+        // Next.js scales its byte-based defaults to 40% when measuring minified factories.
+        // Explicit limits are already in the units of the selected sizing mode.
+        let percent = if minified_items { 40 } else { 100 };
+        let size = |unminified: usize| unminified * percent / 100;
+        ChunkingConfig {
+            min_chunk_size: self
+                .min_chunk_size
+                .unwrap_or_else(|| size(default_min_chunk_size())),
+            max_chunk_count_per_group: self
+                .max_chunk_count_per_group
+                .unwrap_or_else(default_max_chunk_count_per_group),
+            max_merge_chunk_size: self
+                .max_merge_chunk_size
+                .unwrap_or_else(|| size(default_max_merge_chunk_size())),
+            max_chunk_size: self.max_chunk_size.unwrap_or_else(|| size(1_000_000)),
+            request_cost: minified_items
+                .then_some(DEFAULT_ESTIMATED_REQUEST_COST_BYTES * percent as u64 / 100),
+            ..Default::default()
+        }
+    }
+}
 
 #[turbo_tasks::value(transparent)]
 pub struct ResolveExtensions(Option<Vec<RcStr>>);
@@ -1239,9 +1429,7 @@ pub enum MdxOptions {
 }
 
 #[turbo_tasks::value(transparent)]
-pub struct ExternalsConfig(
-    #[bincode(with = "turbo_bincode::indexmap")] FxIndexMap<RcStr, ExternalConfig>,
-);
+pub struct ExternalsConfig(OrderedAutoMap<RcStr, ExternalConfig>);
 
 #[turbo_tasks::value(shared)]
 pub enum Platform {
@@ -1646,6 +1834,16 @@ impl Config {
     }
 
     #[turbo_tasks::function]
+    pub fn module_references(&self) -> Vc<ModuleReferences> {
+        Vc::cell(
+            self.module
+                .as_ref()
+                .map(|module| module.references.clone())
+                .unwrap_or_default(),
+        )
+    }
+
+    #[turbo_tasks::function]
     pub fn webpack_rules(&self, project_path: FileSystemPath) -> Result<Vc<WebpackRules>> {
         let Some(turbo_rules) = self.module.as_ref().map(|t| &t.rules) else {
             return Ok(Vc::cell(Vec::new()));
@@ -1781,6 +1979,15 @@ impl Config {
         };
         let alias_map: ResolveAliasMap = resolve_alias.try_into()?;
         Ok(alias_map.cell())
+    }
+
+    #[turbo_tasks::function]
+    pub fn webpack_condition(&self) -> Vc<bool> {
+        Vc::cell(
+            self.resolve
+                .as_ref()
+                .is_some_and(|resolve| resolve.webpack_condition),
+        )
     }
 
     #[turbo_tasks::function]
@@ -1983,14 +2190,13 @@ impl Config {
     }
 
     #[turbo_tasks::function]
-    pub fn compress(&self) -> Vc<OptionCompressType> {
+    pub fn compress(&self) -> Vc<OptionCompressOptions> {
         let compress = match self
             .optimization
             .as_ref()
             .and_then(|op| op.compress.as_ref())
         {
             Some(JsonValue::Bool(false)) => None,
-            Some(JsonValue::Bool(true)) | None => Some(CompressType::Default),
             Some(JsonValue::Object(options)) => {
                 let parse_u8 = |key: &str| {
                     options
@@ -1998,14 +2204,14 @@ impl Config {
                         .and_then(|v| v.as_u64())
                         .and_then(|v| u8::try_from(v).ok())
                 };
-                Some(CompressType::Options(MinifyCompressOptions {
+                Some(CompressOptions {
                     passes: parse_u8("passes"),
                     sequences: parse_u8("sequences"),
                     keep_classnames: options.get("keepClassnames").and_then(|v| v.as_bool()),
                     keep_fnames: options.get("keepFnames").and_then(|v| v.as_bool()),
-                }))
+                })
             }
-            Some(_) => Some(CompressType::Default),
+            _ => Some(CompressOptions::default()),
         };
         Vc::cell(compress)
     }
@@ -2067,6 +2273,32 @@ impl Config {
     }
 
     #[turbo_tasks::function]
+    pub fn with_bundle_analysis(&self) -> Vc<Self> {
+        let mut config = self.clone();
+        config.bundle_analysis = true;
+        config.cell()
+    }
+
+    #[turbo_tasks::function]
+    pub fn is_bundle_analysis(&self) -> Vc<bool> {
+        Vc::cell(self.bundle_analysis)
+    }
+
+    #[turbo_tasks::function]
+    pub fn emitted_source_map_type(&self) -> Vc<OptionSourceMapType> {
+        Vc::cell(self.bundle_source_map_type())
+    }
+
+    #[turbo_tasks::function]
+    pub fn source_map_generation_options(&self) -> Vc<SourceMapGenerationOptions> {
+        let mut options = SourceMapGenerationOptions::from_emitted(self.bundle_source_map_type());
+        if self.bundle_analysis {
+            options.shallow_sources_content = false;
+        }
+        options.cell()
+    }
+
+    #[turbo_tasks::function]
     pub fn stats(&self) -> Vc<bool> {
         Vc::cell(self.stats.unwrap_or(false))
     }
@@ -2116,6 +2348,243 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_hmr_follows_lazy_compilation_independently_of_chunk_sharing() {
+        for share_async_chunks in [None, Some(false), Some(true)] {
+            let mut server = DevServer {
+                hot: Some(true),
+                share_async_chunks,
+                ..Default::default()
+            };
+            assert_eq!(
+                server.share_async_chunks_enabled(),
+                share_async_chunks != Some(false)
+            );
+            assert!(!server.dynamic_hmr_enabled());
+            server.dynamic_hmr_chunk_lists = Some(true);
+            assert!(server.dynamic_hmr_enabled());
+            server.dynamic_hmr_chunk_lists = None;
+            server.lazy_dynamic_imports = Some(true);
+            assert!(server.dynamic_hmr_enabled());
+            server.dynamic_hmr_chunk_lists = Some(false);
+            assert!(!server.dynamic_hmr_enabled());
+            server.hot = Some(false);
+            server.dynamic_hmr_chunk_lists = Some(true);
+            assert!(!server.dynamic_hmr_enabled());
+        }
+    }
+
+    #[test]
+    fn async_import_groups_reject_ambiguous_members_and_empty_names() {
+        for (value, message) in [
+            (
+                serde_json::json!({ "charts": ["a"], "controls": ["a"] }),
+                "Duplicate import request",
+            ),
+            (serde_json::json!({ " ": ["a"] }), "non-empty group name"),
+            (
+                serde_json::json!({ "controls": [""] }),
+                "Empty import request",
+            ),
+        ] {
+            let config: OptimizationConfig =
+                serde_json::from_value(serde_json::json!({ "asyncGroups": value })).unwrap();
+            assert!(
+                config
+                    .async_import_groups()
+                    .unwrap_err()
+                    .to_string()
+                    .contains(message)
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_strict_css_takes_precedence_over_the_common_rule() {
+        for mode in [
+            serde_json::json!("strict"),
+            serde_json::json!({"type": "strict"}),
+        ] {
+            let config: OptimizationConfig = serde_json::from_value(serde_json::json!({
+                "cssChunking": mode,
+                "splitChunks": {
+                    "chunks": "initial",
+                    "cacheGroups": { "common": { "name": "common", "minChunks": 3 } }
+                }
+            }))
+            .unwrap();
+            assert_eq!(
+                config.client_css_chunking_algorithm().unwrap(),
+                StyleGroupsAlgorithm::Strict
+            );
+            assert_eq!(
+                config
+                    .client_js_chunking_config(false)
+                    .shared_entry_min_chunks,
+                Some(3)
+            );
+        }
+    }
+
+    #[test]
+    fn group_only_initial_rule_preserves_default_grouping() {
+        let config: OptimizationConfig = serde_json::from_value(serde_json::json!({
+            "splitChunks": {
+                "chunks": "all",
+                "cacheGroups": {
+                    "common": { "name": "common", "chunks": "initial", "minChunks": 2 }
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            config
+                .client_js_chunking_config(true)
+                .shared_entry_min_chunks,
+            None
+        );
+        assert_eq!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
+    }
+
+    #[test]
+    fn only_browser_entries_inherit_the_webpack_common_rule() {
+        let mut config: OptimizationConfig = serde_json::from_value(serde_json::json!({
+            "splitChunks": {
+                "chunks": "initial",
+                "cacheGroups": { "common": { "name": "common", "minChunks": 4 } },
+                "css": {},
+                "js": { "maxMergeChunkSize": 30_000 }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::EntryCommon { min_chunks: 4 }
+        );
+        assert_eq!(
+            config.css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
+
+        config.css_chunking = Some(CssChunkingConfig::Mode(CssChunkingMode::Graph));
+        assert!(matches!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Graph { .. }
+        ));
+        config.css_chunking = Some(CssChunkingConfig::Mode(CssChunkingMode::Loose));
+        assert_eq!(
+            config.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
+
+        let native: OptimizationConfig = serde_json::from_value(serde_json::json!({
+            "splitChunks": { "css": {} }
+        }))
+        .unwrap();
+        assert_eq!(
+            native.client_css_chunking_algorithm().unwrap(),
+            StyleGroupsAlgorithm::Default
+        );
+    }
+
+    #[test]
+    fn browser_js_chunking_defaults_follow_the_measured_item_size() {
+        let settings: JsSplitChunkConfig = serde_json::from_str("{}").unwrap();
+        for (minified, min, merge, max, cost) in [
+            (true, 20_000, 80_000, 400_000, Some(80_000)),
+            (false, 50_000, 200_000, 1_000_000, None),
+        ] {
+            let config = settings.chunking_config(minified);
+            assert_eq!(config.min_chunk_size, min);
+            assert_eq!(config.max_merge_chunk_size, merge);
+            assert_eq!(config.max_chunk_size, max);
+            assert_eq!(config.request_cost, cost);
+            assert_eq!(config.max_chunk_count_per_group, 40);
+        }
+    }
+
+    #[test]
+    fn browser_js_chunking_scales_only_defaults() {
+        let split: SplitChunksConfig = serde_json::from_value(serde_json::json!({
+            "js": { "minChunkSize": 100, "maxChunkSize": 200, "maxMergeChunkSize": 500, "maxChunkCountPerGroup": 7 },
+            "css": { "maxMergeChunkSize": 20 }
+        }))
+        .unwrap();
+        let only_max: JsSplitChunkConfig = serde_json::from_str(r#"{"maxChunkSize":0}"#).unwrap();
+        for minified in [false, true] {
+            let js = split.js.unwrap().chunking_config(minified);
+            assert_eq!(js.min_chunk_size, 100);
+            assert_eq!(js.max_merge_chunk_size, 500);
+            assert_eq!(js.max_chunk_size, 200);
+            assert_eq!(js.max_chunk_count_per_group, 7);
+            let normalized = js.normalized();
+            assert_eq!(normalized.max_chunk_size, 300);
+            assert_eq!(normalized.max_merge_chunk_size, 300);
+            let unlimited = only_max.chunking_config(minified);
+            assert_eq!(unlimited.max_chunk_size, 0);
+            assert_eq!(
+                unlimited.min_chunk_size,
+                if minified { 20_000 } else { 50_000 }
+            );
+        }
+        let css = ChunkingConfig::from(split.css.as_ref().unwrap());
+        assert_eq!(css.max_merge_chunk_size, 20);
+        assert_eq!(css.max_chunk_size, 0);
+    }
+
+    #[test]
+    fn browser_to_terminal_preserves_supported_levels() {
+        for (value, expected) in [
+            (serde_json::json!(false), BrowserToTerminal::Enabled(false)),
+            (serde_json::json!(true), BrowserToTerminal::Enabled(true)),
+            (
+                serde_json::json!("error"),
+                BrowserToTerminal::Level(BrowserToTerminalLevel::Error),
+            ),
+            (
+                serde_json::json!("warn"),
+                BrowserToTerminal::Level(BrowserToTerminalLevel::Warn),
+            ),
+        ] {
+            let dev_server: DevServer = serde_json::from_value(serde_json::json!({
+                "browserToTerminal": value
+            }))
+            .unwrap();
+            assert_eq!(dev_server.browser_to_terminal, Some(expected));
+            assert_eq!(serde_json::to_value(expected).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn browser_to_terminal_defaults_to_disabled() {
+        let dev_server: DevServer = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(
+            dev_server.browser_to_terminal.unwrap_or_default(),
+            BrowserToTerminal::Enabled(false)
+        );
+    }
+
+    #[test]
+    fn browser_to_terminal_rejects_invalid_levels() {
+        for value in [
+            serde_json::json!("info"),
+            serde_json::json!("true"),
+            serde_json::json!(1),
+            serde_json::json!({}),
+            serde_json::json!([]),
+        ] {
+            assert!(
+                serde_json::from_value::<DevServer>(serde_json::json!({
+                    "browserToTerminal": value
+                }))
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn postcss_implementation_accepts_absolute_paths() {

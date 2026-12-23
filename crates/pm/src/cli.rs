@@ -104,6 +104,97 @@ pub struct Cli {
     pub script_args: Vec<String>,
 }
 
+/// Normalize leading workspace/recursive flags when they appear before a
+/// subcommand that supports them.
+///
+/// - Leading `-r`/`--recursive` before `pm-pack` (or `pk`) is moved after the
+///   subcommand so `-r` stays scoped to `pm-pack` and never swallows script
+///   arguments on `run`/shorthand scripts or gets accepted by `publish`.
+/// - Leading `--filter`/`--workspace` before `pm-pack`/`pk` or `publish`/`pub`
+///   is moved after the subcommand so repeated filters across the subcommand
+///   boundary (e.g. `ut --filter a pm-pack --filter b`) accumulate instead of
+///   clap overwriting parent values with subcommand values.
+pub fn normalize_cli_args(args: &[String]) -> Vec<String> {
+    if args.len() <= 1 {
+        return args.to_vec();
+    }
+
+    let mut prefix = Vec::with_capacity(args.len());
+    prefix.push(args[0].clone());
+    let mut recursive_flags = Vec::new();
+    let mut filter_flags = Vec::new();
+
+    let mut index = 1;
+    while index < args.len() {
+        let value = args[index].as_str();
+        if value == "--" {
+            return args.to_vec();
+        }
+        if matches!(value, "--workspace" | "--filter") {
+            if index + 1 >= args.len() {
+                return args.to_vec();
+            }
+            filter_flags.push(args[index].clone());
+            filter_flags.push(args[index + 1].clone());
+            index += 2;
+            continue;
+        }
+        if value.starts_with("--workspace=") || value.starts_with("--filter=") {
+            filter_flags.push(args[index].clone());
+            index += 1;
+            continue;
+        }
+        if matches!(
+            value,
+            "--registry"
+                | "--cache-dir"
+                | "--manifests-concurrency-limit"
+                | "--script-concurrency-limit"
+        ) {
+            if index + 1 >= args.len() {
+                return args.to_vec();
+            }
+            prefix.push(args[index].clone());
+            prefix.push(args[index + 1].clone());
+            index += 2;
+            continue;
+        }
+        if matches!(value, "-r" | "--recursive") {
+            recursive_flags.push(args[index].clone());
+            index += 1;
+            continue;
+        }
+        if value.starts_with('-') {
+            prefix.push(args[index].clone());
+            index += 1;
+            continue;
+        }
+
+        let is_pack = matches!(value, PACK_NAME | PACK_ALIAS);
+        let is_publish = matches!(value, PUBLISH_NAME | PUBLISH_ALIAS);
+        if is_pack && (!recursive_flags.is_empty() || !filter_flags.is_empty()) {
+            let mut normalized = Vec::with_capacity(args.len());
+            normalized.extend(prefix);
+            normalized.push(args[index].clone());
+            normalized.extend(recursive_flags);
+            normalized.extend(filter_flags);
+            normalized.extend_from_slice(&args[index + 1..]);
+            return normalized;
+        }
+        if is_publish && recursive_flags.is_empty() && !filter_flags.is_empty() {
+            let mut normalized = Vec::with_capacity(args.len());
+            normalized.extend(prefix);
+            normalized.push(args[index].clone());
+            normalized.extend(filter_flags);
+            normalized.extend_from_slice(&args[index + 1..]);
+            return normalized;
+        }
+        return args.to_vec();
+    }
+
+    args.to_vec()
+}
+
 impl Cli {
     /// Whether this invocation mutates or materializes the current project's
     /// dependency state and should therefore honor its `packageManager` pin.
@@ -262,6 +353,9 @@ pub enum Commands {
         /// Output directory for the tarball (relative to the current directory)
         #[arg(long, value_name = "DIR")]
         pack_destination: Option<PathBuf>,
+        /// Pack all non-private workspace packages in topological order
+        #[arg(short = 'r', long)]
+        recursive: bool,
         /// Perform a dry run without creating a tarball
         #[arg(long)]
         dry_run: bool,
@@ -621,5 +715,142 @@ mod tests {
             Some("uninstall"),
             "rm alias should map to uninstall subcommand"
         );
+    }
+
+    fn parse_with_normalization(args: &[&str]) -> Result<Cli, clap::Error> {
+        let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+        let normalized = normalize_cli_args(&owned);
+        Cli::try_parse_from(&normalized)
+    }
+
+    #[test]
+    fn test_pack_recursive_and_filter_flags() {
+        for args in [
+            vec!["utoo", "pm-pack", "-r"],
+            vec!["utoo", "-r", "pm-pack"],
+            vec!["utoo", "pm-pack", "--recursive"],
+            vec!["utoo", "--recursive", "pm-pack"],
+            vec!["utoo", "-r", "pk"],
+        ] {
+            let cli = parse_with_normalization(&args)
+                .unwrap_or_else(|e| panic!("`{args:?}` should parse, got: {e}"));
+            match cli.command {
+                Some(Commands::Pack { recursive, .. }) => {
+                    assert!(recursive, "expected recursive=true for {args:?}");
+                }
+                _ => panic!("expected Pack subcommand for {args:?}"),
+            }
+        }
+
+        let cli = parse_with_normalization(&[
+            "utoo",
+            "pm-pack",
+            "--filter",
+            "@scope/a",
+            "--filter",
+            "packages/b",
+        ])
+        .unwrap();
+        assert_eq!(cli.workspace, vec!["@scope/a", "packages/b"]);
+        match cli.command {
+            Some(Commands::Pack { recursive, .. }) => assert!(!recursive),
+            _ => panic!("expected Pack subcommand"),
+        }
+
+        let cli = parse_with_normalization(&[
+            "utoo",
+            "-r",
+            "--filter",
+            "@scope/*",
+            "pm-pack",
+            "--pack-destination",
+            "out",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert_eq!(cli.workspace, vec!["@scope/*"]);
+        match cli.command {
+            Some(Commands::Pack {
+                path,
+                pack_destination,
+                recursive,
+                dry_run,
+            }) => {
+                assert!(path.is_none());
+                assert_eq!(pack_destination, Some(PathBuf::from("out")));
+                assert!(recursive);
+                assert!(dry_run);
+            }
+            _ => panic!("expected Pack subcommand"),
+        }
+    }
+
+    #[test]
+    fn test_recursive_stays_scoped_to_pm_pack() {
+        // `ut run build -r` passes `-r` to the script rather than swallowing it.
+        let cli = parse_with_normalization(&["utoo", "run", "build", "-r"]).unwrap();
+        match cli.command {
+            Some(Commands::Run { script, args, .. }) => {
+                assert_eq!(script.as_deref(), Some("build"));
+                assert_eq!(args, vec!["-r".to_string()]);
+            }
+            _ => panic!("expected Run subcommand"),
+        }
+
+        // Shorthand `ut build -r` also passes `-r` through to the script.
+        let cli = parse_with_normalization(&["utoo", "build", "-r"]).unwrap();
+        assert!(cli.command.is_none());
+        assert_eq!(cli.script_name.as_deref(), Some("build"));
+        assert_eq!(cli.script_args, vec!["-r".to_string()]);
+
+        // `ut publish -r --dry-run` and `ut -r publish --dry-run` are rejected.
+        assert!(parse_with_normalization(&["utoo", "publish", "-r", "--dry-run"]).is_err());
+        assert!(parse_with_normalization(&["utoo", "-r", "publish", "--dry-run"]).is_err());
+    }
+
+    #[test]
+    fn test_repeated_filters_preserved_across_subcommand_boundary() {
+        let cli = parse_with_normalization(&[
+            "utoo",
+            "--filter",
+            "a",
+            "pm-pack",
+            "--filter",
+            "b",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert_eq!(cli.workspace, vec!["a", "b"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Pack { dry_run: true, .. })
+        ));
+
+        let cli = parse_with_normalization(&[
+            "utoo",
+            "--filter=a",
+            "--workspace",
+            "b",
+            "pm-pack",
+            "--filter=c",
+        ])
+        .unwrap();
+        assert_eq!(cli.workspace, vec!["a", "b", "c"]);
+
+        let cli = parse_with_normalization(&[
+            "utoo",
+            "--filter",
+            "a",
+            "publish",
+            "--filter",
+            "b",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert_eq!(cli.workspace, vec!["a", "b"]);
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Publish { dry_run: true, .. })
+        ));
     }
 }

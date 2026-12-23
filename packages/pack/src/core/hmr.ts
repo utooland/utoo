@@ -14,7 +14,10 @@ import type { Socket } from "net";
 import { Duplex } from "stream";
 import { WebSocketServer } from "ws";
 import type { MemoryEvictionMode, NapiWrittenEndpoint } from "../binding";
-import type { StartServerOptions } from "../commands/dev";
+import type {
+  DevServerBuildContext,
+  StartServerOptions,
+} from "../commands/dev";
 import { BundleOptions } from "../config/types";
 import { resolveCacheDirectory } from "../utils/cacheDirectory";
 import { cleanOutput, getOutputPath } from "../utils/cleanOutput";
@@ -37,6 +40,7 @@ import {
 } from "../utils/taskProgress";
 import { validateEntryPaths } from "../utils/validateEntry";
 import { forwardBrowserLogs, isBrowserLogsMessage } from "./browserLogs";
+import { isHmrOriginAllowed } from "./hmrOrigin";
 import { consumeHmrSubscription } from "./hmrSubscription";
 import { projectFactory } from "./project";
 import {
@@ -48,7 +52,15 @@ import {
 
 const wsServer = new WebSocketServer({ noServer: true });
 
-const sessionId = Math.floor(Number.MAX_SAFE_INTEGER * Math.random());
+type BuildTarget = DevServerBuildContext["changedTargets"][number];
+interface EndpointWriteBatch {
+  generation: number;
+  endpoints: Set<Endpoint>;
+  targets: Set<BuildTarget>;
+}
+
+const projectWriteIssueKey = "project";
+const projectHtmlWriteKey = "html:project";
 
 export const HMR_CLIENT_MESSAGE_MAX_BYTES = 1_000_000;
 
@@ -137,6 +149,8 @@ export interface WSLike {
   close(code?: number, reason?: string): void;
 }
 
+export type HotReloaderCloseReason = "session" | "process-exit";
+
 export interface HotReloaderInterface {
   turbopackProject?: Project;
   serverStats: WebpackStats | null;
@@ -156,7 +170,7 @@ export interface HotReloaderInterface {
     head: Buffer,
     onUpgrade?: (client: { send(data: string): void }) => void,
   ): void;
-  /** Register a WebSocket client (e.g. from @hono/node-ws upgradeWebSocket). Call unregisterClient on close. */
+  /** Register a client after validating the WebSocket handshake. Call unregisterClient on close. */
   registerClient(ws: WSLike): void;
   /** Unregister and cleanup subscriptions for a client. */
   unregisterClient(ws: WSLike): void;
@@ -170,7 +184,7 @@ export interface HotReloaderInterface {
    * Returns false when the path is not a lazy compilation manifest chunk.
    */
   activateLazyChunk(chunkPath: string): Promise<boolean>;
-  close(): Promise<void>;
+  close(reason?: HotReloaderCloseReason): Promise<void>;
 }
 
 export type ChangeSubscriptions = Map<
@@ -228,12 +242,6 @@ function addIssuesToErrors(
   }
 }
 
-function getCompilationErrors(issues: EntryIssuesMap) {
-  const errors = new Map<string, CompilationError>();
-  addIssuesToErrors(errors, issues);
-  return [...errors.values()];
-}
-
 function getClientIssueKey(id: string) {
   return `client:${id}`;
 }
@@ -243,7 +251,10 @@ export async function createHotReloader(
   projectPath?: string,
   rootPath?: string,
   onClientBuild?: StartServerOptions["onClientBuild"],
+  onBuild?: StartServerOptions["onBuild"],
+  onFatalError?: StartServerOptions["onFatalError"],
 ): Promise<HotReloaderInterface> {
+  const sessionId = Math.floor(Number.MAX_SAFE_INTEGER * Math.random());
   const resolvedProjectPath = projectPath || process.cwd();
   const resolvedRootPath = rootPath || projectPath || process.cwd();
   const browserToTerminal =
@@ -252,13 +263,14 @@ export async function createHotReloader(
   validateEntryPaths(bundleOptions.config, resolvedProjectPath);
   await cleanOutput(bundleOptions.config, resolvedProjectPath);
 
-  const createProject = projectFactory({
+  const watchOptions = {
     hasServerOutput: Boolean(
       bundleOptions.config.server?.entry ||
         bundleOptions.config.server?.function,
     ),
     nodeTarget: isNodeTarget(bundleOptions.config.target),
-  });
+  };
+  const createProject = projectFactory(watchOptions);
   const persistentCaching = isPersistentCachingEnabled(
     bundleOptions.config.persistentCaching,
   );
@@ -337,11 +349,16 @@ export async function createHotReloader(
   const progress = showProgress ? new TaskProgress(project) : undefined;
 
   const entrypointsSubscription = project.entrypointsSubscribe();
+  let updatesSubscription:
+    | ReturnType<Project["updateInfoSubscribe"]>
+    | undefined;
 
   let currentEntriesHandlingResolve: ((value?: unknown) => void) | undefined;
-  let currentEntriesHandling = new Promise(
-    (resolve) => (currentEntriesHandlingResolve = resolve),
-  );
+  let rejectInitialWrite: ((error: unknown) => void) | undefined;
+  let currentEntriesHandling = new Promise((resolve, reject) => {
+    currentEntriesHandlingResolve = resolve;
+    rejectInitialWrite = reject;
+  });
 
   let hmrEventHappened = false;
   let hmrHash = 0;
@@ -349,6 +366,10 @@ export async function createHotReloader(
   const clients = new Set<WSLike>();
   const clientStates = new WeakMap<WSLike, ClientState>();
   const currentEntryIssues: EntryIssuesMap = new Map();
+  const currentWriteIssues: EntryIssuesMap = new Map();
+  const currentWriteFailures = new Set<string>();
+  let projectUpdateInProgress = false;
+  let lastBroadcastWriteErrors = new Map<string, CompilationError>();
   const backgroundWatchSubscriptions = new Set<
     AsyncIterableIterator<TurbopackResult>
   >();
@@ -358,14 +379,35 @@ export async function createHotReloader(
   let backgroundWatchersStarted = false;
   let backgroundWatchGeneration = 0;
   let outputWriteTask = Promise.resolve();
+  const configuredTargets: BuildTarget[] = watchOptions.nodeTarget
+    ? ["server"]
+    : watchOptions.hasServerOutput
+      ? ["client", "server"]
+      : ["client"];
+  const unpublishedTargets = new Set<BuildTarget>();
+  let revision = 0;
+  let pendingBatch: EndpointWriteBatch | undefined;
+  let cancelPublication: (() => void) | undefined;
   let closed = false;
   let closePromise: Promise<void> | undefined;
 
+  function reportFatal(error: unknown) {
+    if (closed) return;
+    if (onFatalError) {
+      onFatalError(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    console.error(error);
+    process.exit(1);
+  }
+
   function queueOutputWrite<T>(write: () => Promise<T>): Promise<T> {
-    const task = outputWriteTask.then(() => {
-      if (closed) throw new Error("The dev server is closing or closed");
-      return write();
-    });
+    const task = outputWriteTask
+      .then(() => {
+        if (closed) throw new Error("The dev server is closing or closed");
+        return write();
+      })
+      .finally(broadcastLateWriteErrors);
     outputWriteTask = task.then(
       () => {},
       () => {},
@@ -373,10 +415,48 @@ export async function createHotReloader(
     return task;
   }
 
-  async function notifyClientBuild(isRebuild: boolean) {
-    if (closed || hasBlockingIssues(currentEntryIssues)) return;
+  function hasBlockingBuildIssues() {
+    return (
+      currentWriteFailures.size > 0 ||
+      hasBlockingIssues(currentEntryIssues) ||
+      hasBlockingIssues(currentWriteIssues)
+    );
+  }
+
+  async function notifyBuild(isRebuild: boolean) {
+    // Let HMR clients observe recovery before waiting for host publication.
+    broadcastLateWriteErrors();
+    if (closed || hasBlockingBuildIssues()) return;
     const clientPaths = hotReloader.getClientPaths();
-    if (clientPaths.length > 0) {
+    if (onBuild) {
+      const publication = new AbortController();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          cancelPublication = () => {
+            // Close has stopped new writes. Notify the host after the close
+            // promise is installed, so its abort handler can also call close().
+            queueMicrotask(() => publication.abort());
+            resolve();
+          };
+          Promise.resolve(
+            onBuild({
+              revision: ++revision,
+              isRebuild,
+              clientPaths: [...clientPaths],
+              changedTargets: configuredTargets.filter((target) =>
+                unpublishedTargets.has(target),
+              ),
+              signal: publication.signal,
+            }),
+          ).then(resolve, reject);
+        });
+      } finally {
+        cancelPublication = undefined;
+      }
+      if (closed) return;
+      unpublishedTargets.clear();
+    }
+    if (!closed && clientPaths.length > 0) {
       await onClientBuild?.({ clientPaths, isRebuild });
     }
   }
@@ -407,7 +487,7 @@ export async function createHotReloader(
   }
 
   function sendEnqueuedMessages() {
-    if (hasBlockingIssues(currentEntryIssues)) {
+    if (hasBlockingBuildIssues()) {
       return;
     }
 
@@ -436,6 +516,58 @@ export async function createHotReloader(
     }
   }
   const sendEnqueuedMessagesDebounce = debounce(sendEnqueuedMessages, 2);
+
+  function getWriteErrors() {
+    const errors = new Map<string, CompilationError>();
+    addIssuesToErrors(errors, currentWriteIssues);
+    if (currentWriteFailures.size > 0) {
+      errors.set("output-write-failure", {
+        message:
+          "Failed to write development output. See the terminal for details.",
+      });
+    }
+    return errors;
+  }
+
+  function getBuildErrors(writeErrors = getWriteErrors()) {
+    const errors = new Map(writeErrors);
+    addIssuesToErrors(errors, currentEntryIssues);
+    return errors;
+  }
+
+  function broadcastBuilt(writeErrors = getWriteErrors()) {
+    sendEnqueuedMessages();
+    lastBroadcastWriteErrors = writeErrors;
+    const errors = getBuildErrors(writeErrors);
+
+    for (const client of clients) {
+      const state = clientStates.get(client);
+      if (!state) continue;
+
+      const clientErrors = new Map(errors);
+      addIssuesToErrors(clientErrors, state.clientIssues);
+      sendToClient(client, {
+        action: HMR_ACTIONS_SENT_TO_BROWSER.BUILT,
+        hash: String(++hmrHash),
+        errors: [...clientErrors.values()],
+        warnings: [],
+      });
+    }
+  }
+
+  function broadcastLateWriteErrors() {
+    // A native end event may have already broadcast the previous write result.
+    if (closed || projectUpdateInProgress) return;
+
+    const errors = getWriteErrors();
+    const unchanged =
+      errors.size === lastBroadcastWriteErrors.size &&
+      [...errors].every(
+        ([key, error]) =>
+          error.message === lastBroadcastWriteErrors.get(key)?.message,
+      );
+    if (!unchanged) broadcastBuilt(errors);
+  }
 
   function sendTurbopackMessage(client: WSLike, payload: TurbopackUpdate) {
     const state = clientStates.get(client);
@@ -476,9 +608,39 @@ export async function createHotReloader(
     updateWrittenEndpointPaths(entrypoints.libraries, entrypoints.libraryPaths);
   }
 
+  async function trackWriteFailure<T>(
+    key: string,
+    write: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await write();
+      currentWriteFailures.delete(key);
+      return result;
+    } catch (error) {
+      currentWriteFailures.add(key);
+      throw error;
+    }
+  }
+
+  async function generateAllHtml() {
+    await trackWriteFailure(projectHtmlWriteKey, () =>
+      htmlGenerationManager.generateAll(),
+    );
+    for (const key of currentWriteFailures) {
+      if (key.startsWith("html:")) currentWriteFailures.delete(key);
+    }
+  }
+
   async function writeAllEntrypointsToDisk() {
-    const result = await project.writeAllEntrypointsToDisk();
-    processIssues(result, true, true);
+    const result = await trackWriteFailure(projectWriteIssueKey, () =>
+      project.writeAllEntrypointsToDisk(),
+    );
+    currentWriteIssues.clear();
+    processIssues(currentWriteIssues, projectWriteIssueKey, result, true, true);
+    currentWriteIssues.delete(projectWriteIssueKey);
+    for (const key of currentWriteFailures) {
+      if (!key.startsWith("html:")) currentWriteFailures.delete(key);
+    }
     // All-write results contain new EndpointImpl objects. Keep the identities
     // used by subscriptions so subsequent endpoint writes update the same HTML groups.
     setEntrypoints({
@@ -486,7 +648,7 @@ export async function createHotReloader(
       apps: currentEntrypoints.apps,
       libraries: currentEntrypoints.libraries,
     });
-    await htmlGenerationManager.generateAll();
+    await generateAllHtml();
     return result;
   }
 
@@ -494,21 +656,29 @@ export async function createHotReloader(
     entrypoint: Endpoint,
     generateHtml = true,
   ) {
-    const result = await entrypoint.writeToDisk();
-    processIssues(result, true, true);
+    const issueKey = String(currentWatchedEntrypoints.indexOf(entrypoint));
+    const result = await trackWriteFailure(issueKey, () =>
+      entrypoint.writeToDisk(),
+    );
+    processIssues(currentWriteIssues, issueKey, result, true, true);
+    currentWriteIssues.delete(issueKey);
     writtenEndpointPaths.set(entrypoint, result);
     htmlGenerationManager.setWrittenEndpointPath(entrypoint, result);
     if (generateHtml) {
-      await htmlGenerationManager.generateForEndpoint(entrypoint);
+      await trackWriteFailure(`html:${issueKey}`, () =>
+        htmlGenerationManager.generateForEndpoint(entrypoint),
+      );
     }
   }
 
-  async function writeOutputToDisk(entrypoint: Endpoint) {
-    if (shouldCreateWebpackStats) {
-      await writeAllEntrypointsToDisk();
-    } else {
-      await writeEntrypointToDisk(entrypoint);
-    }
+  function needsProjectWrite() {
+    // A project-wide failure cannot be cleared by a successful write of one endpoint.
+    return (
+      shouldCreateWebpackStats ||
+      currentWriteIssues.has(projectWriteIssueKey) ||
+      currentWriteFailures.has(projectWriteIssueKey) ||
+      currentWriteFailures.has(projectHtmlWriteKey)
+    );
   }
 
   async function disposeBackgroundWatchSubscriptions() {
@@ -520,7 +690,50 @@ export async function createHotReloader(
     );
   }
 
-  function scheduleOutputWrite(entrypoint: Endpoint, generation: number) {
+  async function writeEntrypointsAndHtml(endpoints: Endpoint[]) {
+    // A failed endpoint must not release the publication queue while its siblings still write.
+    const writes = await Promise.allSettled(
+      endpoints.map((endpoint) => writeEntrypointToDisk(endpoint, false)),
+    );
+    const failed = writes.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
+    await generateAllHtml();
+  }
+
+  async function flushEndpointBatch(batch: EndpointWriteBatch) {
+    await currentEntriesHandling;
+    await queueOutputWrite(async () => {
+      if (
+        pendingBatch !== batch ||
+        batch.generation !== backgroundWatchGeneration
+      )
+        return;
+      pendingBatch = undefined;
+      for (const target of batch.targets) unpublishedTargets.add(target);
+      markHmrEvent();
+      if (needsProjectWrite()) {
+        await writeAllEntrypointsToDisk();
+      } else {
+        let failure: { error: unknown } | undefined;
+        // Every dirty endpoint needs a new issue snapshot, even after a sibling fails.
+        for (const endpoint of batch.endpoints) {
+          try {
+            await writeEntrypointToDisk(endpoint);
+          } catch (error) {
+            failure ??= { error };
+          }
+        }
+        if (failure) throw failure.error;
+      }
+      await notifyBuild(true);
+    });
+  }
+
+  function scheduleOutputWrite(
+    entrypoint: Endpoint,
+    generation: number,
+    target: BuildTarget,
+  ) {
     if (
       !backgroundWatchersStarted ||
       closed ||
@@ -529,18 +742,23 @@ export async function createHotReloader(
       return;
     }
 
-    currentEntriesHandling
-      .then(() =>
-        queueOutputWrite(async () => {
-          if (generation !== backgroundWatchGeneration) return;
-          markHmrEvent();
-          await writeOutputToDisk(entrypoint);
-          await notifyClientBuild(true);
-        }),
-      )
-      .catch((error) => {
+    if (pendingBatch?.generation === generation) {
+      pendingBatch.endpoints.add(entrypoint);
+      pendingBatch.targets.add(target);
+      return;
+    }
+    const batch = {
+      generation,
+      endpoints: new Set([entrypoint]),
+      targets: new Set([target]),
+    };
+    pendingBatch = batch;
+    // Native callbacks for both targets and several endpoints can arrive in one turn.
+    setImmediate(() => {
+      void flushEndpointBatch(batch).catch((error) => {
         if (!closed) console.error(error);
       });
+    });
   }
 
   async function refreshBackgroundWatchers() {
@@ -573,6 +791,7 @@ export async function createHotReloader(
         const watchChanges = async (
           subscription: AsyncIterableIterator<TurbopackResult>,
           issueKey: string,
+          target: BuildTarget,
         ) => {
           try {
             for await (const data of subscription) {
@@ -588,12 +807,11 @@ export async function createHotReloader(
                 continue;
               }
 
-              scheduleOutputWrite(entrypoint, generation);
+              scheduleOutputWrite(entrypoint, generation, target);
             }
           } catch (error) {
             if (!closed && generation === backgroundWatchGeneration) {
-              console.error(error);
-              process.exit(1);
+              reportFatal(error);
             }
           } finally {
             backgroundWatchSubscriptions.delete(subscription);
@@ -605,10 +823,12 @@ export async function createHotReloader(
         void watchChanges(
           clientChanges,
           `entrypoint:${entrypointIndex}:client`,
+          "client",
         );
         void watchChanges(
           serverChanges,
           `entrypoint:${entrypointIndex}:server`,
+          "server",
         );
       }),
     );
@@ -673,6 +893,9 @@ export async function createHotReloader(
       }
 
       await queueOutputWrite(async () => {
+        for (const target of configuredTargets) unpublishedTargets.add(target);
+        currentWriteIssues.clear();
+        currentWriteFailures.clear();
         currentEntrypoints = entrypoints;
         currentWatchedEntrypoints = [
           ...(entrypoints.apps ?? []),
@@ -682,16 +905,11 @@ export async function createHotReloader(
         if (shouldCreateWebpackStats) {
           await writeAllEntrypointsToDisk();
         } else {
-          await Promise.all(
-            currentWatchedEntrypoints.map((entrypoint) =>
-              writeEntrypointToDisk(entrypoint, false),
-            ),
-          );
-          await htmlGenerationManager.generateAll();
+          await writeEntrypointsAndHtml(currentWatchedEntrypoints);
         }
         if (backgroundWatchersStarted) {
           await refreshBackgroundWatchers();
-          await notifyClientBuild(true).catch((error) => console.error(error));
+          await notifyBuild(true).catch((error) => console.error(error));
         }
       });
 
@@ -718,12 +936,32 @@ export async function createHotReloader(
       await currentEntriesHandling;
       return queueOutputWrite(async () => {
         const result = await writeAllEntrypointsToDisk();
-        await notifyClientBuild(true);
+        await notifyBuild(true);
+        if (closed && onBuild) {
+          throw new DOMException(
+            "The dev server closed before completing build publication",
+            "AbortError",
+          );
+        }
         return result;
       });
     },
 
     onHMR(req, socket: Socket, head, onUpgrade) {
+      if (
+        !isHmrOriginAllowed(req.headers.origin, req.headers.host, {
+          hostname: bundleOptions.config.devServer?.host,
+          secure: "encrypted" in socket && socket.encrypted === true,
+          allowedHmrOrigins: bundleOptions.config.devServer?.allowedHmrOrigins,
+        })
+      ) {
+        socket.once("finish", () => socket.destroy());
+        socket.end(
+          "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        );
+        return;
+      }
+
       wsServer.handleUpgrade(req, socket, head, (client) => {
         onUpgrade?.(client);
         const subscriptions: Map<string, AsyncIterator<any>> = new Map();
@@ -830,7 +1068,7 @@ export async function createHotReloader(
         };
         sendToClient(client, turbopackConnected);
 
-        const errors = getCompilationErrors(currentEntryIssues);
+        const errors = [...getBuildErrors().values()];
 
         (async function () {
           const sync: SyncAction = {
@@ -861,7 +1099,7 @@ export async function createHotReloader(
       };
       sendToClient(ws, turbopackConnected);
 
-      const errors = getCompilationErrors(currentEntryIssues);
+      const errors = [...getBuildErrors().values()];
       const sync: SyncAction = {
         action: HMR_ACTIONS_SENT_TO_BROWSER.SYNC,
         errors,
@@ -977,7 +1215,7 @@ export async function createHotReloader(
       await queueOutputWrite(async () => {
         backgroundWatchersStarted = true;
         await refreshBackgroundWatchers();
-        await notifyClientBuild(false);
+        await notifyBuild(false);
       });
     },
 
@@ -991,6 +1229,7 @@ export async function createHotReloader(
         if (!(await project.activateLazyChunk(chunkPath))) {
           return false;
         }
+        unpublishedTargets.add("client");
         const owners = [...writtenEndpointPaths.entries()]
           .filter(([, written]) => written.clientPaths.includes(chunkPath))
           .map(([endpoint]) => endpoint);
@@ -998,24 +1237,31 @@ export async function createHotReloader(
           // Refresh project-wide stats, or recover a chunk without a known owner.
           await writeAllEntrypointsToDisk();
         } else {
-          await Promise.all(
-            owners.map((endpoint) => writeEntrypointToDisk(endpoint, false)),
-          );
-          await htmlGenerationManager.generateAll();
+          await writeEntrypointsAndHtml(owners);
         }
-        await notifyClientBuild(true);
+        await notifyBuild(true);
         return true;
       });
     },
 
-    async close() {
+    async close(reason = "session") {
       hmrEventHappened = false;
       progress?.stop();
       closed = true;
-      const disposePromise = disposeBackgroundWatchSubscriptions();
+      cancelPublication?.();
+      const disposePromise = Promise.all([
+        disposeBackgroundWatchSubscriptions(),
+        entrypointsSubscription.return?.(),
+        updatesSubscription?.return?.(),
+      ]);
       closePromise ??= outputWriteTask
-        .then(() => (persistentCaching ? project.shutdown() : project.onExit()))
+        .then(() =>
+          reason === "process-exit" && !persistentCaching
+            ? project.onExit()
+            : project.shutdown(),
+        )
         .catch((err) => {
+          if (onFatalError) throw err;
           console.error(err);
         })
         .finally(() => {
@@ -1036,45 +1282,44 @@ export async function createHotReloader(
 
   handleEntrypointsSubscription().catch((err) => {
     if (closed) return;
-    console.error(err);
-    process.exit(1);
+    if ((onBuild || onFatalError) && rejectInitialWrite) {
+      rejectInitialWrite(err);
+      return;
+    }
+    reportFatal(err);
   });
 
   // Write empty manifests
-  await currentEntriesHandling;
+  try {
+    await currentEntriesHandling;
+  } catch (error) {
+    try {
+      await hotReloader.close();
+    } catch (closeError) {
+      throw new AggregateError(
+        [error, closeError],
+        "Failed to start and close the dev Project",
+      );
+    }
+    throw error;
+  } finally {
+    rejectInitialWrite = undefined;
+  }
 
   finishHmrEvent(Date.now() - initialBuildStart);
 
   async function handleProjectUpdates() {
-    for await (const updateMessage of project.updateInfoSubscribe(30)) {
+    updatesSubscription = project.updateInfoSubscribe(30);
+    for await (const updateMessage of updatesSubscription) {
       switch (updateMessage.updateType) {
         case "start": {
+          projectUpdateInProgress = true;
           hotReloader.send({ action: HMR_ACTIONS_SENT_TO_BROWSER.BUILDING });
           break;
         }
         case "end": {
-          sendEnqueuedMessages();
-
-          const errors = new Map<string, CompilationError>();
-          addIssuesToErrors(errors, currentEntryIssues);
-
-          for (const client of clients) {
-            const state = clientStates.get(client);
-            if (!state) {
-              continue;
-            }
-
-            const clientErrors = new Map(errors);
-            addIssuesToErrors(clientErrors, state.clientIssues);
-
-            sendToClient(client, {
-              action: HMR_ACTIONS_SENT_TO_BROWSER.BUILT,
-              hash: String(++hmrHash),
-              errors: [...clientErrors.values()],
-              warnings: [],
-            });
-          }
-
+          projectUpdateInProgress = false;
+          broadcastBuilt();
           finishHmrEvent(updateMessage.value!.duration);
           break;
         }
@@ -1083,10 +1328,7 @@ export async function createHotReloader(
     }
   }
 
-  handleProjectUpdates().catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  handleProjectUpdates().catch(reportFatal);
 
   return hotReloader;
 }

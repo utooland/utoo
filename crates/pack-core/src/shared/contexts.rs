@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use anyhow::Result;
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{FxIndexMap, Vc};
+use turbo_tasks::{OrderedAutoMap, Vc};
 use turbo_tasks_env::EnvMap;
 use turbopack_core::{
     compile_time_info::{
@@ -60,8 +60,8 @@ fn merge_nested_define(
     }
 }
 
-fn defines_from_ref(define_env: &FxIndexMap<RcStr, RcStr>) -> CompileTimeDefines {
-    let mut defines = FxIndexMap::default();
+fn defines_from_ref(define_env: &OrderedAutoMap<RcStr, RcStr>) -> CompileTimeDefines {
+    let mut defines = OrderedAutoMap::default();
 
     for (k, v) in define_env {
         let key = k

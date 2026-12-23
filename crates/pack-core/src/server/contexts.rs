@@ -7,20 +7,23 @@ use turbo_tasks::{ResolvedVc, Vc};
 use turbo_tasks_env::EnvMap;
 use turbo_tasks_fs::FileSystemPath;
 use turbopack::module_options::{
-    CssOptionsContext, EcmascriptOptionsContext, JsxTransformOptions, ModuleOptionsContext,
-    ModuleRule, TypescriptTransformOptions, side_effect_free_packages_glob,
+    CssOptionsContext, EcmascriptOptionsContext, ExternalsTracingOptions, JsxTransformOptions,
+    ModuleOptionsContext, ModuleRule, TypescriptTransformOptions, side_effect_free_packages_glob,
 };
 use turbopack_core::{
     chunk::{
-        ChunkingConfig, MangleType, MinifyType, SourceMapSourceType, SourceMapsType,
-        UnusedReferences, chunk_id_strategy::ModuleIdStrategy,
+        ChunkingConfig, SourceMapSourceType, UnusedReferences, chunk_id_strategy::ModuleIdStrategy,
     },
+    compile_time_defines,
     compile_time_info::CompileTimeInfo,
     environment::{Environment, ExecutionEnvironment, NodeJsEnvironment, NodeJsVersion},
     module_graph::binding_usage_info::OptionBindingUsageInfo,
+    source_map::{OptionSourceMapType, SourceMapGenerationOptions},
 };
 use turbopack_css::chunk::CssChunkType;
-use turbopack_ecmascript::{chunk::EcmascriptChunkType, transform::ReactCompilerTarget};
+use turbopack_ecmascript::{
+    AnalyzeMode, chunk::EcmascriptChunkType, transform::ReactCompilerTarget,
+};
 use turbopack_node::{
     execution_context::ExecutionContext,
     transforms::postcss::{PostCssConfigLocation, PostCssTransformOptions},
@@ -29,7 +32,7 @@ use turbopack_nodejs::NodeJsChunkingContext;
 use turbopack_resolve::resolve_options_context::ResolveOptionsContext;
 
 use crate::{
-    config::{Config, ExternalsConfig, OptionCompressType, ProviderConfig},
+    config::{Config, ExternalsConfig, OptionCompressOptions, ProviderConfig},
     import_map::get_postcss_package_mapping,
     mode::Mode,
     server::{
@@ -55,7 +58,8 @@ use crate::{
         get_typescript_transform_options,
     },
     util::{
-        foreign_code_context_condition, internal_assets_conditions, module_styles_rule_condition,
+        foreign_code_context_condition, internal_assets_conditions, minify_emit_options,
+        module_styles_rule_condition,
     },
 };
 
@@ -112,6 +116,22 @@ pub async fn get_server_compile_time_info(
     .defines(defines(define_env).to_resolved().await?)
     .free_var_references(free_vars(define_env, provider_config).to_resolved().await?)
     .import_meta_env_base_url(import_meta_env_base_url)
+    .cell()
+    .await
+}
+
+#[turbo_tasks::function]
+async fn tracing_compile_time_info() -> Result<Vc<CompileTimeInfo>> {
+    CompileTimeInfo::builder(
+        Environment::new(ExecutionEnvironment::NodeJsLambda(
+            NodeJsEnvironment::default().resolved_cell(),
+        ))
+        .to_resolved()
+        .await?,
+    )
+    // External packages execute in Node, outside Pack's compile-time environment. Keep both
+    // branches of environment checks, as Next does for Node's CommonJS named-export detection.
+    .defines(compile_time_defines!(process.env.TURBOPACK = "1").resolved_cell())
     .cell()
     .await
 }
@@ -244,11 +264,7 @@ pub async fn get_server_module_options_context(
     let enable_foreign_postcss_transform = postcss_foreign_transform_options
         .map(|postcss_foreign_transform_options| postcss_foreign_transform_options.resolved_cell());
 
-    let source_maps = if *config.source_maps().await? {
-        SourceMapsType::Full
-    } else {
-        SourceMapsType::None
-    };
+    let source_map_generation_options = *config.source_map_generation_options().await?;
     let css_modules_pattern = styles
         .css_modules
         .as_ref()
@@ -257,9 +273,21 @@ pub async fn get_server_module_options_context(
     let rust_react_compiler_target: ReactCompilerTarget =
         *config.rust_react_compiler_target().await?;
 
+    let bundle_analysis = *config.is_bundle_analysis().await?;
+    let enable_externals_tracing = if bundle_analysis {
+        Some(
+            ExternalsTracingOptions {
+                tracing_root: project_path.clone(),
+                compile_time_info: tracing_compile_time_info().to_resolved().await?,
+            }
+            .resolved_cell(),
+        )
+    } else {
+        None
+    };
     let module_options_context = ModuleOptionsContext {
         ecmascript: EcmascriptOptionsContext {
-            source_maps,
+            source_map_generation_options,
             import_externals: true,
             enable_typescript_transform: Some(
                 TypescriptTransformOptions::default().resolved_cell(),
@@ -267,17 +295,24 @@ pub async fn get_server_module_options_context(
             cjs_tree_shaking: module_fragments_enabled_for_user_code,
             mangle_export_names: mode_ref.is_production() && !*config.no_mangling().await?,
             infer_module_side_effects: *config.infer_module_side_effects().await?,
+            async_import_groups: Some(config.optimization().await?.async_import_groups()?),
             ignore_dynamic_requests: true,
             ..Default::default()
         },
         css: CssOptionsContext {
-            source_maps,
+            source_map_generation_options,
             module_css_condition: Some(module_styles_rule_condition()),
             module_css_debuggable_idents: mode_ref.is_development(),
             css_modules_pattern,
             ..Default::default()
         },
         environment: Some(env),
+        analyze_mode: if bundle_analysis {
+            AnalyzeMode::code_generation_and_tracing()
+        } else {
+            AnalyzeMode::code_generation()
+        },
+        enable_externals_tracing,
         execution_context: Some(execution_context),
         follow_reexports: true,
         module_fragments_enabled: module_fragments_enabled_for_user_code,
@@ -368,6 +403,7 @@ pub async fn get_server_resolve_options_context(
         project_path.clone(),
         project_path.root().owned().await?,
         external_config,
+        *config.is_bundle_analysis().await?,
     )
     .to_resolved()
     .await?;
@@ -434,8 +470,9 @@ pub struct ServerChunkingContextOptions {
     pub export_usage: Vc<OptionBindingUsageInfo>,
     pub unused_references: Vc<UnusedReferences>,
     pub minify: Vc<bool>,
-    pub compress: Vc<OptionCompressType>,
-    pub source_maps: Vc<SourceMapsType>,
+    pub compress: Vc<OptionCompressOptions>,
+    pub emitted_source_map_type: Vc<OptionSourceMapType>,
+    pub source_map_generation_options: Vc<SourceMapGenerationOptions>,
     pub no_mangling: Vc<bool>,
     pub scope_hoisting: Vc<bool>,
     pub nested_async_chunking: Vc<bool>,
@@ -460,7 +497,8 @@ pub async fn get_server_chunking_context(
         unused_references,
         minify,
         compress,
-        source_maps,
+        emitted_source_map_type,
+        source_map_generation_options,
         no_mangling,
         scope_hoisting,
         nested_async_chunking,
@@ -495,15 +533,9 @@ pub async fn get_server_chunking_context(
         environment.to_resolved().await?,
         runtime_type,
     )
-    .minify_type(if *minify.await? {
-        MinifyType::Minify {
-            mangle: (!*no_mangling.await?).then_some(MangleType::OptimalSize),
-            compress: *compress.await?,
-        }
-    } else {
-        MinifyType::NoMinify
-    })
-    .source_maps(*source_maps.await?)
+    .emit_options(minify_emit_options(*minify.await?, true, no_mangling, compress).await?)
+    .emitted_source_map_type(*emitted_source_map_type.await?)
+    .source_map_generation_options(*source_map_generation_options.await?)
     .module_id_strategy(module_id_strategy.to_resolved().await?)
     .export_usage(*export_usage.await?)
     .unused_references(unused_references.to_resolved().await?)

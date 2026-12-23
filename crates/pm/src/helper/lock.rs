@@ -4,6 +4,7 @@ use std::path::Path;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::Value;
 use utoo_ruborist::builder::PeerDeps;
+use utoo_ruborist::compat::PlatformConstraint;
 use utoo_ruborist::lock::{LockPackage, PackageLock};
 use utoo_ruborist::manifest::PackageJson;
 use utoo_ruborist::registry::resolve_package;
@@ -194,6 +195,8 @@ pub struct ResolvedPackageSpec {
     pub tarball_url: String,
     pub integrity: Option<String>,
     pub shasum: Option<String>,
+    pub os: Option<PlatformConstraint>,
+    pub cpu: Option<PlatformConstraint>,
 }
 
 pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageSpec> {
@@ -216,6 +219,8 @@ pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageS
                 tarball_url,
                 integrity: resolved.manifest.dist.integrity.clone(),
                 shasum: resolved.manifest.dist.shasum.clone(),
+                os: resolved.manifest.os.clone(),
+                cpu: resolved.manifest.cpu.clone(),
             })
         }
         PackageSpec::Git { url, commit_ish } => {
@@ -227,6 +232,8 @@ pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageS
                 tarball_url: resolved.resolved_url.clone(),
                 integrity: None,
                 shasum: None,
+                os: None,
+                cpu: None,
             })
         }
         PackageSpec::GitHub {
@@ -242,6 +249,8 @@ pub async fn resolve_package_spec_details(spec: &str) -> Result<ResolvedPackageS
                 tarball_url: resolved.resolved_url.clone(),
                 integrity: None,
                 shasum: None,
+                os: None,
+                cpu: None,
             })
         }
         PackageSpec::Local { protocol, .. } => {
@@ -290,20 +299,24 @@ pub async fn is_pkg_lock_outdated(root_path: &Path) -> Result<bool> {
 
     let catalogs = get_catalogs().await;
     let deps_match = |pkg_deps: Option<&HashMap<String, String>>,
-                      lock_deps: Option<&HashMap<String, String>>|
-     -> bool {
-        let empty = HashMap::new();
-        let pkg_deps = pkg_deps.unwrap_or(&empty);
-        match lock_deps {
-            None => pkg_deps.is_empty(),
-            Some(ld) => {
-                pkg_deps.len() == ld.len()
-                    && pkg_deps.iter().all(|(name, spec)| {
-                        let resolved = resolve_catalog_spec(name, spec, &catalogs).unwrap_or(spec);
-                        ld.get(name).is_some_and(|v| v == resolved)
-                    })
+                      lock_deps: Option<&HashMap<String, String>>,
+                      overridden: Option<&HashMap<String, String>>| {
+        let mut count = 0;
+        for (name, spec) in pkg_deps.into_iter().flatten() {
+            if overridden.is_some_and(|deps| deps.contains_key(name)) {
+                continue;
             }
+            let resolved = resolve_catalog_spec(name, spec, &catalogs).unwrap_or(spec);
+            if lock_deps
+                .and_then(|deps| deps.get(name))
+                .map(String::as_str)
+                != Some(resolved)
+            {
+                return false;
+            }
+            count += 1;
         }
+        count == lock_deps.map_or(0, HashMap::len)
     };
 
     let packages = &lock_file.packages;
@@ -318,7 +331,7 @@ pub async fn is_pkg_lock_outdated(root_path: &Path) -> Result<bool> {
             .strip_prefix(root_path)
             .unwrap_or(&ws.path)
             .to_string_lossy()
-            .to_string();
+            .replace('\\', "/");
         pkgs_to_check.push((target_path, &ws.package_json));
     }
 
@@ -334,11 +347,6 @@ pub async fn is_pkg_lock_outdated(root_path: &Path) -> Result<bool> {
 
         let name = if path.is_empty() { "root" } else { path };
 
-        if !deps_match(pkg.dependencies.as_ref(), lock.dependencies.as_ref()) {
-            tracing::warn!("package-lock.json is outdated, {name} dependencies changed");
-            return Ok(true);
-        }
-
         // `Context::build_deps` folds synthetic `node-bin-*` runtime deps into
         // the root lock entry from `engines.install-node`; mirror that here so
         // a project using `install-node` isn't judged outdated forever.
@@ -347,7 +355,17 @@ pub async fn is_pkg_lock_outdated(root_path: &Path) -> Result<bool> {
             .as_ref()
             .or(pkg.optional_dependencies.as_ref());
 
-        if !deps_match(expected_optional, lock.optional_dependencies.as_ref()) {
+        // Match the effective production edges that the resolver serializes.
+        if !deps_match(
+            pkg.dependencies.as_ref(),
+            lock.dependencies.as_ref(),
+            expected_optional,
+        ) {
+            tracing::warn!("package-lock.json is outdated, {name} dependencies changed");
+            return Ok(true);
+        }
+
+        if !deps_match(expected_optional, lock.optional_dependencies.as_ref(), None) {
             tracing::warn!("package-lock.json is outdated, {name} optionalDependencies changed");
             return Ok(true);
         }
@@ -355,6 +373,7 @@ pub async fn is_pkg_lock_outdated(root_path: &Path) -> Result<bool> {
         if !deps_match(
             pkg.dev_dependencies.as_ref(),
             lock.dev_dependencies.as_ref(),
+            None,
         ) {
             tracing::warn!("package-lock.json is outdated, {name} devDependencies changed");
             return Ok(true);
@@ -364,9 +383,23 @@ pub async fn is_pkg_lock_outdated(root_path: &Path) -> Result<bool> {
             && !deps_match(
                 pkg.peer_dependencies.as_ref(),
                 lock.peer_dependencies.as_ref(),
+                None,
             )
         {
             tracing::warn!("package-lock.json is outdated, {name} peerDependencies changed");
+            return Ok(true);
+        }
+
+        if pkg
+            .peer_dependencies_meta
+            .as_ref()
+            .filter(|m| !m.is_empty())
+            != lock
+                .peer_dependencies_meta
+                .as_ref()
+                .filter(|m| !m.is_empty())
+        {
+            tracing::warn!("package-lock.json is outdated, {name} peerDependenciesMeta changed");
             return Ok(true);
         }
     }
@@ -519,6 +552,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_is_pkg_lock_outdated_peer_metadata_changed() {
+        assert_outdated(
+            json!({
+                "name": "test-package", "version": "1.0.0",
+                "dependencies": { "lodash": "^4.17.20" },
+                "devDependencies": { "typescript": "^4.9.0" },
+                "peerDependenciesMeta": { "sass": { "optional": true } }
+            }),
+            true,
+        )
+        .await;
+    }
+
+    #[tokio::test]
     async fn test_is_pkg_lock_outdated_in_sync() {
         assert_outdated(
             json!({
@@ -574,6 +621,44 @@ mod tests {
             true,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn optional_override_keeps_a_normalized_workspace_lock_fresh() {
+        let project = tempdir().unwrap();
+        let root = project.path();
+        let member = root.join("packages").join("app");
+        fs::create_dir_all(&member).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","workspaces":["packages/*"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            member.join("package.json"),
+            json!({
+                "name":"app",
+                "dependencies":{"native":"1.0.0", "regular":"2.0.0"},
+                "optionalDependencies":{"native":"3.0.0"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut lock = baseline_pkg_lock();
+        lock["packages"] = json!({
+            "": {"name":"root","workspaces":["packages/*"]},
+            "packages/app": {
+                "name":"app",
+                "dependencies":{"regular":"2.0.0"},
+                "optionalDependencies":{"native":"3.0.0"}
+            }
+        });
+        let file = root.join("package-lock.json");
+        fs::write(&file, lock.to_string()).unwrap();
+        assert!(!is_pkg_lock_outdated(root).await.unwrap());
+        lock["packages"]["packages/app"]["optionalDependencies"]["native"] = json!("1.0.0");
+        fs::write(file, lock.to_string()).unwrap();
+        assert!(is_pkg_lock_outdated(root).await.unwrap());
     }
 
     #[tokio::test]

@@ -3,7 +3,7 @@ use crate::helper::tree_builder::TreeBuilder;
 use crate::util::cache::matches_pattern;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use utoo_ruborist::graph::EdgeType;
 
@@ -49,6 +49,31 @@ pub enum ResolvedWorkspaces {
     },
 }
 
+/// Policy for private workspace members when resolving ordered roots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateMemberPolicy {
+    /// Include workspace members with `"private": true`.
+    Include,
+    /// Exclude workspace members with `"private": true`.
+    Skip,
+}
+
+/// Ordered workspace member roots resolved from a [`WorkspaceFilter`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrderedWorkspaceRoots {
+    /// Operate on the current/root package (no workspace members or `Current` filter).
+    Current,
+    /// Workspace member directories ordered so dependencies come before dependents.
+    Members(Vec<PathBuf>),
+}
+
+/// Discovered workspace graph prior to topological cycle checking.
+struct WorkspaceGraph {
+    nodes: Vec<WorkspaceNode>,
+    edges: Vec<WorkspaceEdge>,
+    private_names: HashSet<String>,
+}
+
 /// Workspace dependency edge
 #[derive(Debug, Clone)]
 pub struct WorkspaceEdge {
@@ -76,26 +101,27 @@ pub struct WorkspaceTopology {
 pub struct WorkspaceService;
 
 impl WorkspaceService {
-    /// Build workspace topology by analyzing dependencies between workspaces
-    pub async fn build_workspace_topology(cwd: &Path) -> Result<WorkspaceTopology> {
+    /// Discover workspace nodes, inter-workspace edges, and private member flags
+    /// without running topological cycle validation yet.
+    async fn discover_workspace_graph(cwd: &Path) -> Result<WorkspaceGraph> {
         let mut builder = TreeBuilder::new(cwd);
         builder.build_workspace_tree().await?;
 
         let Some(graph) = &builder.ideal_tree else {
-            return Ok(WorkspaceTopology {
-                edges: Vec::new(),
-                topology: Vec::new(),
+            return Ok(WorkspaceGraph {
                 nodes: Vec::new(),
+                edges: Vec::new(),
+                private_names: HashSet::new(),
             });
         };
 
         // Get all workspace nodes (excluding links)
         let workspace_nodes = graph.get_workspace_nodes();
 
-        let mut node_list = Vec::with_capacity(workspace_nodes.len());
         let mut nodes = Vec::with_capacity(workspace_nodes.len());
         let mut edges = Vec::new();
         let mut workspace_names = HashSet::with_capacity(workspace_nodes.len());
+        let mut private_names = HashSet::new();
 
         for node_idx in &workspace_nodes {
             let node = graph
@@ -103,8 +129,11 @@ impl WorkspaceService {
                 .expect("workspace node index must be valid");
             let name = node.name.clone();
 
+            if node.manifest.is_private() {
+                private_names.insert(name.clone());
+            }
+
             workspace_names.insert(name.clone());
-            node_list.push(name.clone());
             nodes.push(WorkspaceNode {
                 name,
                 path: node
@@ -139,38 +168,23 @@ impl WorkspaceService {
             }
         }
 
-        // Detect cycles once; if any exist, drop dev edges inside the
-        // same SCC before running the topological sort.
-        let all_pairs: Vec<_> = edges
-            .iter()
-            .map(|e| (e.from.as_str(), e.to.as_str()))
-            .collect();
-        let cycles = find_cycle_groups(&node_list, &all_pairs);
-        let topology = if cycles.is_empty() {
-            compute_topological_layers(&node_list, &all_pairs)?
-        } else {
-            let mut node_to_group = HashMap::new();
-            for (i, group) in cycles.iter().enumerate() {
-                for name in group {
-                    node_to_group.insert(name.as_str(), i);
-                }
-            }
-            let filtered: Vec<_> = edges
-                .iter()
-                .filter(|e| {
-                    !(e.edge_type == EdgeType::Dev
-                        && node_to_group.contains_key(e.from.as_str())
-                        && node_to_group.get(e.from.as_str()) == node_to_group.get(e.to.as_str()))
-                })
-                .map(|e| (e.from.as_str(), e.to.as_str()))
-                .collect();
-            compute_topological_layers(&node_list, &filtered)?
-        };
+        Ok(WorkspaceGraph {
+            nodes,
+            edges,
+            private_names,
+        })
+    }
+
+    /// Build workspace topology by analyzing dependencies between workspaces
+    pub async fn build_workspace_topology(cwd: &Path) -> Result<WorkspaceTopology> {
+        let graph = Self::discover_workspace_graph(cwd).await?;
+        let node_list: Vec<String> = graph.nodes.iter().map(|n| n.name.clone()).collect();
+        let topology = compute_layers(&node_list, &graph.edges)?;
 
         Ok(WorkspaceTopology {
-            edges,
+            edges: graph.edges,
             topology,
-            nodes,
+            nodes: graph.nodes,
         })
     }
 
@@ -179,35 +193,93 @@ impl WorkspaceService {
     /// - `Current` → no targeting.
     /// - `All` → full project topology.
     /// - `Selected` → match each entry (name / relative path / glob) against
-    ///   the workspace nodes carried by the topology, then keep only those
-    ///   names from the layers so dependency order is preserved across the
-    ///   selected subset.
+    ///   the discovered workspace nodes, then compute layers on the relevant
+    ///   subgraph so dependency order is preserved while unrelated workspace
+    ///   cycles do not block the selection.
     pub async fn resolve_layers(cwd: &Path, filter: WorkspaceFilter) -> Result<ResolvedWorkspaces> {
         match filter {
             WorkspaceFilter::Current => Ok(ResolvedWorkspaces::Current),
             WorkspaceFilter::All | WorkspaceFilter::Selected(_) => {
-                let topo = Self::build_workspace_topology(cwd).await?;
-                if topo.topology.is_empty() && matches!(filter, WorkspaceFilter::All) {
+                let graph = Self::discover_workspace_graph(cwd).await?;
+                if graph.nodes.is_empty() && matches!(filter, WorkspaceFilter::All) {
                     return Ok(ResolvedWorkspaces::Current);
                 }
 
-                // Build name→absolute-path map from topology nodes.
-                let paths: HashMap<String, PathBuf> = topo
+                // Build name→absolute-path map from discovered workspace nodes.
+                let paths: HashMap<String, PathBuf> = graph
                     .nodes
                     .iter()
                     .map(|n| (n.name.clone(), cwd.join(&n.path)))
                     .collect();
 
                 let layers = match filter {
-                    WorkspaceFilter::All => topo.topology,
+                    WorkspaceFilter::All => {
+                        let node_list: Vec<String> =
+                            graph.nodes.iter().map(|n| n.name.clone()).collect();
+                        compute_layers(&node_list, &graph.edges)?
+                    }
                     WorkspaceFilter::Selected(ref filters) => {
-                        let selected = expand_filters(&topo.nodes, filters)?;
-                        project_topology_layers(&topo.topology, &selected)
+                        let selected = expand_filters(&graph.nodes, filters)?;
+                        resolve_subset_layers(&graph, &selected)?
                     }
                     WorkspaceFilter::Current => unreachable!(),
                 };
 
                 Ok(ResolvedWorkspaces::Layers { layers, paths })
+            }
+        }
+    }
+
+    /// Resolve workspace member directories in topological order (dependencies
+    /// before dependents), honoring [`PrivateMemberPolicy`] before cycle
+    /// checking so unrelated skipped/private cycles do not block the command.
+    pub async fn resolve_ordered_roots(
+        root: &Path,
+        filter: WorkspaceFilter,
+        private_policy: PrivateMemberPolicy,
+    ) -> Result<OrderedWorkspaceRoots> {
+        match filter {
+            WorkspaceFilter::Current => Ok(OrderedWorkspaceRoots::Current),
+            WorkspaceFilter::All | WorkspaceFilter::Selected(_) => {
+                let graph = Self::discover_workspace_graph(root).await?;
+                if graph.nodes.is_empty() && matches!(filter, WorkspaceFilter::All) {
+                    return Ok(OrderedWorkspaceRoots::Current);
+                }
+
+                let mut kept = match filter {
+                    WorkspaceFilter::All => graph
+                        .nodes
+                        .iter()
+                        .map(|n| n.name.clone())
+                        .collect::<BTreeSet<_>>(),
+                    WorkspaceFilter::Selected(ref filters) => {
+                        expand_filters(&graph.nodes, filters)?
+                    }
+                    WorkspaceFilter::Current => unreachable!(),
+                };
+
+                if private_policy == PrivateMemberPolicy::Skip {
+                    kept.retain(|name| !graph.private_names.contains(name));
+                }
+
+                if kept.is_empty() {
+                    return Ok(OrderedWorkspaceRoots::Members(Vec::new()));
+                }
+
+                let layers = resolve_subset_layers(&graph, &kept)?;
+                let paths: HashMap<&str, PathBuf> = graph
+                    .nodes
+                    .iter()
+                    .map(|n| (n.name.as_str(), root.join(&n.path)))
+                    .collect();
+
+                let roots = layers
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|name| paths.get(name.as_str()).cloned())
+                    .collect();
+
+                Ok(OrderedWorkspaceRoots::Members(roots))
             }
         }
     }
@@ -248,14 +320,15 @@ fn expand_filters(nodes: &[WorkspaceNode], filters: &[String]) -> Result<BTreeSe
     // Stringify each node's relative path once instead of per filter.
     let node_paths: Vec<(&str, String)> = nodes
         .iter()
-        .map(|n| (n.name.as_str(), n.path.to_string_lossy().into_owned()))
+        .map(|n| (n.name.as_str(), n.path.to_string_lossy().replace('\\', "/")))
         .collect();
 
     let mut selected = BTreeSet::new();
     for filter in filters {
+        let path_filter = filter.replace('\\', "/");
         let mut matched = false;
         for (name, path) in &node_paths {
-            if matches_pattern(name, filter) || matches_pattern(path, filter) {
+            if matches_pattern(name, filter) || matches_pattern(path, &path_filter) {
                 selected.insert((*name).to_string());
                 matched = true;
             }
@@ -266,6 +339,102 @@ fn expand_filters(nodes: &[WorkspaceNode], filters: &[String]) -> Result<BTreeSe
     }
 
     Ok(selected)
+}
+
+/// Compute topological layers for `node_list` and `edges`, falling back to
+/// dropping intra-SCC dev edges if a cycle is detected.
+fn compute_layers(node_list: &[String], edges: &[WorkspaceEdge]) -> Result<Vec<Vec<String>>> {
+    let all_pairs: Vec<_> = edges
+        .iter()
+        .map(|e| (e.from.as_str(), e.to.as_str()))
+        .collect();
+    let cycles = find_cycle_groups(node_list, &all_pairs);
+    if cycles.is_empty() {
+        compute_topological_layers(node_list, &all_pairs)
+    } else {
+        let mut node_to_group = HashMap::new();
+        for (i, group) in cycles.iter().enumerate() {
+            for name in group {
+                node_to_group.insert(name.as_str(), i);
+            }
+        }
+        let filtered: Vec<_> = edges
+            .iter()
+            .filter(|e| {
+                !(e.edge_type == EdgeType::Dev
+                    && node_to_group.contains_key(e.from.as_str())
+                    && node_to_group.get(e.from.as_str()) == node_to_group.get(e.to.as_str()))
+            })
+            .map(|e| (e.from.as_str(), e.to.as_str()))
+            .collect();
+        compute_topological_layers(node_list, &filtered)
+    }
+}
+
+/// Compute topological layers for a subset `kept` of `graph`.
+///
+/// Restricts cycle validation and sorting to nodes that lie on a path between
+/// kept nodes (`forward_reachable(kept) ∩ backward_reachable(kept)`), which
+/// preserves direct and transitive ordering among `kept` while ensuring
+/// unrelated cycles outside the selection do not block it.
+fn resolve_subset_layers(
+    graph: &WorkspaceGraph,
+    kept: &BTreeSet<String>,
+) -> Result<Vec<Vec<String>>> {
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut forward: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut backward: HashMap<&str, Vec<&str>> = HashMap::new();
+    for edge in &graph.edges {
+        forward
+            .entry(edge.from.as_str())
+            .or_default()
+            .push(edge.to.as_str());
+        backward
+            .entry(edge.to.as_str())
+            .or_default()
+            .push(edge.from.as_str());
+    }
+
+    let fwd = collect_reachable(kept, &forward);
+    let bwd = collect_reachable(kept, &backward);
+    let active: HashSet<&str> = fwd.intersection(&bwd).copied().collect();
+
+    let active_nodes: Vec<String> = graph
+        .nodes
+        .iter()
+        .filter(|n| active.contains(n.name.as_str()))
+        .map(|n| n.name.clone())
+        .collect();
+    let active_edges: Vec<WorkspaceEdge> = graph
+        .edges
+        .iter()
+        .filter(|e| active.contains(e.from.as_str()) && active.contains(e.to.as_str()))
+        .cloned()
+        .collect();
+
+    let layers = compute_layers(&active_nodes, &active_edges)?;
+    Ok(project_topology_layers(&layers, kept))
+}
+
+fn collect_reachable<'a>(
+    seeds: &'a BTreeSet<String>,
+    adjacency: &HashMap<&'a str, Vec<&'a str>>,
+) -> HashSet<&'a str> {
+    let mut visited: HashSet<&'a str> = seeds.iter().map(String::as_str).collect();
+    let mut queue: VecDeque<&'a str> = visited.iter().copied().collect();
+    while let Some(current) = queue.pop_front() {
+        if let Some(neighbors) = adjacency.get(current) {
+            for &next in neighbors {
+                if visited.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    visited
 }
 
 /// Project the full workspace topology onto a selected subset, preserving
@@ -460,6 +629,28 @@ mod tests {
     }
 
     #[test]
+    fn workspace_path_globs_accept_native_separators_and_preserve_boundaries() {
+        let nodes = vec![
+            WorkspaceNode {
+                name: "a".into(),
+                path: PathBuf::from("packages").join("a"),
+            },
+            WorkspaceNode {
+                name: "b".into(),
+                path: PathBuf::from(r"packages\b"),
+            },
+            WorkspaceNode {
+                name: "c".into(),
+                path: PathBuf::from("packages-extra").join("c"),
+            },
+        ];
+        for filter in ["packages/*", r"packages\*"] {
+            let selected = expand_filters(&nodes, &[filter.into()]).unwrap();
+            assert_eq!(selected, BTreeSet::from(["a".into(), "b".into()]));
+        }
+    }
+
+    #[test]
     fn test_expand_filters_against_nodes() {
         let nodes = vec![
             WorkspaceNode {
@@ -547,5 +738,79 @@ mod tests {
             }
             _ => panic!("expected layered result"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_unrelated_private_cycle_does_not_block_selected_or_publishable_roots() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+        )
+        .unwrap();
+
+        for (rel, manifest) in [
+            ("packages/a", r#"{"name":"pkg-a","version":"1.0.0"}"#),
+            (
+                "packages/mid",
+                r#"{"name":"pkg-mid","version":"1.0.0","private":true,"dependencies":{"pkg-a":"*"}}"#,
+            ),
+            (
+                "packages/b",
+                r#"{"name":"pkg-b","version":"1.0.0","dependencies":{"pkg-mid":"*"}}"#,
+            ),
+            (
+                "packages/x",
+                r#"{"name":"priv-x","version":"1.0.0","private":true,"dependencies":{"priv-y":"*"}}"#,
+            ),
+            (
+                "packages/y",
+                r#"{"name":"priv-y","version":"1.0.0","private":true,"dependencies":{"priv-x":"*"}}"#,
+            ),
+        ] {
+            let pkg_dir = root.join(rel);
+            fs::create_dir_all(&pkg_dir).unwrap();
+            fs::write(pkg_dir.join("package.json"), manifest).unwrap();
+        }
+
+        // Skipping private members ignores the unrelated private cycle (priv-x <-> priv-y)
+        // while still preserving transitive dependency ordering pkg-a -> pkg-mid -> pkg-b.
+        let ordered = WorkspaceService::resolve_ordered_roots(
+            root,
+            WorkspaceFilter::All,
+            PrivateMemberPolicy::Skip,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ordered,
+            OrderedWorkspaceRoots::Members(vec![root.join("packages/a"), root.join("packages/b")])
+        );
+
+        // Selecting a single package via --filter also ignores the unrelated cycle.
+        let selected = WorkspaceService::resolve_ordered_roots(
+            root,
+            WorkspaceFilter::Selected(vec!["pkg-a".into()]),
+            PrivateMemberPolicy::Include,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            selected,
+            OrderedWorkspaceRoots::Members(vec![root.join("packages/a")])
+        );
+
+        // Selecting the cyclic private packages themselves still detects the cycle.
+        let cyclic = WorkspaceService::resolve_ordered_roots(
+            root,
+            WorkspaceFilter::Selected(vec!["priv-x".into(), "priv-y".into()]),
+            PrivateMemberPolicy::Include,
+        )
+        .await;
+        assert!(
+            cyclic.is_err(),
+            "expected cycle error when selecting priv-x and priv-y"
+        );
     }
 }

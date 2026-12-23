@@ -35,6 +35,9 @@ pub async fn get_image_rule(inline_limit: Option<u64>) -> Result<ModuleRule> {
             RuleCondition::not(RuleCondition::ReferenceType(ReferenceTypeCondition::Url(
                 Some(UrlReferenceSubType::Undefined),
             ))),
+            RuleCondition::not(RuleCondition::ReferenceType(ReferenceTypeCondition::Url(
+                Some(UrlReferenceSubType::CssUrl),
+            ))),
             RuleCondition::any(vec![
                 RuleCondition::ResourcePathEndsWith(".jpg".to_string()),
                 RuleCondition::ResourcePathEndsWith(".jpeg".to_string()),
@@ -183,9 +186,9 @@ pub(crate) fn get_ecma_transform_rule(
     ModuleRule::new(
         module_rule_match_js_no_url(enable_mdx_rs),
         vec![ModuleRuleEffect::ExtendEcmascriptTransforms {
-            preprocess: ResolvedVc::cell(preprocess),
-            main: ResolvedVc::cell(main),
-            postprocess: ResolvedVc::cell(postprocess),
+            preprocess: ResolvedVc::cell(preprocess.into_boxed_slice()),
+            main: ResolvedVc::cell(main.into_boxed_slice()),
+            postprocess: ResolvedVc::cell(postprocess.into_boxed_slice()),
         }],
     )
 }

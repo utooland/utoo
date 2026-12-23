@@ -5,7 +5,7 @@ use serde_json::Value as JsonValue;
 use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{ResolvedVc, Vc};
 use turbopack::module_options::LoaderRuleItem;
-use turbopack_node::transforms::webpack::WebpackLoaderItem;
+use turbopack_core::loader::WebpackLoaderItem;
 
 pub async fn get_sass_loader_rules(
     sass_options: Vc<JsonValue>,
@@ -42,7 +42,8 @@ pub async fn get_sass_loader_rules(
             })
             .as_object_mut()
             .unwrap(),
-        ),
+        )
+        .into(),
     };
     let resolve_url_loader = WebpackLoaderItem {
         loader: rcstr!("resolve-url-loader"),
@@ -53,7 +54,8 @@ pub async fn get_sass_loader_rules(
             })
             .as_object_mut()
             .unwrap(),
-        ),
+        )
+        .into(),
     };
 
     let loaders = ResolvedVc::cell(vec![resolve_url_loader, sass_loader]);

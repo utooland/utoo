@@ -3,14 +3,16 @@
  * Keeps the same public API as dev.ts; do not remove dev.ts until this is verified.
  */
 
+import { Readable } from "node:stream";
 import { serve as honoServe } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createNodeWebSocket } from "@hono/node-ws";
 import type { DevServerConfig } from "@utoo/pack-shared";
 import fs from "fs";
 import getPort from "get-port";
-import { Hono } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { parseAccept } from "hono/utils/accept";
+import { tryDecodeURI } from "hono/utils/url";
 import https from "https";
 import path from "path";
 import { BundleOptions } from "../config/types";
@@ -18,10 +20,15 @@ import {
   resolveBundleOptions,
   type WebpackConfig,
 } from "../config/webpackCompat";
-import type { HotReloaderInterface } from "../core/hmr";
-import { createHotReloader } from "../core/hmr";
+import {
+  createHotReloader,
+  type HotReloaderCloseReason,
+  type HotReloaderInterface,
+} from "../core/hmr";
+import { isHmrOriginAllowed } from "../core/hmrOrigin";
 import { createHttpProxyMiddleware } from "../core/proxyHono";
 import type { Project } from "../core/types";
+import { readDevHtml } from "../plugins/HtmlPlugin";
 import { getOutputPath } from "../utils/cleanOutput";
 import { blockStdout, getPackPath } from "../utils/common";
 import { resolveRootPath } from "../utils/findRoot";
@@ -93,6 +100,80 @@ function isRuntimeResolvedPublicPath(publicPath: string | undefined): boolean {
   return publicPath === "runtime" || publicPath === "auto";
 }
 
+function serveDevFile(
+  options: Parameters<typeof serveStatic>[0],
+  lazyDynamicImports = false,
+): MiddlewareHandler {
+  const serve = serveStatic({
+    ...options,
+    onFound(file, context: Context) {
+      if (context.req.method === "HEAD") context.set("devFile", file);
+      return options?.onFound?.(file, context);
+    },
+  });
+  return async (context, next) => {
+    if (context.req.method !== "GET" || context.req.header("range"))
+      return serve(context, next);
+
+    const pathname = options?.path ?? tryDecodeURI(context.req.path);
+    if (
+      !pathname.endsWith("/") &&
+      path.posix.extname(pathname) &&
+      !/\.(?:html?|xhtml)$/i.test(pathname) &&
+      !(lazyDynamicImports && /\.(?:[cm]?js|css)$/i.test(pathname))
+    ) {
+      return serve(context, next);
+    }
+
+    // Reuse Hono's path validation, index resolution, and MIME handling without
+    // opening its size-capped GET stream. A sibling lazy activation can replace
+    // the manifest or HMR list between Hono's initial stat and the actual open.
+    // Older supported Hono versions export Context only as a type.
+    const RequestContext = context.constructor as typeof Context;
+    const head = new RequestContext(
+      new Request(context.req.url, { method: "HEAD" }),
+      {
+        env: context.env,
+        path: context.req.path,
+      },
+    );
+    const response = await serve(head, next);
+    const file = head.get("devFile");
+    if (!file || response?.status !== 200) return response;
+
+    const headers = new Headers(response.headers);
+    const mediaType = headers.get("content-type")?.split(";", 1)[0];
+    if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
+      const body = await readDevHtml(file);
+      headers.set("Content-Length", String(body.byteLength));
+      return context.body(body, { status: 200, headers });
+    }
+
+    // Stat and stream one open file so the response describes one generation.
+    const handle = await fs.promises.open(file, "r");
+    try {
+      const { size, mtime } = await handle.stat();
+      headers.set("Content-Length", String(size));
+      headers.set("Last-Modified", mtime.toUTCString());
+      const stream = Readable.toWeb(handle.createReadStream(), {
+        strategy: { highWaterMark: 1 },
+      });
+      return context.body(stream as ReadableStream, { status: 200, headers });
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  };
+}
+
+function workerMountPath(workerPublicPath: string | undefined): string {
+  if (!workerPublicPath) return "";
+  const origin = "http://localhost";
+  if (!URL.canParse(workerPublicPath, origin)) return "";
+  const { pathname } = new URL(workerPublicPath, origin);
+  return tryDecodeURI(pathname).replace(/\/+$/, "");
+}
+
 // --- Public types (match dev.ts for index switch) ---
 
 // The `.<hex>` suffix produced by `[contenthash]` filename templates. Turbopack's
@@ -147,10 +228,21 @@ export interface DevServerClientBuildContext {
   isRebuild: boolean;
 }
 
+export const devServerBuildPublicationVersion = 1;
+
+export interface DevServerBuildContext extends DevServerClientBuildContext {
+  /** Monotonically increasing publication number within this serve() session. */
+  revision: number;
+  /** Output directions invalidated in this batch, including previously unpublished changes. */
+  changedTargets: Array<"client" | "server">;
+  /** Aborted if the dev server closes before the callback settles. Stop publishing on abort. */
+  signal: AbortSignal;
+}
+
 export interface DevServerHandle {
   port: number;
   hostname: string;
-  /** Write current entrypoints and their HTML before an integration publishes its build. */
+  /** Write current entrypoints and their HTML. Closing during onBuild publication rejects with AbortError. */
   writeAllEntrypointsToDisk: Project["writeAllEntrypointsToDisk"];
   /** Close the HTTP server, HMR connections and project without exiting the process. */
   close(): Promise<void>;
@@ -165,6 +257,9 @@ export interface StartServerOptions {
   historyApiFallback?: boolean;
   /** Handle process signals and errors. Defaults to true; embedded servers can opt out. */
   handleSignals?: boolean;
+  /** Deliver asynchronous dev runtime failures to the embedding application.
+   * The host owns close(). Errors during initial compilation reject serve(). */
+  onFatalError?: (error: Error) => void;
   selfSignedCertificate?: SelfSignedCertificate;
   /**
    * Awaited after successful client output, stats and HTML writes, including
@@ -173,6 +268,8 @@ export interface StartServerOptions {
   onClientBuild?: (
     context: DevServerClientBuildContext,
   ) => void | Promise<void>;
+  /** Awaited after successful output, configured stats and HTML writes, before the next write. */
+  onBuild?: (context: DevServerBuildContext) => void | Promise<void>;
   /**
    * Called after the initial dev build has been written and the HTTP server is
    * listening. Integrations can await this instead of polling the internal
@@ -316,13 +413,13 @@ async function runDev(
   serverOptions?: StartServerOptions,
 ): Promise<DevServerHandle> {
   blockStdout();
-  process.title = "utoopack-dev-server";
+  if (!serverOptions?.onFatalError) process.title = "utoopack-dev-server";
 
   if (process.env.XCODE_PROFILE) {
     await xcodeProfilingReady();
   }
 
-  process.env.NODE_ENV = "development";
+  if (!serverOptions?.onFatalError) process.env.NODE_ENV = "development";
 
   const {
     bundleOptions,
@@ -331,11 +428,21 @@ async function runDev(
     serveOptsBase,
   } = await resolveDevConfig(options, projectPath, rootPath, serverOptions);
 
+  let failed = false;
+  const onFatalError =
+    serverOptions?.onFatalError &&
+    ((error: Error) => {
+      if (failed) return;
+      failed = true;
+      serverOptions.onFatalError?.(error);
+    });
   const hotReloader: HotReloaderInterface = await createHotReloader(
     bundleOptions,
     projectPathResolved,
     rootPathResolved,
     serverOptions?.onClientBuild,
+    serverOptions?.onBuild,
+    onFatalError,
   );
   let server: ReturnType<typeof honoServe> | undefined;
   let webSocket: ReturnType<typeof createNodeWebSocket> | undefined;
@@ -345,7 +452,7 @@ async function runDev(
   };
   const rejectionHandled = () => {};
   const onSignal = () => {
-    void handle.close().then(
+    void closeDevServer("process-exit").then(
       () => process.exit(0),
       (error) => {
         console.error(error);
@@ -353,9 +460,8 @@ async function runDev(
       },
     );
   };
-  const closeResources = async () => {
+  const closeResources = async (reason: HotReloaderCloseReason) => {
     process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
     process.off("rejectionHandled", rejectionHandled);
     process.off("uncaughtException", exception);
     process.off("unhandledRejection", exception);
@@ -399,7 +505,7 @@ async function runDev(
     const results = await Promise.allSettled([
       closeHttp,
       closeWebSocket,
-      hotReloader.close(),
+      hotReloader.close(reason),
     ]);
     const errors = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : [],
@@ -408,6 +514,14 @@ async function runDev(
       throw new AggregateError(errors, "Failed to close the dev server");
     }
   };
+  function closeDevServer(reason: HotReloaderCloseReason) {
+    // Keep handling forwarded signals until the pending cache flush finishes.
+    closePromise ??= closeResources(reason).finally(() => {
+      process.off("SIGTERM", onSignal);
+    });
+    return closePromise;
+  }
+
   const handle: DevServerHandle = {
     port: serveOptsBase.port,
     hostname: serveOptsBase.hostname,
@@ -418,8 +532,7 @@ async function runDev(
       return hotReloader.writeAllEntrypointsToDisk();
     },
     close() {
-      closePromise ??= closeResources();
-      return closePromise;
+      return closeDevServer("session");
     },
   };
 
@@ -433,6 +546,12 @@ async function runDev(
       publicPath && !isRuntimeResolvedPublicPath(publicPath)
         ? normalizedPublicPath(publicPath)
         : "";
+    const mountPaths = [
+      normalizedPrefix,
+      workerMountPath(options.config?.output?.workerPublicPath),
+    ]
+      .filter((prefix) => prefix.startsWith("/"))
+      .sort((a, b) => b.length - a.length);
 
     const app = new Hono();
     webSocket = createNodeWebSocket({ app });
@@ -442,18 +561,8 @@ async function runDev(
     // new content hash on activation; serve the browser's stable URL from there.
     const lazyChunkAliases = new Map<string, string>();
     const stripPublicPathPrefix = (reqPath: string): string => {
-      if (!normalizedPrefix) return reqPath;
-      // Absolute-URL publicPath: do not rewrite (match dev.ts).
-      if (
-        normalizedPrefix.startsWith("http://") ||
-        normalizedPrefix.startsWith("https://")
-      ) {
-        return reqPath;
-      }
-      if (pathHasPrefix(reqPath, normalizedPrefix)) {
-        return removePathPrefix(reqPath, normalizedPrefix);
-      }
-      return reqPath;
+      const prefix = mountPaths.find((mount) => pathHasPrefix(reqPath, mount));
+      return prefix ? removePathPrefix(reqPath, prefix) : reqPath;
     };
     const rewriteRequestPath = (reqPath: string): string => {
       // Aliases are keyed by the output-relative chunk path, i.e. after the
@@ -466,6 +575,20 @@ async function runDev(
     // HMR WebSocket route must be registered before "/*" so it is not handled by serveStatic
     app.get(
       HMR_PATH,
+      (c, next) => {
+        if (
+          c.req.header("upgrade")?.toLowerCase() === "websocket" &&
+          !isHmrOriginAllowed(c.req.header("origin"), c.req.header("host"), {
+            hostname: serveOptsBase.hostname,
+            secure: Boolean(serveOptsBase.serverOptions),
+            allowedHmrOrigins:
+              bundleOptions.config.devServer?.allowedHmrOrigins,
+          })
+        ) {
+          return c.body(null, 403);
+        }
+        return next();
+      },
       upgradeWebSocket((_c) => ({
         onOpen(_ev, ws) {
           hotReloader.registerClient(ws);
@@ -529,15 +652,15 @@ async function runDev(
     // GET handles HEAD automatically in Hono; serveStatic serves both
     app.get(
       "/*",
-      serveStatic({
-        root: distRoot,
-        rewriteRequestPath,
-      }),
+      serveDevFile(
+        { root: distRoot, rewriteRequestPath },
+        bundleOptions.config?.devServer?.lazyDynamicImports,
+      ),
     );
 
     // Framework integrations keep their own routing unless they explicitly opt in.
     if (serverOptions?.historyApiFallback === true) {
-      const serveIndex = serveStatic({ root: distRoot, path: "index.html" });
+      const serveIndex = serveDevFile({ root: distRoot, path: "index.html" });
       app.get("/*", (c, next) => {
         let pathname: string;
         try {
@@ -619,6 +742,13 @@ async function runDev(
       }
     }
 
+    if (onFatalError) {
+      httpServer.on("error", onFatalError);
+      httpServer.once("close", () => {
+        if (!closePromise)
+          onFatalError(new Error("Development listener closed unexpectedly"));
+      });
+    }
     await serverOptions?.onReady?.({
       port: serveOptsBase.port,
       hostname: serveOptsBase.hostname,

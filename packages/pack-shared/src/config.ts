@@ -125,6 +125,33 @@ export type TurbopackRuleConfigCollection =
 
 export interface ModuleOptions {
   rules?: Record<string, TurbopackRuleConfigCollection>;
+  /** Replace exact source modules in browser builds before parsing their implementation. */
+  references?: ModuleReferenceConfig[];
+}
+
+export type ModuleReferenceData =
+  | null
+  | boolean
+  | number
+  | string
+  | ModuleReferenceData[]
+  | { [key: string]: ModuleReferenceData };
+
+export interface ModuleReferenceConfig {
+  /** Exact project-relative path, or absolute path within the project. */
+  resource: string;
+  references: {
+    /** Local identity, shared by every export that refers to this id. */
+    id: string;
+    factory: {
+      /** Module specifier resolved from the replaced resource's directory. */
+      module: string;
+      export: string;
+    };
+    /** Browser-visible JSON passed unchanged to the factory. */
+    data: ModuleReferenceData;
+  }[];
+  exports: { name: string; reference: string }[];
 }
 
 /**
@@ -211,12 +238,21 @@ export type ProviderConfig = Record<string, string | [string, string]>;
 export interface DevServerConfig {
   /** Enable Hot Module Replacement. */
   hot?: boolean;
-  /** Register HMR chunk lists as dynamic chunks are loaded. */
+  /** Additional trusted HTTP(S) page origins for HMR, e.g. ["https://localhost:8000"]. */
+  allowedHmrOrigins?: string[];
+  /**
+   * Share client JavaScript across dynamic imports during development.
+   * May increase the size of the first route. Defaults to true.
+   */
+  shareAsyncChunks?: boolean;
+  /**
+   * Register HMR chunk lists as dynamic chunks load. Enabled by default
+   * with HMR when lazyDynamicImports is true.
+   */
   dynamicHmrChunkLists?: boolean;
   /**
    * Defer compiling the targets of client `import()` calls until the browser
-   * first requests them. Development only; pair with `dynamicHmrChunkLists`
-   * so lazily loaded modules keep receiving HMR updates.
+   * first requests them.
    */
   lazyDynamicImports?: boolean;
   /** Port to listen on. */
@@ -249,11 +285,27 @@ export type CssChunkingConfig =
       weightDistribution?: number;
     };
 
+interface SplitChunkConfig {
+  minChunkSize?: number;
+  maxChunkCountPerGroup?: number;
+  maxMergeChunkSize?: number;
+}
+
 export interface ConfigComplete {
   entry: EntryOptions[];
   mode?: "production" | "development";
   module?: ModuleOptions;
   resolve?: ResolveOptions;
+  /** Named filesystem roots that symlinked dependencies can resolve into. */
+  additionalRoots?: Record<
+    string,
+    {
+      /** Directory to make available. Relative paths resolve from the project path. */
+      path: string;
+      /** Skip this root if the directory does not exist. Defaults to false. */
+      ignoreIfMissing?: boolean;
+    }
+  >;
   /**
    * External dependencies for client and Node-target builds. Server entries and
    * Server Functions also use this map unless `server.externals` is provided.
@@ -277,6 +329,8 @@ export interface ConfigComplete {
     >;
     /** URL prefix for chunks/assets. Use "runtime" for globalThis.publicPath or "auto" for current-script inference. */
     publicPath?: string;
+    /** Static URL prefix for browser worker scripts and their chunks. Defaults to publicPath. An empty string uses the site root. */
+    workerPublicPath?: string;
     crossOriginLoading?: false | "anonymous" | "use-credentials";
     chunkLoadingGlobal?: string;
     entryRootExport?: string;
@@ -298,6 +352,8 @@ export interface ConfigComplete {
           keepFnames?: boolean;
         };
     minify?: boolean;
+    /** Minify each JS chunk item before grouping production browser chunks. Defaults to true when minification is enabled. */
+    minifyBeforeChunking?: boolean;
     /** Extract legal comments to `[file].LICENSE.txt` when minifying library output. */
     extractComments?: boolean;
     treeShaking?: boolean;
@@ -306,14 +362,22 @@ export interface ConfigComplete {
      * declare side effects. Defaults to `true`, matching Next.js.
      */
     inferModuleSideEffects?: boolean;
-    splitChunks?: Record<
-      "js" | "css",
-      {
-        minChunkSize?: number;
-        maxChunkCountPerGroup?: number;
-        maxMergeChunkSize?: number;
-      }
-    >;
+    /** Group literal dynamic imports by exact package specifier in browser applications. */
+    asyncGroups?: Record<string, string[]>;
+    /** Chunking options for production browser applications. */
+    splitChunks?: {
+      js?: SplitChunkConfig & {
+        /**
+         * Defaults to 400,000 estimated bytes when minifying before chunking,
+         * or 1,000,000 when sizing unminified modules.
+         * Zero disables the limit. Positive values are raised to at least three
+         * times minChunkSize. An indivisible module can exceed the limit.
+         */
+        maxChunkSize?: number;
+      };
+      css?: SplitChunkConfig;
+    };
+    /** Use "strict" to preserve per-entry stylesheet order and scope. The boolean false is unsupported. */
     cssChunking?: CssChunkingConfig;
     modularizeImports?: Record<
       string,
@@ -341,6 +405,14 @@ export interface ConfigComplete {
      * Defaults to `false`; ignored in development, Node.js, and library builds.
      */
     sharedRuntime?: boolean;
+    /**
+     * Merge initial JavaScript chunks used exclusively by one entry into its
+     * bootstrap in production browser applications. Chunks used by other
+     * entries, dynamic imports or workers stay separate. Works with shared and
+     * inline runtimes. The merged file can exceed `splitChunks.js.maxChunkSize`.
+     * Defaults to `false`. Ignored with `output.entryRootExport`.
+     */
+    mergeEntryChunks?: boolean;
     removeUnusedExports?: boolean;
     removeUnusedImports?: boolean;
     nestedAsyncChunking?: boolean;
@@ -414,9 +486,9 @@ export interface ConfigComplete {
    */
   turbopackMemoryEviction?: boolean | "auto" | "full";
   /**
-   * Runs the turbo-tasks reference-counting garbage collector so tasks that
-   * become unreachable are dropped from memory during long dev sessions.
-   * Defaults to the `TURBO_ENGINE_GC` environment variable (off).
+   * Collects unreachable TurboTasks work during persistent cache snapshots.
+   * Defaults to `true`. Set to `false` to disable it. GC during background
+   * snapshots requires memory eviction.
    */
   turbopackGc?: boolean;
   nodePolyfill?: boolean;

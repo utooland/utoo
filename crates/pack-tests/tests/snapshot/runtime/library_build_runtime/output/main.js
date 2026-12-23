@@ -488,7 +488,7 @@ contextPrototype.A = asyncLoader;
 // Add a simple runtime require so that environments without one can still pass
 // `typeof require` CommonJS checks so that exports are correctly registered.
 const runtimeRequire = // @ts-ignore
-typeof require === 'function' ? require : function require1() {
+typeof require === 'function' ? require : function require() {
     throw new Error('Unexpected use of runtime require');
 };
 contextPrototype.t = runtimeRequire;
@@ -517,7 +517,39 @@ contextPrototype.r = commonJsRequire;
 }
 /**
  * `require.context` and require/import expression runtime.
- */ function moduleContext(map) {
+ */ function moduleContextFactory(ids, mode = 0) {
+    const context = this;
+    const parentModule = this.m;
+    const map = {};
+    for(let i = 0; i < ids.length; i += 2){
+        const entry = ids[i + 1];
+        let id;
+        let module;
+        if (typeof entry === 'function') {
+            // A function is given for a module without an id to load it by: mostly a
+            // request that throws an error (e.g. one that can't be resolved), and also an
+            // external. As there is no id, `resolve` calls the function too, so that it
+            // throws the same error.
+            id = module = entry;
+        } else {
+            id = ()=>entry;
+            if (mode === 0) {
+                // inlined require implementation, which gives an ignored module empty exports
+                module = ()=>entry === undefined ? {} : getOrInstantiateModuleFromParent(entry, parentModule).exports;
+            } else if (entry === undefined) {
+                module = ()=>Promise.resolve({});
+            } else if (mode === 1) {
+                // Like `import()`, the module is evaluated asynchronously.
+                module = ()=>Promise.resolve().then(()=>esmImport.call(context, entry));
+            } else {
+                module = ()=>asyncLoader.call(context, entry);
+            }
+        }
+        map[ids[i]] = {
+            id,
+            module
+        };
+    }
     function moduleContext(id) {
         id = parseRequest(id);
         if (hasOwnProperty.call(map, id)) {
@@ -544,7 +576,7 @@ contextPrototype.r = commonJsRequire;
     };
     return moduleContext;
 }
-contextPrototype.f = moduleContext;
+contextPrototype.f = moduleContextFactory;
 /**
  * Returns the path of a chunk defined by its data.
  */ function getChunkPath(chunkData) {
@@ -880,6 +912,8 @@ function registerChunk(registration) {
     return placeholderFileUrl(decodeURIComponent(modulePath ?? ""), root);
 }
 contextPrototype.F = resolveFileUrl;
+// Library asset URLs already include the configured public path and need no suffix.
+contextPrototype.q = exportValue;
 const loadedScripts = new Map();
 /**
  * Load an external script by creating a <script> tag.
@@ -948,17 +982,30 @@ if (typeof exports === 'object' && typeof module === 'object') {
 "[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript)", ((__turbopack_context__) => {
 "use strict";
 
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript) <locals>");
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$icon$2e$svg__$28$static__in__ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime/input/icon.svg (static in ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime/input/meta space % 中文.mjs [library-client] (ecmascript)");
 __turbopack_context__.S([
-    "[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript) <locals>",
-    "entryEnv,j,entryUrl,K,readEntryUrl,P",
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "answer,r,dependencyEnv,N,dependencyUrl,n",
     0,
-    "[project]/runtime/library_build_runtime/input/meta space % 中文.mjs [library-client] (ecmascript)",
-    "answer,r,dependencyEnv,N,dependencyUrl,n,readDependencyUrl,W"
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "entryEnv,j,entryUrl,K",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$icon$2e$svg__$28$static__in__ecmascript$29$__,
+    "icon,default",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$meta__space__$25$__$_4e2d$$_6587$$2e$mjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    "readDependencyUrl,W",
+    0,
+    __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+    "readEntryUrl,P"
 ]);
 }),
 "[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript) <locals>", ((__turbopack_context__) => {
 "use strict";
 
+var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime$2f$input$2f$icon$2e$svg__$28$static__in__ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime/input/icon.svg (static in ecmascript)");
 var __TURBOPACK__import$2e$meta__ = {
     get url () {
         return __turbopack_context__.F("input/index.js");
@@ -971,7 +1018,9 @@ var __TURBOPACK__import$2e$meta__ = {
         SSR: false
     }
 };
+;
 console.log('Hello, world!');
+;
 ;
 const meta = __TURBOPACK__import$2e$meta__;
 const entryUrl = meta.url;
@@ -980,15 +1029,15 @@ function readEntryUrl() {
     return meta.url;
 }
 __turbopack_context__.s([
-    "j",
-    0,
-    entryEnv,
     "K",
     0,
     entryUrl,
     "P",
     0,
-    readEntryUrl
+    readEntryUrl,
+    "j",
+    0,
+    entryEnv
 ]);
 }),
 "[project]/runtime/library_build_runtime/input/meta space % 中文.mjs [library-client] (ecmascript)", ((__turbopack_context__) => {
@@ -1014,20 +1063,23 @@ function readDependencyUrl() {
     return meta.url;
 }
 __turbopack_context__.s([
-    "r",
-    0,
-    answer,
     "N",
     0,
     dependencyEnv,
+    "W",
+    0,
+    readDependencyUrl,
     "n",
     0,
     dependencyUrl,
-    "W",
+    "r",
     0,
-    readDependencyUrl
+    answer
 ]);
 }),
+"[project]/runtime/library_build_runtime/input/icon.svg (static in ecmascript)", ((__turbopack_context__) => {
+
+__turbopack_context__.q("/static/icon.12f86be3.svg");}),
 ],
 ["main.js", {"otherChunks":[],"runtimeModuleIds":["[project]/runtime/library_build_runtime/input/index.js [library-client] (ecmascript)"]}],
 ]);

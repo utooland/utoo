@@ -24,7 +24,9 @@ import { resolveRootPath } from "../utils/findRoot";
 import { normalizePath } from "../utils/normalizePath";
 import { DiagnosticSources } from "./diagnosticSources";
 import { runLoaderWorkerPool } from "./loaderWorkerPool";
+import { moduleReferencesVersion } from "./moduleReferences";
 import {
+  AnalyzeData,
   Endpoint,
   Project,
   ProjectOptions,
@@ -208,6 +210,11 @@ export async function serializeConfig(
   config: ConfigComplete,
   isDev: boolean,
 ): Promise<string> {
+  if (config.module?.references?.length && moduleReferencesVersion !== 1) {
+    throw new Error(
+      "The loaded Utoopack native binary does not support module.references version 1.",
+    );
+  }
   const configSerializable = {
     ...config,
     styles: normalizeStyles(config.styles, isDev),
@@ -567,6 +574,19 @@ export function projectFactory(endpointWatchOptions?: {
       return await withErrorCause(() =>
         binding.projectActivateLazyChunk(this._nativeProject, chunkPath),
       );
+    }
+
+    async writeAnalyzeData(
+      outputPath: string,
+    ): Promise<TurbopackResult<AnalyzeData>> {
+      return await withErrorCause(async () => {
+        const result = await binding.projectWriteAnalyzeData(
+          this._nativeProject,
+          normalizePath(resolve(outputPath)),
+        );
+        diagnosticSources.get(this)!.intern(result);
+        return result;
+      });
     }
 
     entrypointsSubscribe() {

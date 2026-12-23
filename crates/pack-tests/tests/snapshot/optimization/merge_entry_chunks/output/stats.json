@@ -1,0 +1,244 @@
+{
+  "entrypoints": {
+    "a": {
+      "name": "a",
+      "chunks": [
+        "1be6nd5wgvs81.js",
+        "3kvejcs5plmhl.js",
+        "a.js",
+        "turbopack-1rsxa6-c3_s6x.js"
+      ],
+      "assets": [
+        {
+          "name": "1be6nd5wgvs81.js"
+        },
+        {
+          "name": "3kvejcs5plmhl.js"
+        },
+        {
+          "name": "a.js"
+        },
+        {
+          "name": "turbopack-1rsxa6-c3_s6x.js"
+        }
+      ]
+    },
+    "b": {
+      "name": "b",
+      "chunks": [
+        "1be6nd5wgvs81.js",
+        "b.js",
+        "turbopack-1rsxa6-c3_s6x.js"
+      ],
+      "assets": [
+        {
+          "name": "1be6nd5wgvs81.js"
+        },
+        {
+          "name": "b.js"
+        },
+        {
+          "name": "turbopack-1rsxa6-c3_s6x.js"
+        }
+      ]
+    }
+  },
+  "chunks": [
+    {
+      "rendered": false,
+      "initial": false,
+      "entry": false,
+      "recorded": false,
+      "id": "1be6nd5wgvs81.js",
+      "size": 158,
+      "hash": "",
+      "files": [
+        "1be6nd5wgvs81.js"
+      ]
+    },
+    {
+      "rendered": false,
+      "initial": false,
+      "entry": false,
+      "recorded": false,
+      "id": "1m0mia1p4bqt_.js",
+      "size": 179,
+      "hash": "",
+      "files": [
+        "1m0mia1p4bqt_.js"
+      ]
+    },
+    {
+      "rendered": false,
+      "initial": false,
+      "entry": false,
+      "recorded": false,
+      "id": "3kvejcs5plmhl.js",
+      "size": 156,
+      "hash": "",
+      "files": [
+        "3kvejcs5plmhl.js"
+      ]
+    },
+    {
+      "rendered": false,
+      "initial": false,
+      "entry": false,
+      "recorded": false,
+      "id": "a.js",
+      "size": 397,
+      "hash": "",
+      "files": [
+        "a.js"
+      ]
+    },
+    {
+      "rendered": false,
+      "initial": false,
+      "entry": false,
+      "recorded": false,
+      "id": "b.js",
+      "size": 607,
+      "hash": "",
+      "files": [
+        "b.js"
+      ]
+    },
+    {
+      "rendered": false,
+      "initial": false,
+      "entry": false,
+      "recorded": false,
+      "id": "turbopack-1rsxa6-c3_s6x.js",
+      "size": 12491,
+      "hash": "",
+      "files": [
+        "turbopack-1rsxa6-c3_s6x.js"
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "type": "asset",
+      "name": "1be6nd5wgvs81.js",
+      "info": {},
+      "size": 158,
+      "emitted": false,
+      "comparedForEmit": false,
+      "cached": false,
+      "chunks": [
+        "1be6nd5wgvs81.js"
+      ]
+    },
+    {
+      "type": "asset",
+      "name": "1m0mia1p4bqt_.js",
+      "info": {},
+      "size": 179,
+      "emitted": false,
+      "comparedForEmit": false,
+      "cached": false,
+      "chunks": [
+        "1m0mia1p4bqt_.js"
+      ]
+    },
+    {
+      "type": "asset",
+      "name": "3kvejcs5plmhl.js",
+      "info": {},
+      "size": 156,
+      "emitted": false,
+      "comparedForEmit": false,
+      "cached": false,
+      "chunks": [
+        "3kvejcs5plmhl.js"
+      ]
+    },
+    {
+      "type": "asset",
+      "name": "a.js",
+      "info": {},
+      "size": 397,
+      "emitted": false,
+      "comparedForEmit": false,
+      "cached": false,
+      "chunks": [
+        "a.js"
+      ]
+    },
+    {
+      "type": "asset",
+      "name": "b.js",
+      "info": {},
+      "size": 607,
+      "emitted": false,
+      "comparedForEmit": false,
+      "cached": false,
+      "chunks": [
+        "b.js"
+      ]
+    },
+    {
+      "type": "asset",
+      "name": "turbopack-1rsxa6-c3_s6x.js",
+      "info": {},
+      "size": 12491,
+      "emitted": false,
+      "comparedForEmit": false,
+      "cached": false,
+      "chunks": [
+        "turbopack-1rsxa6-c3_s6x.js"
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "name": "optimization/merge_entry_chunks/input/mixed.js",
+      "id": 48,
+      "chunks": [
+        "3kvejcs5plmhl.js"
+      ],
+      "size": 114
+    },
+    {
+      "name": "optimization/merge_entry_chunks/input/a.js",
+      "id": 178,
+      "chunks": [
+        "a.js"
+      ],
+      "size": 343
+    },
+    {
+      "name": "optimization/merge_entry_chunks/input/lazy.js",
+      "id": 296,
+      "chunks": [
+        "b.js"
+      ],
+      "size": 254
+    },
+    {
+      "name": "optimization/merge_entry_chunks/input/b.js",
+      "id": 857,
+      "chunks": [
+        "b.js"
+      ],
+      "size": 273
+    },
+    {
+      "name": "optimization/merge_entry_chunks/input/shared.js",
+      "id": 877,
+      "chunks": [
+        "1be6nd5wgvs81.js"
+      ],
+      "size": 117
+    },
+    {
+      "name": "optimization/merge_entry_chunks/input/lazy.js",
+      "id": 964,
+      "chunks": [
+        "1m0mia1p4bqt_.js"
+      ],
+      "size": 234
+    }
+  ]
+}

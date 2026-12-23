@@ -1,6 +1,6 @@
 use anyhow::Result;
 use turbo_rcstr::rcstr;
-use turbo_tasks::{ResolvedVc, Vc, fxindexmap};
+use turbo_tasks::{ResolvedVc, Vc};
 use turbopack::{ModuleAssetContext, module_options::CustomModuleType};
 use turbopack_core::{
     context::AssetContext, module::Module, reference_type::ReferenceType, source::Source,
@@ -27,9 +27,9 @@ impl StaticWasmModuleType {
         Ok(module_asset_context
             .process(
                 Vc::upcast(StaticWasmFileSource { wasm: source }.cell()),
-                ReferenceType::Internal(ResolvedVc::cell(fxindexmap!(
-                    rcstr!("WASM") => ResolvedVc::upcast(static_asset)
-                ))),
+                ReferenceType::Internal(ResolvedVc::cell(
+                    [(rcstr!("WASM"), ResolvedVc::upcast(static_asset))].into(),
+                )),
             )
             .module())
     }

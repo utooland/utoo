@@ -40,6 +40,19 @@ pub mod pack_api;
 pub mod util;
 pub mod worker_pool;
 
+/// Embedding capability for dev sessions that release native subscriptions on close.
+#[napi]
+pub fn get_dev_session_close_version() -> u32 {
+    1
+}
+
+/// Capability of the loaded native binary, used by framework integrations to
+/// reject unsupported module replacement instead of compiling original sources.
+#[napi]
+pub fn get_module_references_version() -> u32 {
+    1
+}
+
 #[cfg(not(any(feature = "__internal_dhat-heap", feature = "__internal_dhat-ad-hoc")))]
 #[global_allocator]
 static ALLOC: turbo_tasks_malloc::TurboMalloc = turbo_tasks_malloc::TurboMalloc;
@@ -58,12 +71,22 @@ fn init() {
     };
 
     use tokio::runtime::Builder;
-    use turbo_tasks::{panic_hooks::handle_panic, parallel::available_parallelism};
+    use turbo_tasks::{
+        PersistentCacheUnreadablePanic, panic_hooks::handle_panic, parallel::available_parallelism,
+    };
     use turbo_tasks_malloc::TurboMalloc;
 
     let prev_hook = take_hook();
     set_hook(Box::new(move |info| {
         handle_panic(info);
+        // Turbo-tasks may abort as soon as the panic unwinds.
+        if let Some(panic) = info
+            .payload()
+            .downcast_ref::<PersistentCacheUnreadablePanic>()
+        {
+            eprintln!("{}", panic.message);
+            return;
+        }
         prev_hook(info);
     }));
 

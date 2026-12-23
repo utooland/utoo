@@ -106,7 +106,7 @@ const config = {
     new NodeProtocolUrlPlugin(),
     new webpack.ProvidePlugin({
       process: stdLibBrowser.process,
-      Buffer: stdLibBrowser.buffer,
+      Buffer: [stdLibBrowser.buffer, 'Buffer'],
     }),
   ],
   optimization: {

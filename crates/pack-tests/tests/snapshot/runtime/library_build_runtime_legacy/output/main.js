@@ -161,7 +161,7 @@ function _type_of(obj) {
     /**
  * Describes why a module was instantiated.
  * Shared between browser and Node.js runtimes.
- */ var SourceType = function(SourceType) {
+ */ var SourceType = /*#__PURE__*/ function(SourceType) {
         /**
    * The module was instantiated because it was included in an evaluated chunk's
    * runtime.
@@ -709,7 +709,7 @@ function _type_of(obj) {
     contextPrototype.A = asyncLoader;
     // Add a simple runtime require so that environments without one can still pass
     // `typeof require` CommonJS checks so that exports are correctly registered.
-    var runtimeRequire = typeof require === 'function' ? require : function require1() {
+    var runtimeRequire = typeof require === 'function' ? require : function require() {
         throw new Error('Unexpected use of runtime require');
     };
     contextPrototype.t = runtimeRequire;
@@ -738,7 +738,53 @@ function _type_of(obj) {
     }
     /**
  * `require.context` and require/import expression runtime.
- */ function moduleContext(map) {
+ */ function moduleContextFactory(ids) {
+        var _loop = function(i) {
+            var entry = ids[i + 1];
+            var id = void 0;
+            var _$module = void 0;
+            if (typeof entry === 'function') {
+                // A function is given for a module without an id to load it by: mostly a
+                // request that throws an error (e.g. one that can't be resolved), and also an
+                // external. As there is no id, `resolve` calls the function too, so that it
+                // throws the same error.
+                id = _$module = entry;
+            } else {
+                id = function id() {
+                    return entry;
+                };
+                if (mode === 0) {
+                    // inlined require implementation, which gives an ignored module empty exports
+                    _$module = function module() {
+                        return entry === undefined ? {} : getOrInstantiateModuleFromParent(entry, parentModule).exports;
+                    };
+                } else if (entry === undefined) {
+                    _$module = function module() {
+                        return Promise.resolve({});
+                    };
+                } else if (mode === 1) {
+                    // Like `import()`, the module is evaluated asynchronously.
+                    _$module = function module() {
+                        return Promise.resolve().then(function() {
+                            return esmImport.call(context, entry);
+                        });
+                    };
+                } else {
+                    _$module = function module() {
+                        return asyncLoader.call(context, entry);
+                    };
+                }
+            }
+            map[ids[i]] = {
+                id: id,
+                module: _$module
+            };
+        };
+        var mode = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : 0;
+        var context = this;
+        var parentModule = this.m;
+        var map = {};
+        for(var i = 0; i < ids.length; i += 2)_loop(i);
         function moduleContext(id) {
             id = parseRequest(id);
             if (hasOwnProperty.call(map, id)) {
@@ -780,7 +826,7 @@ function _type_of(obj) {
         };
         return moduleContext;
     }
-    contextPrototype.f = moduleContext;
+    contextPrototype.f = moduleContextFactory;
     /**
  * Returns the path of a chunk defined by its data.
  */ function getChunkPath(chunkData) {
@@ -1266,6 +1312,8 @@ function _type_of(obj) {
         return placeholderFileUrl(decodeURIComponent(modulePath !== null && modulePath !== void 0 ? modulePath : ""), root);
     }
     contextPrototype.F = resolveFileUrl;
+    // Library asset URLs already include the configured public path and need no suffix.
+    contextPrototype.q = exportValue;
     var loadedScripts = new Map();
     /**
  * Load an external script by creating a <script> tag.
@@ -1364,15 +1412,18 @@ function _type_of(obj) {
         "[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript)",
         function(__turbopack_context__) {
             "use strict";
+            var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript) <locals>");
+            var __TURBOPACK__imported__module__$5b$externals$5d2f$ExternalValue__$5b$external$5d$__$28$ExternalValue$2c$__global$29$__ = __turbopack_context__.i("[externals]/ExternalValue [external] (ExternalValue, global)");
+            var __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$asset$2e$svg__$28$static__in__ecmascript$29$__ = __turbopack_context__.i("[project]/runtime/library_build_runtime_legacy/input/asset.svg (static in ecmascript)");
             __turbopack_context__.S([
-                "[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript) <locals>",
-                "flag,V,globals,U,last,z,load,_,localGlobal,e,read,x",
+                __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$asset$2e$svg__$28$static__in__ecmascript$29$__,
+                "asset,default",
                 0,
-                "[externals]/ExternalValue [external] (ExternalValue, global)",
+                __TURBOPACK__imported__module__$5b$externals$5d2f$ExternalValue__$5b$external$5d$__$28$ExternalValue$2c$__global$29$__,
                 "external,default",
                 0,
-                "[project]/runtime/library_build_runtime_legacy/input/asset.svg (static in ecmascript)",
-                "asset,default"
+                __TURBOPACK__imported__module__$5b$project$5d2f$runtime$2f$library_build_runtime_legacy$2f$input$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__$3c$locals$3e$__,
+                "flag,V,globals,U,last,z,load,_,localGlobal,e,read,x"
             ]);
         },
         "[project]/runtime/library_build_runtime_legacy/input/index.js [library-client] (ecmascript) <locals>",
@@ -1420,15 +1471,12 @@ function _type_of(obj) {
                 };
             }
             __turbopack_context__.s([
-                "V",
-                0,
-                flag,
                 "U",
                 0,
                 globals,
-                "z",
+                "V",
                 0,
-                last,
+                flag,
                 "_",
                 0,
                 load,
@@ -1437,7 +1485,10 @@ function _type_of(obj) {
                 localGlobal,
                 "x",
                 0,
-                read
+                read,
+                "z",
+                0,
+                last
             ]);
         },
         "[project]/runtime/library_build_runtime_legacy/input/lazy.js [library-client] (ecmascript)",

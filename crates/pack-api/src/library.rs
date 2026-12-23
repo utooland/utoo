@@ -143,6 +143,15 @@ impl LibraryEndpoint {
         Ok(ModuleAssetContext::new(
             // FIXME:
             TransitionOptions {
+                transition_rules: if matches!(platform, Platform::Web) {
+                    pack_core::module_reference::rules(
+                        project.project_path().owned().await?,
+                        project.config(),
+                    )
+                    .await?
+                } else {
+                    Vec::new()
+                },
                 ..Default::default()
             }
             .cell(),
@@ -244,7 +253,7 @@ impl LibraryEndpoint {
         let asset_context = origin.asset_context();
         let origin_path = origin.origin_path();
 
-        let ty = ReferenceType::Entry(EntryReferenceSubType::Undefined);
+        let ty = ReferenceType::Entry(EntryReferenceSubType::default());
 
         Ok(Vc::cell(
             asset_context

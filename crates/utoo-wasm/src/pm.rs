@@ -13,6 +13,7 @@ use parking_lot::RwLock;
 use std::{path::Path, sync::Arc};
 use wasm_bindgen::JsCast;
 
+use crate::fs::bump_fs_mutation_version;
 use crate::tokio_runtime::{runtime, TOKIO_RUNTIME};
 
 /// Global OpfsProject instance, initialised the first time `Project::init` is called.
@@ -72,11 +73,16 @@ pub async fn gzip(files: wasm_bindgen::JsValue) -> Result<Vec<u8>> {
 }
 
 /// Generate package-lock.json by resolving dependencies
-pub async fn deps(registry: Option<&str>, concurrency: Option<usize>) -> Result<String> {
+pub async fn deps(
+    registry: Option<&str>,
+    concurrency: Option<usize>,
+    package_json: Option<&str>,
+) -> Result<String> {
     let cwd = with_project(|p| p.cwd().to_path_buf());
 
     let package_lock =
-        crate::deps::build_deps_from_file(Path::new(&cwd), registry, concurrency).await?;
+        crate::deps::build_deps_from_file(Path::new(&cwd), registry, concurrency, package_json)
+            .await?;
 
     serde_json::to_string_pretty(&package_lock)
         .map_err(|e| anyhow!("Failed to serialize package lock: {}", e))
@@ -105,6 +111,8 @@ pub async fn install(
         .install(&lock, &opts)
         .await
         .map_err(|e| anyhow!("{}", e))?;
+
+    bump_fs_mutation_version();
 
     Ok(())
 }

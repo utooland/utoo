@@ -40,9 +40,9 @@ pub fn get_jsx_import_preserver_rule(classic_runtime: bool) -> ModuleRule {
     ModuleRule::new(
         condition,
         vec![ModuleRuleEffect::ExtendEcmascriptTransforms {
-            preprocess: ResolvedVc::cell(vec![preserve]),
-            main: ResolvedVc::cell(vec![]),
-            postprocess: ResolvedVc::cell(vec![cleanup]),
+            preprocess: ResolvedVc::cell(vec![preserve].into_boxed_slice()),
+            main: ResolvedVc::cell(Box::default()),
+            postprocess: ResolvedVc::cell(vec![cleanup].into_boxed_slice()),
         }],
     )
 }

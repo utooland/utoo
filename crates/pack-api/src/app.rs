@@ -1,9 +1,13 @@
-use anyhow::{Result, bail};
+mod entry_chunks;
+
+use anyhow::{Context, Result, bail};
+use bincode::{Decode, Encode};
 use pack_core::client::context::{
     get_client_module_options_context, get_client_resolve_options_context,
     get_client_runtime_entries,
 };
 use pack_core::config::{Platform, ServerEntry};
+use pack_core::mode::Mode;
 use pack_core::server_reference::server_reference_module::ServerReferenceModule;
 use pack_core::server_reference::server_reference_transition::ServerReferenceTransition;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -14,7 +18,9 @@ use pack_core::server::contexts::{
 use pack_core::util::convert_to_project_relative;
 use tracing::Instrument;
 use turbo_rcstr::{RcStr, rcstr};
-use turbo_tasks::{Completion, JoinIterExt, ResolvedVc, TryJoinIterExt, ValueToString, Vc};
+use turbo_tasks::{
+    Completion, JoinIterExt, NonLocalValue, ResolvedVc, TryJoinIterExt, ValueToString, Vc,
+};
 use turbopack::{
     ModuleAssetContext, module_options::ModuleOptionsContext, transition::TransitionOptions,
 };
@@ -150,6 +156,15 @@ impl AppProject {
 
         let transition_options = TransitionOptions {
             named_transitions,
+            transition_rules: if matches!(&*project.platform().await?, Platform::Web) {
+                pack_core::module_reference::rules(
+                    project.project_path().owned().await?,
+                    project.config(),
+                )
+                .await?
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         }
         .cell();
@@ -298,7 +313,7 @@ impl AppEntrypoint {
         let asset_context = origin.asset_context();
         let origin_path = origin.origin_path();
 
-        let ty = ReferenceType::Entry(EntryReferenceSubType::Undefined);
+        let ty = ReferenceType::Entry(EntryReferenceSubType::default());
 
         Ok(Vc::cell(
             asset_context
@@ -453,10 +468,21 @@ impl AppEntrypoint {
                     .assets
             }
             Platform::Web => {
-                *self
+                let assets = *self
                     .client_chunk_group(asset_context, runtime_entries)
                     .await?
-                    .assets
+                    .assets;
+                let project = self.project();
+                let config = project.config();
+                if config.optimization().await?.merge_entry_chunks == Some(true)
+                    && matches!(*project.mode().await?, Mode::Production)
+                    && config.entry_root_export().await?.is_none()
+                    && let Some(app) = *project.app_project().await?
+                {
+                    entry_chunks::merge_entry_chunks(*app, assets)
+                } else {
+                    assets
+                }
             }
         };
         Ok(chunk_group_assets)
@@ -626,13 +652,36 @@ impl Endpoint for AppEndpoint {
     }
 }
 
-/// Server function build support
+#[derive(Clone, Debug, PartialEq, Eq, NonLocalValue, Encode, Decode)]
+pub(crate) struct ServerBuildEntry {
+    pub name: RcStr,
+    pub modules: Vec<ResolvedVc<Box<dyn Module>>>,
+    pub assets: ResolvedVc<OutputAssets>,
+}
+
+#[turbo_tasks::value]
+pub(crate) struct ServerBuild {
+    pub graph: Option<ResolvedVc<ModuleGraph>>,
+    pub entries: Vec<ServerBuildEntry>,
+}
+
 #[turbo_tasks::value_impl]
 impl AppProject {
-    /// Discovers `ServerReferenceModule`s in the client module graph and builds
-    /// their inner server modules as Node.js chunks.
     #[turbo_tasks::function]
     async fn server_output_assets(self: Vc<Self>) -> Result<Vc<OutputAssets>> {
+        Ok(OutputAssets::concat(
+            self.server_build()
+                .await?
+                .entries
+                .iter()
+                .map(|entry| *entry.assets)
+                .collect(),
+        ))
+    }
+
+    /// Build each configured server entry and any server modules discovered through client references.
+    #[turbo_tasks::function]
+    pub(crate) async fn server_build(self: Vc<Self>) -> Result<Vc<ServerBuild>> {
         let this = self.await?;
         let project = *this.project;
         let entrypoints = self.resolved_entrypoints().await?.to_vec();
@@ -743,8 +792,10 @@ impl AppProject {
                 project.execution_context(),
                 project.pack_path().owned().await?,
             );
+            // Share the empty transition options with ServerReferenceTransition so
+            // imports reached from both paths resolve to the same server module.
             Some(Vc::upcast(ModuleAssetContext::new(
-                TransitionOptions::default().cell(),
+                Vc::default(),
                 server_compile_time_info,
                 server_module_options_context,
                 server_resolve_options_context,
@@ -773,14 +824,14 @@ impl AppProject {
                     false,
                 );
                 let origin = PlainResolveOrigin::new(
-                    server_asset_context.expect("server asset context is created for imports"),
+                    server_asset_context.context("missing module context for server entry")?,
                     project_path.join("_")?,
                 )
                 .await?;
                 let resolve_options = origin.resolve_options();
                 let asset_context = origin.asset_context();
                 let origin_path = origin.origin_path();
-                let ty = ReferenceType::Entry(EntryReferenceSubType::Undefined);
+                let ty = ReferenceType::Entry(EntryReferenceSubType::default());
                 let modules = asset_context
                     .resolve_asset(origin_path, entry_request, resolve_options, ty)
                     .await?
@@ -802,7 +853,11 @@ impl AppProject {
         }
 
         if build_entries.is_empty() {
-            return Ok(OutputAssets::empty());
+            return Ok(ServerBuild {
+                graph: None,
+                entries: vec![],
+            }
+            .cell());
         }
 
         // Build one graph for all server entries so shared modules can be identified across
@@ -920,44 +975,46 @@ impl AppProject {
             }
         }
 
-        let output_assets = build_entries
+        let entries = build_entries
             .iter()
             .enumerate()
-            .map(
-                |(entry_index, (name, evaluatable_assets, preserve_entry_name))| {
-                    let project_path = project_path.clone();
-                    let shared_assets =
-                        OutputAssets::concat(shared_assets_by_entry[entry_index].clone());
-                    async move {
-                        let modules = evaluatable_assets
-                            .iter()
-                            .map(|entry| ResolvedVc::upcast(*entry))
-                            .collect();
-                        let chunk_query = if *preserve_entry_name {
-                            format!("?name={name}&preserveEntryName=1")
-                        } else {
-                            format!("?name={name}")
-                        };
-                        let ident =
-                            AssetIdent::from_path(project_path.join(&format!("{name}.js"))?)
-                                .with_query(chunk_query.into())
-                                .into_vc();
-                        let chunk_group_result = server_chunking_context
-                            .evaluated_chunk_group(
-                                ident,
-                                ChunkGroupKey::Entry(modules),
-                                server_module_graph,
-                                shared_assets,
-                                entry_availability,
-                            )
-                            .await?;
-                        Ok(*chunk_group_result.assets)
-                    }
-                },
-            )
+            .map(|(entry_index, (name, _, preserve_entry_name))| {
+                let project_path = project_path.clone();
+                let modules = &entry_modules[entry_index];
+                let shared_assets =
+                    OutputAssets::concat(shared_assets_by_entry[entry_index].clone());
+                async move {
+                    let chunk_query = if *preserve_entry_name {
+                        format!("?name={name}&preserveEntryName=1")
+                    } else {
+                        format!("?name={name}")
+                    };
+                    let ident = AssetIdent::from_path(project_path.join(&format!("{name}.js"))?)
+                        .with_query(chunk_query.into())
+                        .into_vc();
+                    let chunk_group_result = server_chunking_context
+                        .evaluated_chunk_group(
+                            ident,
+                            ChunkGroupKey::Entry(modules.clone()),
+                            server_module_graph,
+                            shared_assets,
+                            entry_availability,
+                        )
+                        .await?;
+                    Ok(ServerBuildEntry {
+                        name: name.clone(),
+                        modules: modules.clone(),
+                        assets: chunk_group_result.assets,
+                    })
+                }
+            })
             .try_join()
             .await?;
 
-        Ok(OutputAssets::concat(output_assets))
+        Ok(ServerBuild {
+            graph: Some(server_module_graph.to_resolved().await?),
+            entries,
+        }
+        .cell())
     }
 }

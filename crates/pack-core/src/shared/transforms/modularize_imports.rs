@@ -7,7 +7,7 @@ use modularize_imports::{Config, PackageConfig, modularize_imports};
 use serde::{Deserialize, Serialize};
 use swc_core::ecma::ast::Program;
 use swc_core::ecma::transforms::typescript::{Config as TypescriptConfig, typescript};
-use turbo_tasks::{FxIndexMap, NonLocalValue, OperationValue, ResolvedVc};
+use turbo_tasks::{NonLocalValue, OperationValue, OrderedAutoMap, ResolvedVc};
 use turbopack::module_options::{ModuleRule, ModuleRuleEffect};
 use turbopack_ecmascript::{CustomTransformer, EcmascriptInputTransform, TransformContext};
 
@@ -64,7 +64,7 @@ pub enum Transform {
 
 /// Returns a rule which applies the Next.js modularize imports transform.
 pub fn get_modularize_imports_rule(
-    modularize_imports_config: &FxIndexMap<String, ModularizeImportPackageConfig>,
+    modularize_imports_config: &OrderedAutoMap<String, ModularizeImportPackageConfig>,
 ) -> ModuleRule {
     let transformer = EcmascriptInputTransform::Plugin(ResolvedVc::cell(Box::new(
         ModularizeImportsTransformer::new(modularize_imports_config),
@@ -72,9 +72,9 @@ pub fn get_modularize_imports_rule(
     ModuleRule::new(
         module_rule_match_js_no_url(false),
         vec![ModuleRuleEffect::ExtendEcmascriptTransforms {
-            preprocess: ResolvedVc::cell(vec![]),
-            main: ResolvedVc::cell(vec![]),
-            postprocess: ResolvedVc::cell(vec![transformer]),
+            preprocess: ResolvedVc::cell(Box::default()),
+            main: ResolvedVc::cell(Box::default()),
+            postprocess: ResolvedVc::cell(vec![transformer].into_boxed_slice()),
         }],
     )
 }
@@ -85,7 +85,7 @@ struct ModularizeImportsTransformer {
 }
 
 impl ModularizeImportsTransformer {
-    fn new(packages: &FxIndexMap<String, ModularizeImportPackageConfig>) -> Self {
+    fn new(packages: &OrderedAutoMap<String, ModularizeImportPackageConfig>) -> Self {
         Self {
             config: Config {
                 packages: packages

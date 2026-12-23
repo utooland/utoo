@@ -3,7 +3,7 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -25,6 +25,7 @@ use napi::{
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
 };
 use pack_api::{
+    analyze::write_analyze_data_with_issues_operation,
     endpoint::{Endpoint, EndpointOutputPaths, OptionEndpoint},
     entrypoint::{
         EntrypointsWithIssues, get_all_written_entrypoints_with_issues_operation,
@@ -32,7 +33,7 @@ use pack_api::{
     },
     hmr::{
         HmrIdentifiersWithIssues, HmrUpdateWithIssues, get_hmr_identifiers_with_issues_operation,
-        hmr_update_with_issues_operation,
+        hmr_subscription_state_operation, hmr_update_with_issues_operation,
     },
     operation::EntrypointsOperation,
     project::{
@@ -61,7 +62,7 @@ use turbo_unix_path::get_relative_path_to;
 use turbopack_core::{
     PROJECT_FILESYSTEM_NAME, SOURCE_URL_PROTOCOL,
     source_map::{SourceMap, Token},
-    version::{PartialUpdate, TotalUpdate, Update, Version},
+    version::{PartialUpdate, TotalUpdate, Update},
 };
 use turbopack_ecmascript_hmr_protocol::{ClientUpdateInstruction, ResourceIdentifier};
 use turbopack_trace_utils::{
@@ -187,8 +188,8 @@ pub struct NapiTurboEngineOptions {
     pub turbopack_memory_eviction: Option<MemoryEvictionMode>,
     /// Avoid large backend preallocations to reduce startup memory.
     pub small_preallocation: Option<bool>,
-    /// Run the turbo-tasks reference-counting garbage collector. Defaults to the
-    /// `TURBO_ENGINE_GC` environment variable.
+    /// Run the turbo-tasks reference-counting garbage collector. Defaults to true
+    /// when persistent caching is enabled.
     pub turbopack_gc: Option<bool>,
     /// Absolute directory for the persistent cache, lock file and traces.
     /// Defaults to `.turbopack` inside the project path.
@@ -369,6 +370,7 @@ pub struct ProjectInstance {
     pub turbopack_ctx: TurbopackContext,
     pub container: ResolvedVc<ProjectContainer>,
     pub exit_receiver: tokio::sync::Mutex<Option<ExitReceiver>>,
+    update_subscriptions: Mutex<Option<tokio::task::JoinSet<()>>>,
 }
 
 #[napi(ts_return_type = "Promise<{ __napiType: \"Project\" }>")]
@@ -559,6 +561,7 @@ pub fn project_new<'env>(
                     turbopack_ctx,
                     container,
                     exit_receiver: tokio::sync::Mutex::new(Some(exit_receiver)),
+                    update_subscriptions: Mutex::new(Some(tokio::task::JoinSet::new())),
                 },
                 100,
             ))
@@ -594,6 +597,10 @@ pub async fn project_on_exit(
 }
 
 async fn project_on_exit_internal(project: &ProjectInstance) {
+    let updates = project.update_subscriptions.lock().unwrap().take();
+    if let Some(mut updates) = updates {
+        updates.shutdown().await;
+    }
     let exit_receiver = project.exit_receiver.lock().await.take();
     exit_receiver
         .expect("`project.onExitSync` must only be called once")
@@ -601,11 +608,9 @@ async fn project_on_exit_internal(project: &ProjectInstance) {
         .await;
 }
 
-/// Runs `project_on_exit`, and then waits for turbo_tasks to gracefully shut down.
+/// Waits for TurboTasks to stop, then runs the project's exit handlers.
 ///
-/// This is used in builds where it's important that we completely persist turbo-tasks to disk, but
-/// it's skipped in the development server (`project_on_exit` is used instead with a short timeout),
-/// where we prioritize fast exit and user responsiveness over all else.
+/// Use this when disposing a project while its host process remains running.
 #[napi]
 pub async fn project_shutdown(
     #[napi(ts_arg_type = "{ __napiType: \"Project\" }")] project: &External<ProjectInstance>,
@@ -696,6 +701,57 @@ pub async fn project_activate_lazy_chunk(
         })
         .await
         .map_err(|error| napi::Error::from_reason(PrettyPrintError(&error.into()).to_string()))
+}
+
+#[napi(object)]
+pub struct NapiAnalyzeEntry {
+    pub name: String,
+    pub path: String,
+    #[napi(ts_type = "'client' | 'server'")]
+    pub environment: String,
+}
+
+#[napi(object)]
+pub struct NapiAnalyzeResult {
+    pub entries: Vec<NapiAnalyzeEntry>,
+}
+
+#[tracing::instrument(level = "info", name = "write bundle analysis", skip_all)]
+#[napi(ts_return_type = "Promise<TurbopackResult<NapiAnalyzeResult>>")]
+pub async fn project_write_analyze_data(
+    #[napi(ts_arg_type = "{ __napiType: \"Project\" }")] project: &External<ProjectInstance>,
+    #[napi(ts_arg_type = "string")] output_path: RcStr,
+) -> napi::Result<TurbopackResult<NapiAnalyzeResult>> {
+    let ctx = &project.turbopack_ctx;
+    let container = project.container;
+    let (entries, issues) = ctx
+        .turbo_tasks()
+        .run(async move {
+            let operation = write_analyze_data_with_issues_operation(container, output_path);
+            let result =
+                read_strongly_consistent_and_apply_effects(operation, |value| &value.effects)
+                    .await?;
+            Ok((result.entries.clone(), result.issues.clone()))
+        })
+        .await
+        .map_err(|error| napi::Error::from_reason(PrettyPrintError(&error.into()).to_string()))?;
+
+    Ok(TurbopackResult {
+        result: NapiAnalyzeResult {
+            entries: entries
+                .into_iter()
+                .map(|entry| NapiAnalyzeEntry {
+                    name: entry.name.into_owned(),
+                    path: entry.path.into_owned(),
+                    environment: entry.environment.as_str().to_owned(),
+                })
+                .collect(),
+        },
+        issues: issues
+            .iter()
+            .map(|issue| NapiIssue::from(&**issue))
+            .collect(),
+    })
 }
 
 #[tracing::instrument(level = "info", name = "write all entrypoints to disk", skip_all)]
@@ -819,43 +875,32 @@ pub fn project_hmr_events(
 ) -> napi::Result<External<RootTask>> {
     let turbopack_ctx = project.turbopack_ctx.clone();
     let project = project.container;
-    let session = TransientInstance::new(());
     let check_expected_version = Arc::new(AtomicBool::new(expected_version.is_some()));
-    let check_expected_version_after_emit = check_expected_version.clone();
+    let session = TransientInstance::new(expected_version);
     subscribe(
         turbopack_ctx,
         &env,
         &func,
         {
             let outer_identifier = identifier.clone();
-            let session = session.clone();
-            let expected_version = expected_version.clone();
-            let check_expected_version = check_expected_version.clone();
             move || {
                 let identifier: RcStr = outer_identifier.clone();
                 let session = session.clone();
-                let expected_version = expected_version.clone();
                 let check_expected_version = check_expected_version.clone();
                 async move {
-                    let project = project.project().to_resolved().await?;
-                    let state = project
-                        .hmr_version_state(identifier.clone(), session)
-                        .to_resolved()
-                        .await?;
                     let should_check_expected_version =
                         check_expected_version.load(Ordering::Acquire);
-                    let version_mismatch = if should_check_expected_version {
-                        if let Some(expected_version) = expected_version {
-                            state.get().id().owned().await? != expected_version
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    };
-
+                    let subscription = hmr_subscription_state_operation(
+                        project,
+                        identifier.clone(),
+                        session,
+                        should_check_expected_version,
+                    )
+                    .read_strongly_consistent()
+                    .await?;
+                    let state = subscription.state;
                     let update_op =
-                        hmr_update_with_issues_operation(project, identifier.clone(), state);
+                        hmr_update_with_issues_operation(subscription.project, identifier, state);
                     let update =
                         read_strongly_consistent_and_apply_effects(update_op, |v| &v.effects)
                             .await?;
@@ -864,6 +909,9 @@ pub fn project_hmr_events(
                         issues,
                         effects: _,
                     } = &*update;
+                    // Advancing the baseline can immediately re-run this task,
+                    // before the JS callback receives the initial catch-up.
+                    check_expected_version.store(false, Ordering::Release);
                     match &**update {
                         Update::Missing | Update::None => {}
                         Update::Total(TotalUpdate { to }) => {
@@ -874,16 +922,15 @@ pub fn project_hmr_events(
                         }
                     }
                     Ok((
-                        Some(update.clone()),
+                        update.clone(),
                         issues.clone(),
-                        version_mismatch,
-                        should_check_expected_version,
+                        subscription.version_mismatch,
                     ))
                 }
             }
         },
         move |ctx| {
-            let (update, issues, version_mismatch, should_check_expected_version) = ctx.value;
+            let (update, issues, version_mismatch) = ctx.value;
 
             let napi_issues = issues
                 .iter()
@@ -898,28 +945,20 @@ pub fn project_hmr_events(
                 path: identifier.clone(),
                 headers: None,
             };
-            let update = match update.as_deref() {
-                _ if version_mismatch => {
-                    ClientUpdateInstruction::restart(&identifier, &update_issues)
-                }
-                None | Some(Update::Missing) | Some(Update::Total(_)) => {
-                    ClientUpdateInstruction::restart(&identifier, &update_issues)
-                }
-                Some(Update::Partial(update)) => ClientUpdateInstruction::partial(
+            let update = match &*update {
+                Update::Partial(update) if !version_mismatch => ClientUpdateInstruction::partial(
                     &identifier,
                     &update.instruction,
                     &update_issues,
                 ),
-                Some(Update::None) => ClientUpdateInstruction::issues(&identifier, &update_issues),
+                Update::None if !version_mismatch => {
+                    ClientUpdateInstruction::issues(&identifier, &update_issues)
+                }
+                _ => ClientUpdateInstruction::restart(&identifier, &update_issues),
             };
 
-            let result = ctx.env.to_js_value(&update)?;
-            if should_check_expected_version {
-                check_expected_version_after_emit.store(false, Ordering::Release);
-            }
-
             Ok(TurbopackResult {
-                result,
+                result: ctx.env.to_js_value(&update)?,
                 issues: napi_issues,
             })
         },
@@ -1057,7 +1096,11 @@ pub fn project_update_info_subscribe(
         .callee_handled::<true>()
         .build_callback(|ctx| Ok(NapiUpdateMessage::from(ctx.value)))?;
     let turbo_tasks = project.turbopack_ctx.turbo_tasks().clone();
-    tokio::spawn(async move {
+    let mut subscriptions = project.update_subscriptions.lock().unwrap();
+    let subscriptions = subscriptions
+        .as_mut()
+        .ok_or_else(|| napi::Error::from_reason("The project is closing"))?;
+    subscriptions.spawn(async move {
         loop {
             let update_info = turbo_tasks
                 .aggregated_update_info(Duration::ZERO, Duration::ZERO)

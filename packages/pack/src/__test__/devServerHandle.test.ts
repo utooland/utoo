@@ -1,4 +1,4 @@
-import { EventEmitter } from "events";
+import { EventEmitter, once } from "events";
 import fs from "fs";
 import http from "http";
 import os from "os";
@@ -276,6 +276,20 @@ describe("dev server handle", () => {
     expect(await (await fetch(`${url}?after-edit=1`)).text()).toContain('"B"');
   });
 
+  it("rejects untrusted HMR upgrades before registering a client", async () => {
+    const { runtime } = createRuntime();
+    const handle = await startServer();
+    const url = `ws://${handle.hostname}:${handle.port}/turbopack-hmr`;
+    for (const origin of [undefined, "null", "https://other.test"]) {
+      const socket = new WebSocket(url, { origin });
+      await expect(once(socket, "open")).rejects.toThrow(
+        "Unexpected server response: 403",
+      );
+    }
+    expect(runtime.registerClient).not.toHaveBeenCalled();
+    expect(runtime.handleClientMessage).not.toHaveBeenCalled();
+  });
+
   it.each(["before startup", "during the initial build"])(
     "uses an available port when the requested port is occupied %s",
     async (when) => {
@@ -324,6 +338,7 @@ describe("dev server handle", () => {
       expect(handle.port).toBe(onReady.mock.calls[0][0].port);
       const socket = new WebSocket(
         `ws://${handle.hostname}:${handle.port}/turbopack-hmr`,
+        { origin: `http://${handle.hostname}:${handle.port}` },
       );
       await new Promise<void>((resolve, reject) => {
         socket.once("open", resolve);
@@ -345,6 +360,7 @@ describe("dev server handle", () => {
     const handle = await startServer();
     const socket = new WebSocket(
       `ws://${handle.hostname}:${handle.port}/turbopack-hmr`,
+      { origin: `http://${handle.hostname}:${handle.port}` },
     );
     await new Promise<void>((resolve, reject) => {
       socket.once("open", resolve);

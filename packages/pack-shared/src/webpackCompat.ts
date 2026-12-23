@@ -47,6 +47,7 @@ export interface WebpackResolve {
 export interface WebpackOutput {
   path?: string;
   publicPath?: string | ((...args: any[]) => string);
+  workerPublicPath?: string;
   crossOriginLoading?: false | "anonymous" | "use-credentials";
   filename?: string | ((...args: any[]) => string);
   chunkFilename?: string | ((...args: any[]) => string);
@@ -610,14 +611,19 @@ function compatModule(
   return moduleRules;
 }
 
-function compatResolve(
-  webpackResolve: WebpackResolve | undefined,
-): ConfigComplete["resolve"] {
-  if (!webpackResolve) {
-    return;
-  }
-  const { alias, extensions } = webpackResolve;
+// Keep this adapter flag out of the public native resolve options.
+type CompatResolve = NonNullable<ConfigComplete["resolve"]> & {
+  webpackCondition: boolean;
+};
+
+function compatResolve(webpackResolve?: WebpackResolve): CompatResolve {
+  const { alias, extensions, conditionNames } = webpackResolve ?? {};
   return {
+    // An explicit list replaces webpack's defaults unless it includes "...".
+    webpackCondition:
+      conditionNames === undefined ||
+      conditionNames.includes("...") ||
+      conditionNames.includes("webpack"),
     alias: alias
       ? Array.isArray(alias)
         ? alias.reduce(
@@ -660,6 +666,7 @@ function compatOutput(
     "filename",
     "chunkFilename",
     "publicPath",
+    "workerPublicPath",
     "cssFilename",
     "cssChunkFilename",
     "assetModuleFilename",
@@ -688,6 +695,7 @@ function compatOutput(
     ),
     clean: !!webpackOutput?.clean,
     publicPath: webpackOutput?.publicPath as string | undefined,
+    workerPublicPath: webpackOutput?.workerPublicPath,
     crossOriginLoading: webpackOutput?.crossOriginLoading,
     chunkLoadingGlobal: webpackOutput?.chunkLoadingGlobal,
   };
@@ -709,6 +717,44 @@ function compatSourceMaps(
   return !!webpackSourceMaps;
 }
 
+// Keep webpack rules out of the public native config. Frameworks merge the
+// converted options with native splitChunks.js/css before serializing them.
+type CompatSplitChunks = NonNullable<
+  ConfigComplete["optimization"]
+>["splitChunks"] & {
+  chunks: "initial";
+  cacheGroups: { common: { name: "common"; minChunks: number } };
+};
+
+function compatSplitChunks(
+  splitChunks: WebpackOptimization["splitChunks"],
+): CompatSplitChunks | undefined {
+  // Framework defaults can include an initial common group under "all".
+  // Only an explicit initial split policy enables shared entry grouping.
+  if (splitChunks?.chunks !== "initial") return;
+  const common = splitChunks.cacheGroups?.common;
+  if (
+    typeof common !== "object" ||
+    common === null ||
+    common.name !== "common" ||
+    (common.chunks !== undefined && common.chunks !== "initial") ||
+    common.test !== undefined ||
+    common.type !== undefined ||
+    common.layer !== undefined
+  ) {
+    return;
+  }
+  const minChunks = common.minChunks ?? splitChunks.minChunks;
+  if (!Number.isSafeInteger(minChunks) || minChunks < 2) return;
+
+  // Other groups can contain arbitrary predicates or RegExps. Passing those
+  // through JSON could silently turn a filtered group into a catch-all.
+  return {
+    chunks: "initial",
+    cacheGroups: { common: { name: "common", minChunks } },
+  };
+}
+
 function compatOptimization(
   webpackOptimization: WebpackOptimization | undefined,
   mode: ConfigComplete["mode"],
@@ -727,6 +773,10 @@ function compatOptimization(
   }
   const { moduleIds, minimize, concatenateModules, usedExports } =
     webpackOptimization;
+  const splitChunks =
+    mode === "production"
+      ? compatSplitChunks(webpackOptimization.splitChunks)
+      : undefined;
   const enableWebpackUsedExports =
     typeof usedExports === "undefined" ? undefined : usedExports !== false;
   return {
@@ -736,6 +786,7 @@ function compatOptimization(
         : moduleIds === "deterministic"
           ? "deterministic"
           : undefined,
+    ...(splitChunks && { splitChunks }),
     noMangling: webpackOptimization.mangleExports === false,
     minify: minimize,
     concatenateModules: concatenateModules ?? productionDefault,
@@ -755,6 +806,12 @@ function compatDevServer(devServer: any): ConfigComplete["devServer"] {
   if (!devServer) return undefined;
   const result: NonNullable<ConfigComplete["devServer"]> = {};
   if (typeof devServer.hot !== "undefined") result.hot = !!devServer.hot;
+  if (Array.isArray(devServer.allowedHmrOrigins)) {
+    result.allowedHmrOrigins = devServer.allowedHmrOrigins;
+  }
+  for (const key of ["shareAsyncChunks", "lazyDynamicImports"] as const) {
+    if (typeof devServer[key] === "boolean") result[key] = devServer[key];
+  }
   if (typeof devServer.dynamicHmrChunkLists !== "undefined") {
     result.dynamicHmrChunkLists = !!devServer.dynamicHmrChunkLists;
   }
