@@ -32,6 +32,7 @@
 
 ## 定位失败
 
-- 出现大量 `PoisonError` 时，先定位持有快照锁的首个失败，用 `cargo test -p pack-tests --test snapshot -- --exact <用例名>` 单独复现。检查端口权限、loader 编译诊断和 source map，修复后用原快照跑全套。
+- 同一副本里，先完成会重建 `@utoo/pack-shared` 的 Pack 和 Web 构建，再启动 demo。构建会先清空 `cjs/` 和 `esm/`。等 Webpack 编译成功后再跑 Playwright，HTTP 200 也可能是错误页。入口找不到时先检查服务日志和两个目录的 `index.js`，确认产物完整后重启服务。要并行验证就分开构建目录和依赖。
+- 出现大量 `PoisonError` 时，先定位持有快照锁的首个失败，用 `cargo test -p pack-tests --test snapshot -- --exact <用例名>` 单独复现。检查端口权限、loader 编译诊断和 source map，排除环境问题后用原快照复测。其他用例可能仍有独立差异，逐个确认后按上面的规则定向更新，最后关闭 UPDATE 跑全套。
 - 涉及 loader 时，用实际 binding 构建样例，覆盖安装目录位于项目根之外的场景。核对缺省值、显式 null、空字符串与输入 source map。Web 还要跑 `npm test --workspace @utoo/web` 和浏览器中的实际构建，查看 Worker 诊断，记录新增依赖的产物体积影响。
 - 测试失败时用同一工具链、依赖和环境变量对照未同步基线。区分新增回归、基线已有问题和环境限制，记录仍失败的检查。复用隔离缓存时核对工具链、锁文件、真实依赖路径和本次构建的 binding，勿引用开发工作区的产物。
