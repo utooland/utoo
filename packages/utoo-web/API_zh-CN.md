@@ -325,11 +325,11 @@ const lockFile = await project.deps({
 
 **选项:**
 
-* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。如需在输出前清空输出目录，请配置 `config.output.clean: true`（仅允许清空严格位于项目根目录内部的子目录，根目录、祖先目录及兄弟工作区会被拒绝）。
-* `cleanup` (boolean, 可选): 当为 `true` 时，重置缓存的独立构建编译器实例（**不会**清空 `output.path` 目录内容；输出目录清理请使用 `config.output.clean`）。默认为 `false`。
-* `watchOptions` (`{ ignored?: string[] }`, 可选): 文件监听器额外忽略的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持 `"src/generated"` 这类多层相对路径或 glob 通配符；默认已包含 `"node_modules"`、`".git"` 及顶层单段输出目录名。
+* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。显式传入的 `config.mode` 会被保留（缺省或为 `null` 时默认为 `"production"`）。如需在输出前清空输出目录，请配置 `config.output.clean: true`（仅允许清空严格位于项目根目录内部的子目录，根目录、祖先目录及兄弟工作区会被拒绝）。
+* `cleanup` (boolean, 可选): 当为 `true` 时，重置全部缓存的独立构建编译器实例（**不会**清空 `output.path` 目录内容；输出目录清理请使用 `config.output.clean`）。默认为 `false`。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 文件监听器额外忽略的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持 `"src/generated"` 这类多层相对路径或 glob 通配符；默认包含 `"node_modules"` 与 `".git"`。
 
-> **与 `dev()` 共存**：只要 `build()` 使用**不同于当前活跃 `dev()` 会话的 `output.path`**，即可在 `dev()` 实时预览不断流的情况下并发执行 `project.build()`；若两者指向同一 `output.path`，`build()` 会显式报错。
+> **与 `dev()` 共存及多输出构建缓存**：只要 `build()` 使用**不同于当前活跃 `dev()` 会话的 `output.path`**，即可在 `dev()` 实时预览不断流的情况下并发执行 `project.build()`；若两者指向同一 `output.path`，`build()` 会显式报错。独立 `project.build()` 还支持按 MRU 顺序最多缓存两个互不重叠的输出配置，每个配置拥有独立的编译器运行时，使预览与发布产物交替构建保持增量复用，同时避免不同输出目录之间互相泄露 denied paths 或写入状态。
 
 * 返回: `Promise<BuildOutput>` - Promise 会在构建完成时解析，返回包含 issues 和 diagnostics 的构建输出。
 
@@ -359,9 +359,9 @@ await project.build({ cleanup: true });
 
 **选项:**
 
-* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件；若启用 `config.output.clean: true`，其路径必须严格位于项目根目录内部。
+* `config` (`ConfigComplete`, 可选): 打包器配置对象。当提供此参数时，不会从磁盘读取 `utoopack.json` 文件。仅当缺省或为 `null` 时默认设置 `mode: "development"` 与 `devServer.hot: true`；显式传入的配置（例如 `devServer: { hot: false }`）会被保留，并同步关闭 HMR bootstrap 与 React Refresh 转换。若启用 `config.output.clean: true`，其路径必须严格位于项目根目录内部。
 * `onUpdate` (function, 可选): 当构建完成时的回调函数，接收构建结果（包含 issues 和 diagnostics）。
-* `watchOptions` (`{ ignored?: string[] }`, 可选): 额外忽略监听的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持多层相对路径（如 `"src/generated"`）或 glob；默认始终忽略 `"node_modules"`、`".git"` 及顶层单段输出目录名。
+* `watchOptions` (`{ ignored?: string[] }`, 可选): 额外忽略监听的单个路径段名称（如 `".cache"`、`"dist"`、`"generated"`）。按单个路径段精确匹配，不支持多层相对路径（如 `"src/generated"`）或 glob；默认始终忽略 `"node_modules"` 与 `".git"`。
 * `signal` (`AbortSignal`, 可选): 传入后，当 signal 触发 abort 时会自动关闭返回的 `DevSession`。
 
 **返回值：** `Promise<DevSession>` - 活跃开发会话的句柄（若打包器顶层配置变更，直接关闭当前会话并重新调用 `project.dev()` 即可，共享 Worker/WASM 运行时保持复用）：

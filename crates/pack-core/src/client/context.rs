@@ -172,7 +172,7 @@ pub async fn get_client_runtime_entries(
     let watch = *watch.await?;
     let hot = *hot.await?;
 
-    if is_development && watch {
+    if is_development && watch && hot {
         let enable_react_refresh =
             assert_can_resolve_react_refresh(project_root.clone(), resolve_options_context)
                 .await?
@@ -267,7 +267,8 @@ pub async fn get_client_module_options_context(
     let enable_mdx_rs = *config.mdx().await?;
     let react_config = config.react().await?;
     let is_react_development = mode.await?.is_react_development();
-    let enable_react_refresh = if *watch.await? && is_react_development {
+    let hot = config.dev_server().await?.hot.unwrap_or_default();
+    let enable_react_refresh = if *watch.await? && is_react_development && hot {
         assert_can_resolve_react_refresh(project_path.clone(), resolve_options_context)
             .await?
             .is_found()
