@@ -9,6 +9,8 @@ class MockWorker extends EventTarget {
     config: unknown;
     onUpdate: unknown;
     watchOptions: unknown;
+    persistentCaching: unknown;
+    ignorePersistentCache: unknown;
   }> = [];
   static stopDevCalls: Array<number | undefined> = [];
   static buildCalls: Array<{ options: unknown }> = [];
@@ -25,6 +27,8 @@ class MockWorker extends EventTarget {
     config: unknown,
     onUpdate: unknown,
     watchOptions: unknown,
+    persistentCaching: unknown,
+    ignorePersistentCache: unknown,
   ) => Promise<{ sessionId: number }>;
   static stopDevImpl?: (sessionId?: number) => Promise<void>;
   static nextSessionId = 0;
@@ -59,10 +63,24 @@ class MockWorker extends EventTarget {
             config: unknown,
             onUpdate: unknown,
             watchOptions: unknown,
+            persistentCaching: unknown,
+            ignorePersistentCache: unknown,
           ) => {
-            MockWorker.devCalls.push({ config, onUpdate, watchOptions });
+            MockWorker.devCalls.push({
+              config,
+              onUpdate,
+              watchOptions,
+              persistentCaching,
+              ignorePersistentCache,
+            });
             if (MockWorker.devImpl) {
-              return MockWorker.devImpl(config, onUpdate, watchOptions);
+              return MockWorker.devImpl(
+                config,
+                onUpdate,
+                watchOptions,
+                persistentCaching,
+                ignorePersistentCache,
+              );
             }
             return { sessionId: ++MockWorker.nextSessionId };
           },
@@ -103,6 +121,102 @@ function createProject(): Project {
 }
 
 let project: Project | undefined;
+let originalStorageDescriptor: PropertyDescriptor | undefined;
+let storageInstalled = false;
+
+function createMockOpfs(initialFiles: Record<string, string>) {
+  const files = new Map<string, string>(
+    Object.entries(initialFiles).map(([path, content]) => [
+      path.replace(/\/+/g, "/").replace(/\/$/, ""),
+      content,
+    ]),
+  );
+  const dirs = new Set<string>(["/"]);
+  const registerParents = (fullPath: string) => {
+    const parts = fullPath.split("/").filter(Boolean);
+    let current = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      current += `/${parts[i]}`;
+      dirs.add(current);
+    }
+  };
+  for (const fullPath of files.keys()) {
+    registerParents(fullPath);
+  }
+
+  const makeDirHandle = (dirPath: string): FileSystemDirectoryHandle =>
+    ({
+      kind: "directory",
+      name: dirPath.split("/").pop() || "",
+      async getDirectoryHandle(name: string, opts?: { create?: boolean }) {
+        const nextPath = dirPath === "/" ? `/${name}` : `${dirPath}/${name}`;
+        if (!dirs.has(nextPath)) {
+          if (!opts?.create) {
+            throw new DOMException(
+              `Directory not found: ${nextPath}`,
+              "NotFoundError",
+            );
+          }
+          dirs.add(nextPath);
+        }
+        return makeDirHandle(nextPath);
+      },
+      async getFileHandle(name: string, opts?: { create?: boolean }) {
+        const nextPath = dirPath === "/" ? `/${name}` : `${dirPath}/${name}`;
+        if (!files.has(nextPath)) {
+          if (!opts?.create) {
+            throw new DOMException(
+              `File not found: ${nextPath}`,
+              "NotFoundError",
+            );
+          }
+          files.set(nextPath, "");
+          registerParents(nextPath);
+        }
+        return {
+          kind: "file",
+          name,
+          async getFile() {
+            return {
+              async text() {
+                return files.get(nextPath) ?? "";
+              },
+            };
+          },
+          async createWritable() {
+            let pending = "";
+            return {
+              async write(data: string | Uint8Array) {
+                pending =
+                  typeof data === "string"
+                    ? data
+                    : new TextDecoder().decode(data);
+              },
+              async close() {
+                files.set(nextPath, pending);
+              },
+            };
+          },
+        } as unknown as FileSystemFileHandle;
+      },
+    }) as unknown as FileSystemDirectoryHandle;
+
+  const install = () => {
+    originalStorageDescriptor = Object.getOwnPropertyDescriptor(
+      navigator,
+      "storage",
+    );
+    storageInstalled = true;
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      value: {
+        getDirectory: async () => makeDirHandle("/"),
+      },
+    });
+  };
+
+  return { files, install };
+}
 
 beforeEach(() => {
   MockWorker.instances = [];
@@ -124,6 +238,15 @@ beforeEach(() => {
 afterEach(async () => {
   await project?.dispose();
   project = undefined;
+  if (storageInstalled) {
+    if (originalStorageDescriptor) {
+      Object.defineProperty(navigator, "storage", originalStorageDescriptor);
+    } else {
+      Reflect.deleteProperty(navigator, "storage");
+    }
+    originalStorageDescriptor = undefined;
+    storageInstalled = false;
+  }
   vi.unstubAllGlobals();
 });
 
@@ -480,5 +603,157 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
       await projectA.dispose();
       await projectB.dispose();
     }
+  });
+});
+
+describe("Project persistent cache crash invalidation", () => {
+  it("forwards persistentCaching and ignorePersistentCache in dev() and build()", async () => {
+    MockWorker.buildImpl = async () => ({ issues: [] });
+    project = createProject();
+
+    const session = await project.dev({
+      config: { mode: "development" } as any,
+      watchOptions: { ignored: [".cache-tmp"] },
+      persistentCaching: true,
+      ignorePersistentCache: true,
+    });
+    await session.close();
+
+    await project.build({
+      config: { mode: "production" } as any,
+      persistentCaching: true,
+      ignorePersistentCache: true,
+    });
+
+    expect(MockWorker.devCalls).toHaveLength(1);
+    expect(MockWorker.devCalls[0].config).toEqual({ mode: "development" });
+    expect(MockWorker.devCalls[0].watchOptions).toEqual({
+      ignored: [".cache-tmp"],
+    });
+    expect(MockWorker.devCalls[0].persistentCaching).toBe(true);
+    expect(MockWorker.devCalls[0].ignorePersistentCache).toBe(true);
+
+    expect(MockWorker.buildCalls).toEqual([
+      {
+        options: {
+          config: { mode: "production" },
+          persistentCaching: true,
+          ignorePersistentCache: true,
+        },
+      },
+    ]);
+  });
+
+  it("reads persistentCaching and cacheDirectory from utoopack.json when build() omits config", async () => {
+    const opfs = createMockOpfs({
+      "/project/utoopack.json": JSON.stringify({
+        persistentCaching: true,
+        cacheDirectory: ".custom-cache",
+      }),
+    });
+    opfs.install();
+    MockWorker.buildImpl = async () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    };
+
+    project = createProject();
+    await expect(project.build()).rejects.toThrow(/unreachable/);
+
+    const markerPath =
+      "/project/.custom-cache/.cache/__turbo_tasks_invalidated_db";
+    const markerRaw = opfs.files.get(markerPath);
+    expect(markerRaw).toBeDefined();
+    expect(JSON.parse(markerRaw!).reason_code).toContain("PANIC");
+  });
+
+  it("uses cacheDirectory from utoopack.json when build() forces persistentCaching: true", async () => {
+    const opfs = createMockOpfs({
+      "/project/utoopack.json": JSON.stringify({
+        cacheDirectory: ".override-cache",
+      }),
+    });
+    opfs.install();
+    MockWorker.buildImpl = async () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    };
+
+    project = createProject();
+    await expect(project.build({ persistentCaching: true })).rejects.toThrow(
+      /unreachable/,
+    );
+
+    const markerPath =
+      "/project/.override-cache/.cache/__turbo_tasks_invalidated_db";
+    const markerRaw = opfs.files.get(markerPath);
+    expect(markerRaw).toBeDefined();
+    expect(JSON.parse(markerRaw!).reason_code).toContain("PANIC");
+  });
+
+  it("does not write an invalidation marker when utoopack.json does not enable persistentCaching", async () => {
+    const opfs = createMockOpfs({
+      "/project/utoopack.json": JSON.stringify({
+        cacheDirectory: ".disabled-cache",
+      }),
+    });
+    opfs.install();
+    MockWorker.buildImpl = async () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    };
+
+    project = createProject();
+    await expect(project.build()).rejects.toThrow(/unreachable/);
+
+    expect(
+      opfs.files.has(
+        "/project/.disabled-cache/.cache/__turbo_tasks_invalidated_db",
+      ),
+    ).toBe(false);
+    expect(
+      opfs.files.has("/project/.turbopack/.cache/__turbo_tasks_invalidated_db"),
+    ).toBe(false);
+  });
+
+  it("does not write an invalidation marker when build() explicitly passes persistentCaching: false", async () => {
+    const opfs = createMockOpfs({
+      "/project/utoopack.json": JSON.stringify({
+        persistentCaching: true,
+      }),
+    });
+    opfs.install();
+    MockWorker.buildImpl = async () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    };
+
+    project = createProject();
+    await expect(project.build({ persistentCaching: false })).rejects.toThrow(
+      /unreachable/,
+    );
+
+    expect(
+      opfs.files.has("/project/.turbopack/.cache/__turbo_tasks_invalidated_db"),
+    ).toBe(false);
+  });
+
+  it("writes invalidation marker on worker error after configless dev() using utoopack.json", async () => {
+    const opfs = createMockOpfs({
+      "/project/utoopack.json": JSON.stringify({
+        persistentCaching: true,
+        cacheDirectory: ".dev-cache",
+      }),
+    });
+    opfs.install();
+
+    project = createProject();
+    await project.dev();
+    MockWorker.instances[0].dispatchEvent(new Event("error"));
+
+    const markerPath =
+      "/project/.dev-cache/.cache/__turbo_tasks_invalidated_db";
+    await vi.waitFor(() => {
+      expect(opfs.files.has(markerPath)).toBe(true);
+    });
+    expect(JSON.parse(opfs.files.get(markerPath)!).reason_code).toContain(
+      "PANIC",
+    );
   });
 });

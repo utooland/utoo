@@ -473,6 +473,12 @@ export interface ConfigComplete {
   };
   swcPlugins?: [string, any][];
   pluginRuntimeStrategy?: "workerThreads" | "childProcesses";
+  /**
+   * Enable persistent Turbopack caching across builds.
+   * Defaults to `true` in Node (`@utoo/pack`), and `false` in browser builds (`@utoo/web`).
+   * In `@utoo/web`, `BuildCallOptions.persistentCaching` / `DevOptions.persistentCaching`
+   * override this setting.
+   */
   persistentCaching?: boolean;
   /**
    * Directory for the persistent cache, lock file and traces.

@@ -1,0 +1,108 @@
+import * as comlink from "comlink";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ForkedProject } from "../src/project/ForkedProject";
+import type { BuildOutput } from "../src/types";
+
+const portsToClose: MessagePort[] = [];
+
+function createForkedPair(endpoint: Record<string, unknown>) {
+  const { port1, port2 } = new MessageChannel();
+  portsToClose.push(port1, port2);
+  comlink.expose(endpoint, port2);
+  return new ForkedProject(port1);
+}
+
+afterEach(() => {
+  while (portsToClose.length > 0) {
+    portsToClose.pop()?.close();
+  }
+});
+
+describe("ForkedProject", () => {
+  it("forwards build options including persistent cache flags", async () => {
+    const buildOutput: BuildOutput = { issues: [] };
+    const build = vi.fn(async () => buildOutput);
+    const forked = createForkedPair({ build });
+
+    const options = {
+      config: { mode: "production" as const } as any,
+      cleanup: true,
+      persistentCaching: true,
+      ignorePersistentCache: true,
+    };
+    const result = await forked.build(options);
+
+    expect(result).toEqual(buildOutput);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(build).toHaveBeenCalledWith(options);
+  });
+
+  it("forwards all 5 positional dev arguments and proxies onUpdate", async () => {
+    let capturedArgs: unknown[] | undefined;
+    let resolveCalled!: () => void;
+    const called = new Promise<void>((resolve) => {
+      resolveCalled = resolve;
+    });
+    const dev = vi.fn(async (...args: unknown[]) => {
+      capturedArgs = args;
+      const onUpdate = args[1] as ((result: BuildOutput) => void) | undefined;
+      await onUpdate?.({ issues: [] });
+      resolveCalled();
+      return { sessionId: 7 };
+    });
+    const forked = createForkedPair({ dev });
+
+    const receivedUpdates: BuildOutput[] = [];
+    const onUpdate = vi.fn((result: BuildOutput) => {
+      receivedUpdates.push(result);
+    });
+    const config = { mode: "development" as const } as any;
+    const watchOptions = { ignored: [".tmp-watch"] };
+
+    forked.dev({
+      config,
+      onUpdate,
+      watchOptions,
+      persistentCaching: true,
+      ignorePersistentCache: true,
+    });
+
+    await called;
+    await vi.waitFor(() => {
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    expect(capturedArgs).toHaveLength(5);
+    expect(capturedArgs?.[0]).toEqual(config);
+    expect(typeof capturedArgs?.[1]).toBe("function");
+    expect(capturedArgs?.[2]).toEqual(watchOptions);
+    expect(capturedArgs?.[3]).toBe(true);
+    expect(capturedArgs?.[4]).toBe(true);
+    expect(receivedUpdates).toEqual([{ issues: [] }]);
+  });
+
+  it("forwards undefined onUpdate and explicit persistentCaching: false in dev()", async () => {
+    let capturedArgs: unknown[] | undefined;
+    let resolveCalled!: () => void;
+    const called = new Promise<void>((resolve) => {
+      resolveCalled = resolve;
+    });
+    const dev = vi.fn(async (...args: unknown[]) => {
+      capturedArgs = args;
+      resolveCalled();
+      return { sessionId: 8 };
+    });
+    const forked = createForkedPair({ dev });
+
+    forked.dev({ persistentCaching: false });
+    await called;
+
+    expect(capturedArgs).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+    ]);
+  });
+});

@@ -128,6 +128,8 @@ impl Project {
         config: JsValue,
         callback: js_sys::Function,
         watch_ignored: Option<Vec<String>>,
+        persistent_caching: Option<bool>,
+        ignore_persistent_cache: Option<bool>,
     ) -> Result<RootTask, JsError> {
         let config_str = if config.is_undefined() || config.is_null() {
             None
@@ -136,7 +138,14 @@ impl Project {
                 .map_err(|e| JsError::new(&format!("invalid config: {e:?}")))?;
             Some(json_str.as_string().unwrap_or_default())
         };
-        pack::project_entrypoints_subscribe(config_str, watch_ignored, callback).await
+        pack::project_entrypoints_subscribe(
+            config_str,
+            watch_ignored,
+            persistent_caching,
+            ignore_persistent_cache,
+            callback,
+        )
+        .await
     }
 
     /// Stop the active dev session and release its watch/root tasks without tearing

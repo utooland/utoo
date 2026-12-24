@@ -7,12 +7,13 @@ import {
   PackFile,
   ProjectEndpoint,
   RawStats,
+  RemoteProjectEndpoint,
   Stats,
   UpdateMessage,
 } from "../types";
 
 export class ForkedProject implements ProjectEndpoint {
-  private endpoint: comlink.Remote<ProjectEndpoint>;
+  private endpoint: comlink.Remote<RemoteProjectEndpoint>;
 
   constructor(port: MessagePort) {
     this.endpoint ??= comlink.wrap(port);
@@ -37,7 +38,14 @@ export class ForkedProject implements ProjectEndpoint {
   }
 
   public dev(options?: DevOptions): void {
-    this.endpoint.dev(options);
+    const onUpdate = options?.onUpdate;
+    void this.endpoint.dev(
+      options?.config,
+      onUpdate ? comlink.proxy(onUpdate) : undefined,
+      options?.watchOptions,
+      options?.persistentCaching,
+      options?.ignorePersistentCache,
+    );
   }
 
   public async hmrSubscribe(

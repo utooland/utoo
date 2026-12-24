@@ -107,6 +107,11 @@ export const initializeProject = async () => {
   (window as any).project = projectInstance;
 
   await projectInstance.installServiceWorker();
+  // E2E suites pass `?e2eEmptyProject=1` to boot the worker without seeding the demo app.
+  if (new URLSearchParams(location.search).get("e2eEmptyProject") === "1") {
+    await projectInstance.mkdir(".", { recursive: true });
+    return projectInstance;
+  }
   await initUtooProject(projectInstance);
   const hasLock = await hasPackageLock(projectInstance);
   console.log("hasLock:", hasLock);
