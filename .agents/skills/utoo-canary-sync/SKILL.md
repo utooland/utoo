@@ -34,14 +34,13 @@ description: Monitor Next.js canary tags for Turbopack changes, merge into a rol
 
 ## 第二步 · 检查每个新 tag
 
-在隔离的完整 Next.js clone 中仅使用来自 vercel/next.js 的上游标签。新建时使用 `--no-tags`，所有 fork fetch 也用 `--no-tags`。发布前和复用缓存时，先用 `git ls-remote --tags upstream 'refs/tags/v*-canary.*'` 对账，防止本地、fork 或已删除的标签混入。查询、fetch 或校验失败立即停止，不用缓存冒充最新结果。比较远端与缓存的 tag 对象和剥离后的 SHA。拒绝强制覆盖改指标签。上游回退、历史分叉、已记录目标消失或同名标签改指时停止自动发布。
+在完整的隔离 Next.js 副本中运行。新建副本和抓取 fork 时用 `--no-tags`，`upstream` 只指向 `vercel/next.js`。`repo` 是隔离副本，`skill_dir` 是本 skill 目录。`fork_head` 用已核实的 PR 候选 H，无候选时用 F。续跑本地演练时按[隔离演练](references/prompts.md#隔离演练)选 H。
 
 ```sh
-git -C "$repo" fetch --no-tags upstream refs/heads/canary:refs/remotes/upstream/canary 'refs/tags/v*-canary.*:refs/tags/v*-canary.*'
-python3 "$skill_dir/scripts/scan_canaries.py" --repo "$repo" --head "$fork_head" --canary "$canary_sha"
+python3 -B "$skill_dir/scripts/fetch_canaries.py" --repo "$repo" --head "$fork_head"
 ```
 
-`upstream` 必须先验证为 vercel/next.js。`skill_dir` 是本 skill 路径。`fork_head` 使用已核实的 A 的 H，没有开放 A 时使用 F。`canary_sha` 是本次 fetch 后固定的上游提交。脚本只读本地对象，按主线祖先顺序输出相邻区间，从共同祖先开始。新会话可直接重算，没推进 H 时允许重复扫描无关区间。`off_mainline` 单独核查，不能用发布时间或字符串排序替代祖先检查。
+脚本先查远端，按精确引用抓取缺失的标签，核对标签对象、剥离后的 SHA 和 canary 分支，再按主线祖先顺序输出 JSON。`canary` 是本轮固定的上游 SHA。`off_mainline` 单独核查。查询失败、标签消失或改指、分支回退、历史分叉时停止并保留证据。发布前重新对账。仅离线复盘时使用 `scan_canaries.py --repo "$repo" --head "$fork_head" --canary "$canary_sha"`，注明数据时间。
 
 **每个 tag 都要看 Turbopack 本身和 Next.js 怎么调用它。** 扫描结果只决定先看哪里。
 
@@ -56,7 +55,7 @@ python3 "$skill_dir/scripts/scan_canaries.py" --repo "$repo" --head "$fork_head"
 
 ## 第三步 · 合并和适配
 
-每个相关 tag 固定一个目标提交 U，首先检查 U 是否为当前候选祖先。若需要合并，在独立工作区基于 A 的 head 或 F，以当前起点 C 执行 `git merge-tree --write-tree --name-only "$C" "$U"` 预演，再 `git merge --no-ff --no-commit "$U"`。用真实上游提交与旧 fork 的共同基线做三方比较。merge-tree 返回 1 表示有冲突，其他非零值应查执行错误。若 A 在处理期间合入，停止向原分支推送，回到第一步按已合入的实际树恢复。若 F 有新功能提交，先审查对应差异与主仓归属，在不丢失已有候选的条件下合入必要更新并复测。
+每个相关 tag 固定一个目标提交 U，首先检查 U 是否为当前候选祖先。若需要合并，在独立工作区从第二步核实的起点 C 执行 `git merge-tree --write-tree --name-only "$C" "$U"` 预演，再 `git merge --no-ff --no-commit "$U"`。用真实上游提交与旧 fork 的共同基线做三方比较。merge-tree 返回 1 表示有冲突，其他非零值应查执行错误。若 A 在处理期间合入，停止向原分支推送，回到第一步按已合入的实际树恢复。若 F 有新功能提交，先审查对应差异与主仓归属，在不丢失已有候选的条件下合入必要更新并复测。
 
 按 [适配和验证](references/verification.md) 解决冲突、提交双亲合并、适配主仓并验证。额外修复可以单独追加。最终 H 可以是合并提交或其后续修复。检查原候选、F、U 都是 H 的祖先。不要要求维护一份静态 patch 清单。
 

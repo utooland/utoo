@@ -1,5 +1,9 @@
 # 合并、适配和验证
 
+## 抓取与续跑
+
+修改抓取或扫描逻辑后，在 skill 目录运行 `python3 -B scripts/test_fetch_canaries.py`。至少一次用正式入口对真实上游扫描。演练完成后用新的 H 重扫，确认已合入标签不再出现。若上游 SHA 不变，后续区间边界应保持一致。重叠文件和调用方提示可能随本地补丁变化。
+
 ## 上层调用方
 
 1. 用 `git log --oneline "$from..$to"` 浏览整个标签区间，按提交用 `git show <sha>` 看修复原因、调用点和回归用例。即使没有修改公共 API，也要看任务复用、缓存键、并发、内存释放、错误处理与调用顺序。依赖、工具链和 fork 重叠改动同样核实实际影响。
@@ -25,3 +29,9 @@
 3. 首次测试不设 UPDATE。分析 JS、CSS、runtime、哈希、source map 等差异，定位对应上游或适配提交。只对确认预期的失败用例设置 `UPDATE=1` 并用测试过滤器定向重跑。审查实际改动，取消 UPDATE 后跑完整 Pack 测试。禁止通过跳过测试或全量接受未知结果消除失败。
 4. 读取候选基线的 `.github/workflows/pack-integration.yml` 执行实际 binding 构建、加载和相关 CLI、Loader、Worker、HMR、示例回归。缓存相关改动需在干净的已提交副本中复测。执行 `npm run build:local --workspace @utoo/web` 并按 `utooweb-ci.yml` 运行 demo 浏览器 E2E。
 5. 发布后读取最新 PR 对应的具体运行与 job，核实 head 和本次合并测试 SHA。`pack-ci.yml` 对各平台做带 plugin 的 Rust 检查和快照测试。`pack-integration.yml` 验证当前构建产物。两者依赖 PR 标题含 `(pack)`。检查实际矩阵、Pack Integration Test、Web 构建与 E2E 以及既有必需检查。汇总成功可能包含 skipped。缺失、跳过、失败和执行中分别报告，不声明已通过。用户仅授权演练时明确远端 CI 尚未执行。
+
+## 定位失败
+
+- 出现大量 `PoisonError` 时，先定位持有快照锁的首个失败，用 `cargo test -p pack-tests --test snapshot -- --exact <用例名>` 单独复现。检查端口权限、loader 编译诊断和 source map，修复后用原快照跑全套。
+- 涉及 loader 时，用实际 binding 构建样例，覆盖安装目录位于项目根之外的场景。核对缺省值、显式 null、空字符串与输入 source map。Web 还要跑 `npm test --workspace @utoo/web` 和浏览器中的实际构建，查看 Worker 诊断，记录新增依赖的产物体积影响。
+- 测试失败时用同一工具链、依赖和环境变量对照未同步基线。区分新增回归、基线已有问题和环境限制，记录仍失败的检查。复用隔离缓存时核对工具链、锁文件、真实依赖路径和本次构建的 binding，勿引用开发工作区的产物。
