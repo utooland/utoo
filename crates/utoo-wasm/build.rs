@@ -72,10 +72,24 @@ fn main() {
         let head_path = git_dir.join("HEAD");
         if head_path.exists() {
             println!("cargo:rerun-if-changed={}", head_path.display());
+            if let Ok(head_content) = fs::read_to_string(&head_path) {
+                if let Some(raw_ref) = head_content.trim().strip_prefix("ref:") {
+                    let ref_path = git_dir.join(raw_ref.trim());
+                    if ref_path.exists() {
+                        println!("cargo:rerun-if-changed={}", ref_path.display());
+                    }
+                }
+            }
         }
         let index_path = git_dir.join("index");
         if index_path.exists() {
             println!("cargo:rerun-if-changed={}", index_path.display());
+        }
+        // Track engine source edits made without staging so Cargo reruns this build script and
+        // refreshes the dirty flag/fingerprint instead of reusing stale metadata.
+        let turbopack_crates = nextjs_dir.join("turbopack/crates");
+        if turbopack_crates.is_dir() {
+            println!("cargo:rerun-if-changed={}", turbopack_crates.display());
         }
         if let Some(head) = git_stdout(nextjs_dir, &["rev-parse", "HEAD"]) {
             println!("cargo:rustc-env=UTOO_NEXTJS_GIT_SHA={head}");

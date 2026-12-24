@@ -756,4 +756,26 @@ describe("Project persistent cache crash invalidation", () => {
       "PANIC",
     );
   });
+
+  it("normalizes Windows-style backslashes in cacheDirectory when writing crash marker", async () => {
+    const opfs = createMockOpfs({
+      "/project/utoopack.json": JSON.stringify({
+        persistentCaching: true,
+        cacheDirectory: ".cache\\custom",
+      }),
+    });
+    opfs.install();
+    MockWorker.buildImpl = async () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    };
+
+    project = createProject();
+    await expect(project.build()).rejects.toThrow(/unreachable/);
+
+    const markerPath =
+      "/project/.cache/custom/.cache/__turbo_tasks_invalidated_db";
+    const markerRaw = opfs.files.get(markerPath);
+    expect(markerRaw).toBeDefined();
+    expect(JSON.parse(markerRaw!).reason_code).toContain("PANIC");
+  });
 });

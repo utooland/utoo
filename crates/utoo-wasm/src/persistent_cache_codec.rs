@@ -342,7 +342,7 @@ mod tests {
             checksum: u64,
         }
 
-        let value = 0xfedc_ba98_7654_3210u64;
+        let value = 0xfedcba9876543210u64;
         let encoded = serde_json::to_string(&Wrapper { checksum: value }).unwrap();
         assert_eq!(encoded, r#"{"checksum":"fedcba9876543210"}"#);
         let decoded: Wrapper = serde_json::from_str(&encoded).unwrap();

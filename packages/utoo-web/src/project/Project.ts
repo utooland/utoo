@@ -62,8 +62,12 @@ function isWasmCrashError(error: unknown): boolean {
 }
 
 function resolveOpfsPathSegments(cwd: string, targetPath: string): string[] {
-  const baseParts = targetPath.startsWith("/") ? [] : cwd.split("/");
-  const combined = [...baseParts, ...targetPath.split("/")];
+  const normalizedCwd = cwd.replace(/\\/g, "/");
+  const normalizedTarget = targetPath.replace(/\\/g, "/");
+  const baseParts = normalizedTarget.startsWith("/")
+    ? []
+    : normalizedCwd.split("/");
+  const combined = [...baseParts, ...normalizedTarget.split("/")];
   const normalized: string[] = [];
   for (const part of combined) {
     if (!part || part === ".") {
