@@ -79,7 +79,14 @@ pub use wasm_entry::init_log_filter;
 
 #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "utoopack"))]
 pub(crate) mod pack;
-#[cfg(all(target_family = "wasm", target_os = "unknown", feature = "utoopack"))]
+#[cfg(all(
+    feature = "persistent-cache-codec",
+    any(all(target_family = "wasm", target_os = "unknown"), test)
+))]
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
 pub(crate) mod persistent_cache;
 #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "utoopack"))]
 pub(crate) mod persistent_cache_dev;

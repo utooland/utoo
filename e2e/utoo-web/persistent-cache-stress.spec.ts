@@ -264,7 +264,7 @@ const runBuild = async (
 
       const cacheVersions: string[] = [];
       try {
-        const entries = await project.readdir(`${cacheRoot}/.cache`);
+        const entries = await project.readdir(`${cacheRoot}/.cache/turbopack`);
         for (const entry of entries) {
           if (entry.isDirectory()) {
             cacheVersions.push(entry.name);
@@ -289,7 +289,7 @@ const runBuild = async (
 
       if (cacheVersions.length > 0) {
         cacheVersion = cacheVersions[0];
-        const versionDir = `${cacheRoot}/.cache/${cacheVersion}`;
+        const versionDir = `${cacheRoot}/.cache/turbopack/${cacheVersion}`;
         const entries = await project.readdir(versionDir);
         versionEntries = entries
           .map((e: { name: string }) => e.name)
@@ -630,7 +630,7 @@ test("@stress case 3: tampered manifest, partial dual-slot, raw_len bomb, invali
   expect(b0.activeSlotFile).toBe("slot-a.bin");
   expect(b0.manifest?.generation).toBe(1);
   const realChecksum = b0.manifest!.checksum;
-  const versionDir = `.turbopack/.cache/${b0.cacheVersion}`;
+  const versionDir = `.turbopack/.cache/turbopack/${b0.cacheVersion}`;
 
   // 3a. Tampered manifest checksum -> fallback scan hits slot-a & self-heals manifest
   const extractManifestChecksum = (raw: string) =>
@@ -752,13 +752,13 @@ test("@stress case 3: tampered manifest, partial dual-slot, raw_len bomb, invali
   // 3d. Root-level __turbo_tasks_invalidated_db marker must take precedence over valid slots
   await page.evaluate(async () => {
     const project = (window as any).project;
-    await project.mkdir(".turbopack/.cache/0.0.0-extra-stale", { recursive: true });
+    await project.mkdir(".turbopack/.cache/turbopack/0.0.0-extra-stale", { recursive: true });
     await project.writeFile(
-      ".turbopack/.cache/0.0.0-extra-stale/slot-a.bin",
+      ".turbopack/.cache/turbopack/0.0.0-extra-stale/slot-a.bin",
       new Uint8Array([1, 2, 3]),
     );
     await project.writeFile(
-      ".turbopack/.cache/__turbo_tasks_invalidated_db",
+      ".turbopack/.cache/turbopack/__turbo_tasks_invalidated_db",
       JSON.stringify({
         reason_code:
           "turbo_tasks_backend::database::db_invalidation::invalidation_reasons::PANIC",
@@ -777,7 +777,7 @@ test("@stress case 3: tampered manifest, partial dual-slot, raw_len bomb, invali
     s3dStart,
   );
   const s3dRootEntries = await page.evaluate(async () => {
-    const entries = await (window as any).project.readdir(".turbopack/.cache");
+    const entries = await (window as any).project.readdir(".turbopack/.cache/turbopack");
     return entries.map((e: { name: string }) => e.name).sort();
   });
   expect(s3d.fatalIssues).toEqual([]);
@@ -987,8 +987,8 @@ export function App() { return <CounterCard />; }
       ),
     ]);
     const countRightAfterEdit = updateCount;
-    // Wait long enough for the 1500ms debounced cache write into src/.nested-cache/.cache to run
-    // and ensure it does not trigger a feedback rebuild loop.
+    // Wait long enough for the 1500ms debounced cache write into
+    // src/.nested-cache/.cache/turbopack to run and ensure it does not trigger a feedback loop.
     await new Promise((r) => setTimeout(r, 2500));
     const countAfterPersist = updateCount;
 
@@ -1012,7 +1012,7 @@ export function App() { return <CounterCard />; }
     1,
   );
 
-  // Reopen page to inspect OPFS files under src/.nested-cache/.cache and verify NESTED_WATCH_OK
+  // Reopen page to inspect OPFS files under src/.nested-cache/.cache/turbopack and verify NESTED_WATCH_OK
   await page.reload();
   await waitForProjectReady(page);
   const nestedCheckStart = consoleMessages.length;
@@ -1029,6 +1029,156 @@ export function App() { return <CounterCard />; }
   expect(nestedCheckOpen).toContain("hit=true");
   expect(nestedCheck.cacheMagic).toBe("UTOO_WASM_CACHE2");
   expect(nestedCheck.bundleJs).toContain("NESTED_WATCH_OK");
+
+  // 4d. cacheDirectory: "cache" must NOT filter edits under src/cache/index.ts in dev() watcher
+  await page.reload();
+  await waitForProjectReady(page);
+  const cacheDirStart = consoleMessages.length;
+  const cacheDirStats = await page.evaluate(async () => {
+    const project = (window as any).project;
+    const outDir = ".stress-cache-dir-out";
+    await project.mkdir("src/cache", { recursive: true });
+    await project.writeFile(
+      "src/cache/index.ts",
+      `export const CACHE_LABEL = "CACHE_WATCH_V1";\n`,
+      "utf8",
+    );
+    await project.writeFile(
+      "src/App.tsx",
+      `import { CACHE_LABEL } from "./cache";\nexport function App() { return <div>{CACHE_LABEL}</div>; }\n`,
+      "utf8",
+    );
+
+    const readOutJs = async () => {
+      let combined = "";
+      const walk = async (dir: string) => {
+        let entries: Array<{ name: string; isDirectory: () => boolean }> = [];
+        try {
+          entries = await project.readdir(dir);
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const full = `${dir}/${entry.name}`;
+          if (entry.isDirectory()) {
+            await walk(full);
+          } else if (entry.name.endsWith(".js")) {
+            combined += `\n${await project.readFile(full, "utf8")}`;
+          }
+        }
+      };
+      await walk(outDir);
+      return combined;
+    };
+
+    let updateCount = 0;
+    let baselineCount = -1;
+    let resolveFirst!: () => void;
+    let resolveEdit!: () => void;
+    const firstDone = new Promise<void>((r) => {
+      resolveFirst = r;
+    });
+    const editDone = new Promise<void>((r) => {
+      resolveEdit = r;
+    });
+
+    await project.dev({
+      persistentCaching: true,
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: {
+          path: outDir,
+          publicPath: `/preview/${outDir}`,
+          clean: true,
+        },
+        cacheDirectory: "cache",
+        nodePolyFill: true,
+      },
+      onUpdate: (res: { issues?: Array<{ severity?: string }> }) => {
+        const fatal = (res.issues ?? []).filter(
+          (i) => i.severity === "error" || i.severity === "fatal",
+        );
+        if (fatal.length > 0) return;
+        updateCount += 1;
+        if (updateCount === 1) resolveFirst();
+        if (baselineCount >= 0 && updateCount > baselineCount) resolveEdit();
+      },
+    });
+
+    await firstDone;
+    const initialJs = await readOutJs();
+    // Wait long enough for the 1500ms debounced cache write into cache/.cache/turbopack to finish.
+    await new Promise((r) => setTimeout(r, 2500));
+    const countAfterPersist = updateCount;
+    baselineCount = updateCount;
+
+    await project.writeFile(
+      "src/cache/index.ts",
+      `export const CACHE_LABEL = "CACHE_WATCH_V2";\n`,
+      "utf8",
+    );
+    await Promise.race([
+      editDone,
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error("dev watcher missed edit under src/cache/index.ts")),
+          20_000,
+        ),
+      ),
+    ]);
+    const updatedJs = await readOutJs();
+    const countRightAfterEdit = updateCount;
+    await new Promise((r) => setTimeout(r, 2500));
+    const countAfterSecondPersist = updateCount;
+    await project.dispose();
+    return {
+      initialHasV1: initialJs.includes("CACHE_WATCH_V1"),
+      updatedHasV2: updatedJs.includes("CACHE_WATCH_V2"),
+      countAfterPersist,
+      countRightAfterEdit,
+      countAfterSecondPersist,
+    };
+  });
+
+  const cacheDirSaved = await waitForConsoleMatch(
+    consoleMessages,
+    SAVED_LOG_PATTERN,
+    cacheDirStart,
+  );
+  await page.reload();
+  await waitForProjectReady(page);
+  const cacheDirCheck = await page.evaluate(async () => {
+    const project = (window as any).project;
+    const rootEntries = await project.readdir("cache/.cache/turbopack");
+    const versions = rootEntries
+      .filter((e: { isDirectory: () => boolean }) => e.isDirectory())
+      .map((e: { name: string }) => e.name);
+    if (versions.length === 0) {
+      return { versions, magic: "" };
+    }
+    const versionDir = `cache/.cache/turbopack/${versions[0]}`;
+    const manifest = JSON.parse(await project.readFile(`${versionDir}/manifest.json`, "utf8")) as {
+      activeSlot: "a" | "b";
+    };
+    const bytes: Uint8Array = await project.readFile(`${versionDir}/slot-${manifest.activeSlot}.bin`);
+    return {
+      versions,
+      magic: String.fromCharCode(...bytes.slice(0, 16)),
+    };
+  });
+  console.log("[STRESS CASE 4d cacheDirectory=cache vs src/cache/index.ts]", {
+    ...cacheDirStats,
+    savedLog: cacheDirSaved,
+    cacheDirCheck,
+  });
+  expect(cacheDirStats.initialHasV1).toBe(true);
+  expect(cacheDirStats.updatedHasV2).toBe(true);
+  expect(cacheDirStats.countRightAfterEdit).toBeGreaterThan(cacheDirStats.countAfterPersist);
+  expect(
+    cacheDirStats.countAfterSecondPersist - cacheDirStats.countRightAfterEdit,
+  ).toBeLessThanOrEqual(1);
+  expect(cacheDirCheck.versions).toHaveLength(1);
+  expect(cacheDirCheck.magic).toBe("UTOO_WASM_CACHE2");
 
   assertNoUnexpectedErrors(consoleMessages, pageErrors);
 });
@@ -1379,7 +1529,7 @@ test("@stress case 7: dirty/leftover/incomplete cache self-healing and crash-gua
   expect(seed.fatalIssues).toEqual([]);
   expect(seed.activeSlotFile).toBe("slot-a.bin");
   expect(seed.versionEntries).toEqual(["manifest.json", "slot-a.bin"]);
-  const versionDir = `.turbopack/.cache/${seed.cacheVersion}`;
+  const versionDir = `.turbopack/.cache/turbopack/${seed.cacheVersion}`;
 
   // 7a. Normal reload hit AND syntax-error build leave zero sentinel files & emit 16-char hex checksum
   await page.reload();
@@ -1401,13 +1551,13 @@ test("@stress case 7: dirty/leftover/incomplete cache self-healing and crash-gua
   // (matching Project.ts crash fallback path) with multiple dirty dirs (Node-aligned cleanup)
   await page.evaluate(async () => {
     const project = (window as any).project;
-    await project.mkdir(".turbopack/.cache/0.0.0-dirty-a", { recursive: true });
-    await project.writeFile(".turbopack/.cache/0.0.0-dirty-a/junk.bin", new Uint8Array([1, 2]));
+    await project.mkdir(".turbopack/.cache/turbopack/0.0.0-dirty-a", { recursive: true });
+    await project.writeFile(".turbopack/.cache/turbopack/0.0.0-dirty-a/junk.bin", new Uint8Array([1, 2]));
     let dir = await navigator.storage.getDirectory();
     const cwdParts = String(project.cwd)
       .split("/")
       .filter((part) => part.length > 0 && part !== ".");
-    for (const segment of [...cwdParts, ".turbopack", ".cache"]) {
+    for (const segment of [...cwdParts, ".turbopack", ".cache", "turbopack"]) {
       dir = await dir.getDirectoryHandle(segment, { create: true });
     }
     const markerHandle = await dir.getFileHandle("__turbo_tasks_invalidated_db", {
@@ -1433,7 +1583,7 @@ test("@stress case 7: dirty/leftover/incomplete cache self-healing and crash-gua
     h7bStart,
   );
   const h7bRoot = await page.evaluate(async () => {
-    const entries = await (window as any).project.readdir(".turbopack/.cache");
+    const entries = await (window as any).project.readdir(".turbopack/.cache/turbopack");
     return entries.map((e: { name: string }) => e.name).sort();
   });
   console.log("[STRESS CASE 7b root marker recovery]", {
@@ -1637,21 +1787,21 @@ test("@stress case 7: dirty/leftover/incomplete cache self-healing and crash-gua
   expect(h7gOpen).toContain("hit=true");
   expect(h7g.versionEntries).toEqual(["manifest.json", h7g.activeSlotFile]);
 
-  // 7h. Multiple stale version dirs + stray root file in .turbopack/.cache/
+  // 7h. Multiple stale version dirs + stray root file in .turbopack/.cache/turbopack/
   await page.evaluate(async () => {
     const project = (window as any).project;
-    await project.mkdir(".turbopack/.cache/0.0.0-old-1", { recursive: true });
-    await project.writeFile(".turbopack/.cache/0.0.0-old-1/slot-a.bin", new Uint8Array([1, 2]));
-    await project.mkdir(".turbopack/.cache/0.0.0-old-2", { recursive: true });
-    await project.writeFile(".turbopack/.cache/0.0.0-old-2/manifest.json", "{}", "utf8");
-    await project.writeFile(".turbopack/.cache/stray.tmp", "junk", "utf8");
+    await project.mkdir(".turbopack/.cache/turbopack/0.0.0-old-1", { recursive: true });
+    await project.writeFile(".turbopack/.cache/turbopack/0.0.0-old-1/slot-a.bin", new Uint8Array([1, 2]));
+    await project.mkdir(".turbopack/.cache/turbopack/0.0.0-old-2", { recursive: true });
+    await project.writeFile(".turbopack/.cache/turbopack/0.0.0-old-2/manifest.json", "{}", "utf8");
+    await project.writeFile(".turbopack/.cache/turbopack/stray.tmp", "junk", "utf8");
   });
   await page.reload();
   await waitForProjectReady(page);
   const h7h = await runBuild(page, { persistentCaching: true });
   expect(h7h.fatalIssues).toEqual([]);
   const rootEntries = await page.evaluate(async () => {
-    const entries = await (window as any).project.readdir(".turbopack/.cache");
+    const entries = await (window as any).project.readdir(".turbopack/.cache/turbopack");
     return entries.map((e: { name: string }) => e.name);
   });
   expect(rootEntries).toEqual([h7h.cacheVersion]);

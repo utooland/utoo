@@ -660,7 +660,7 @@ describe("Project persistent cache crash invalidation", () => {
     await expect(project.build()).rejects.toThrow(/unreachable/);
 
     const markerPath =
-      "/project/.custom-cache/.cache/__turbo_tasks_invalidated_db";
+      "/project/.custom-cache/.cache/turbopack/__turbo_tasks_invalidated_db";
     const markerRaw = opfs.files.get(markerPath);
     expect(markerRaw).toBeDefined();
     expect(JSON.parse(markerRaw!).reason_code).toContain("PANIC");
@@ -683,7 +683,7 @@ describe("Project persistent cache crash invalidation", () => {
     );
 
     const markerPath =
-      "/project/.override-cache/.cache/__turbo_tasks_invalidated_db";
+      "/project/.override-cache/.cache/turbopack/__turbo_tasks_invalidated_db";
     const markerRaw = opfs.files.get(markerPath);
     expect(markerRaw).toBeDefined();
     expect(JSON.parse(markerRaw!).reason_code).toContain("PANIC");
@@ -705,11 +705,13 @@ describe("Project persistent cache crash invalidation", () => {
 
     expect(
       opfs.files.has(
-        "/project/.disabled-cache/.cache/__turbo_tasks_invalidated_db",
+        "/project/.disabled-cache/.cache/turbopack/__turbo_tasks_invalidated_db",
       ),
     ).toBe(false);
     expect(
-      opfs.files.has("/project/.turbopack/.cache/__turbo_tasks_invalidated_db"),
+      opfs.files.has(
+        "/project/.turbopack/.cache/turbopack/__turbo_tasks_invalidated_db",
+      ),
     ).toBe(false);
   });
 
@@ -730,7 +732,9 @@ describe("Project persistent cache crash invalidation", () => {
     );
 
     expect(
-      opfs.files.has("/project/.turbopack/.cache/__turbo_tasks_invalidated_db"),
+      opfs.files.has(
+        "/project/.turbopack/.cache/turbopack/__turbo_tasks_invalidated_db",
+      ),
     ).toBe(false);
   });
 
@@ -748,7 +752,7 @@ describe("Project persistent cache crash invalidation", () => {
     MockWorker.instances[0].dispatchEvent(new Event("error"));
 
     const markerPath =
-      "/project/.dev-cache/.cache/__turbo_tasks_invalidated_db";
+      "/project/.dev-cache/.cache/turbopack/__turbo_tasks_invalidated_db";
     await vi.waitFor(() => {
       expect(opfs.files.has(markerPath)).toBe(true);
     });
@@ -773,7 +777,7 @@ describe("Project persistent cache crash invalidation", () => {
     await expect(project.build()).rejects.toThrow(/unreachable/);
 
     const markerPath =
-      "/project/.cache/custom/.cache/__turbo_tasks_invalidated_db";
+      "/project/.cache/custom/.cache/turbopack/__turbo_tasks_invalidated_db";
     const markerRaw = opfs.files.get(markerPath);
     expect(markerRaw).toBeDefined();
     expect(JSON.parse(markerRaw!).reason_code).toContain("PANIC");

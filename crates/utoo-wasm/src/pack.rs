@@ -91,6 +91,46 @@ static NEXT_RESERVATION_ID: AtomicU64 = AtomicU64::new(1);
 static IN_FLIGHT_OUTPUTS: RwLock<Vec<OutputReservation>> = RwLock::new(Vec::new());
 static NEXT_SHUTDOWN_ID: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_SHUTDOWNS: RwLock<Vec<(u64, ShutdownCompletion)>> = RwLock::new(Vec::new());
+static NEXT_CACHE_SAVE_ID: AtomicU64 = AtomicU64::new(1);
+static IN_FLIGHT_CACHE_SAVES: RwLock<Vec<(u64, tokio::sync::watch::Receiver<bool>)>> =
+    RwLock::new(Vec::new());
+
+struct InFlightCacheSaveGuard {
+    id: u64,
+    done_tx: tokio::sync::watch::Sender<bool>,
+}
+
+impl Drop for InFlightCacheSaveGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT_CACHE_SAVES
+            .write()
+            .retain(|(id, _)| *id != self.id);
+        let _ = self.done_tx.send(true);
+    }
+}
+
+fn track_in_flight_cache_save() -> InFlightCacheSaveGuard {
+    let id = NEXT_CACHE_SAVE_ID.fetch_add(1, Ordering::Relaxed);
+    let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+    IN_FLIGHT_CACHE_SAVES.write().push((id, done_rx));
+    InFlightCacheSaveGuard { id, done_tx }
+}
+
+async fn await_in_flight_cache_saves() {
+    loop {
+        let pending: Vec<tokio::sync::watch::Receiver<bool>> = IN_FLIGHT_CACHE_SAVES
+            .read()
+            .iter()
+            .map(|(_, rx)| rx.clone())
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        for mut rx in pending {
+            let _ = rx.wait_for(|&done| done).await;
+        }
+    }
+}
 
 static NEXT_CONTAINER_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -466,6 +506,7 @@ async fn await_active_shutdowns() -> Result<()> {
 
 pub async fn dispose_pack_project() -> Result<()> {
     flush_active_dev_persist().await;
+    await_in_flight_cache_saves().await;
     let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
         let mut dev_guard = GLOBAL_DEV_PROJECT.write();
@@ -960,26 +1001,12 @@ async fn load_effective_config(
         }
     };
 
-    // `pack-api` already denies exact root-relative output directories via `denied_paths`,
-    // so output dir names must not be added to component-matched `watch_ignored` (which would
-    // hide unrelated source subdirectories like `src/build/foo.ts`).
+    // `pack-api` already denies exact root-relative output and cache directories via
+    // `denied_paths`, and the wasm watcher filters those exact paths. Do not add `cacheDirectory`
+    // to component-matched `watch_ignored`, which would hide unrelated source directories such as
+    // `src/cache/index.ts`.
     push_ignored("node_modules");
     push_ignored(".git");
-    if let Some(ref dir) = cache_dir {
-        if let Ok(rel) = dir.strip_prefix(root_path) {
-            let mut comps = rel.components();
-            if let Some(first) = comps.next() {
-                if comps.next().is_none() {
-                    push_ignored(&first.as_os_str().to_string_lossy());
-                } else {
-                    tracing::debug!(
-                        "Skipping nested cacheDirectory {} in component-matched watch_ignored",
-                        rel.display()
-                    );
-                }
-            }
-        }
-    }
     for entry in config_ignored {
         push_ignored(&entry);
     }
@@ -1150,7 +1177,7 @@ async fn create_pack_project(
             )?;
             hydrate_failed = loaded_slot.is_some() && !hit;
             if hit {
-                hydrated_slot = loaded_slot;
+                hydrated_slot = loaded_slot.map(|slot| (slot, generation));
             }
             let hydrate_ms = hydrate_start.elapsed().as_secs_f64() * 1000.0;
             tracing::info!(
@@ -1185,7 +1212,7 @@ async fn create_pack_project(
                     (
                         Result<PackProject>,
                         bool,
-                        Option<crate::persistent_cache::CacheSlot>,
+                        Option<(crate::persistent_cache::CacheSlot, u64)>,
                     ),
                     anyhow::Error,
                 >((Err(err.into()), hydrate_failed, None));
@@ -1215,16 +1242,20 @@ async fn create_pack_project(
     let (pack_result, hydrate_failed, hydrated_slot) = init_task
         .await
         .context("fail to initialize pack project")??;
+    let mut updated_epoch = None;
     if hydrate_failed {
         if let Some(ref store) = cache_store_for_cleanup {
-            store.handle_hydrate_failure(cache_epoch).await;
+            updated_epoch = store.handle_hydrate_failure(cache_epoch).await;
         }
     }
-    let pack_context = pack_result?;
-    if let Some(slot) = hydrated_slot {
+    let mut pack_context = pack_result?;
+    if let Some(next_epoch) = updated_epoch {
+        pack_context.cache_epoch = next_epoch;
+    }
+    if let Some((slot, generation)) = hydrated_slot {
         if let Some(ref store) = pack_context.cache_store {
             store
-                .cleanup_inactive_slot(slot, pack_context.cache_epoch)
+                .cleanup_inactive_slot(slot, generation, pack_context.cache_epoch)
                 .await;
         }
     }
@@ -1618,6 +1649,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         run_entrypoints_build(pack_project.clone(), sync_mode).await?;
     if !has_fatal_issue {
         if let Some(ref cache_store) = pack_project.cache_store {
+            let _save_guard = track_in_flight_cache_save();
             if let Err(err) = cache_store
                 .save_snapshot(&pack_project.turbo_tasks, pack_project.cache_epoch)
                 .await

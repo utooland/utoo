@@ -1479,7 +1479,7 @@ const readDistAndCache = async (
 
       const versions: string[] = [];
       try {
-        const versionEntries = await project.readdir(".turbopack/.cache");
+        const versionEntries = await project.readdir(".turbopack/.cache/turbopack");
         for (const entry of versionEntries) {
           if (entry.isDirectory()) {
             versions.push(entry.name);
@@ -1498,7 +1498,7 @@ const readDistAndCache = async (
 
       if (versions.length > 0) {
         cacheVersion = versions[0];
-        const versionDir = `.turbopack/.cache/${cacheVersion}`;
+        const versionDir = `.turbopack/.cache/turbopack/${cacheVersion}`;
         const entries = await project.readdir(versionDir);
         slotFiles = entries
           .map((e: { name: string }) => e.name)
@@ -1866,7 +1866,7 @@ test("persistent cache controls, version cleanup, dual-slot recovery, and dev sh
   await cleanProjectRoot(page);
   await writeProjectFilesAndInstall(page, simple);
 
-  // 1. Default OFF: omitting persistentCaching must NOT create .turbopack/.cache
+  // 1. Default OFF: omitting persistentCaching must NOT create .turbopack/.cache/turbopack
   const defaultRes = await runBuildAndInspect(page, {});
   expect(defaultRes.fatalIssues).toEqual([]);
   expect(defaultRes.cacheVersions).toEqual([]);
@@ -1875,9 +1875,9 @@ test("persistent cache controls, version cleanup, dual-slot recovery, and dev sh
   // 2. Inject stale version dir and enable persistentCaching via dedicated switch
   await page.evaluate(async () => {
     const project = (window as any).project;
-    await project.mkdir(".turbopack/.cache/0.0.0-stale", { recursive: true });
+    await project.mkdir(".turbopack/.cache/turbopack/0.0.0-stale", { recursive: true });
     await project.writeFile(
-      ".turbopack/.cache/0.0.0-stale/slot-a.bin",
+      ".turbopack/.cache/turbopack/0.0.0-stale/slot-a.bin",
       new Uint8Array([1, 2, 3, 4]),
     );
   });
@@ -1982,7 +1982,7 @@ test("persistent cache controls, version cleanup, dual-slot recovery, and dev sh
   await page.evaluate(async (version) => {
     const project = (window as any).project;
     await project.writeFile(
-      `.turbopack/.cache/${version}/manifest.json`,
+      `.turbopack/.cache/turbopack/${version}/manifest.json`,
       "{corrupt-json",
       "utf8",
     );
@@ -2002,7 +2002,7 @@ test("persistent cache controls, version cleanup, dual-slot recovery, and dev sh
   expect(c4Open).toContain("state=cached");
   const healedManifest = await page.evaluate(async (version) => {
     const raw = (await (window as any).project.readFile(
-      `.turbopack/.cache/${version}/manifest.json`,
+      `.turbopack/.cache/turbopack/${version}/manifest.json`,
       "utf8",
     )) as string;
     return JSON.parse(raw) as { activeSlot: string; generation: number; checksum: string };
@@ -2015,7 +2015,7 @@ test("persistent cache controls, version cleanup, dual-slot recovery, and dev sh
   await page.evaluate(async ({ version, slotFile }) => {
     const project = (window as any).project;
     await project.writeFile(
-      `.turbopack/.cache/${version}/${slotFile}`,
+      `.turbopack/.cache/turbopack/${version}/${slotFile}`,
       new Uint8Array([0xde, 0xad, 0xbe, 0xef, 1, 2, 3]),
     );
   }, { version: c4.cacheVersion, slotFile: c4.activeSlotFile });

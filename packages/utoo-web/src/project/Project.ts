@@ -86,7 +86,11 @@ function resolveCacheRootSegments(
   cwd: string,
   cacheDirectory = ".turbopack",
 ): string[] {
-  return [...resolveOpfsPathSegments(cwd, cacheDirectory), ".cache"];
+  return [
+    ...resolveOpfsPathSegments(cwd, cacheDirectory),
+    ".cache",
+    "turbopack",
+  ];
 }
 
 async function readDiskPackConfigOpfs(
