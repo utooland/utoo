@@ -45,15 +45,21 @@ def scan(repo, head, canary):
                       "--first-parent", "--diff-merges=first-parent", previous + ".." + sha)
         paths = set(changed.split("\0")) - {""}
         turbo = sorted(p for p in paths if p.startswith("turbopack/"))
-        shared = sorted(p for p in paths if not p.startswith("turbopack/") and (
-            p in fork_paths or p in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
-            or p.startswith(("crates/", ".cargo/")) or "turbopack" in p.lower()
-        ))
+        # Next.js may fix a Turbopack interaction entirely in the caller.
+        # Keep these paths visible even when the same tag also changes the engine.
+        review = sorted(
+            p for p in paths
+            if not p.startswith("turbopack/") and (
+                p in fork_paths or p in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
+                or p.startswith(("crates/", ".cargo/", "packages/next/src/"))
+                or p.endswith(".rs") or "turbopack" in p.lower()
+            )
+        )
         intervals.append({
             "tags": names, "from": previous, "to": sha,
-            "turbopack_paths": len(turbo), "review_paths": shared,
+            "turbopack_paths": len(turbo), "review_paths": review,
             "overlap": sorted(fork_paths & paths),
-            "signal": "turbopack" if turbo else "inspect" if shared else "skip",
+            "signal": "turbopack" if turbo else "inspect" if review else "skip",
         })
         previous = sha
     return {"head": head, "base": base, "canary": canary, "intervals": intervals,

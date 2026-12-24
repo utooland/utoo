@@ -1,5 +1,13 @@
 # 合并、适配和验证
 
+## 上层调用方
+
+1. 用 `git log --oneline "$from..$to"` 浏览整个标签区间，按提交用 `git show <sha>` 看修复原因、调用点和回归用例。即使没有修改公共 API，也要看任务复用、缓存键、并发、内存释放、错误处理与调用顺序。依赖、工具链和 fork 重叠改动同样核实实际影响。
+2. 从 Next.js 的 `next-core`、`next-api`、NAPI 绑定及 `packages/next/src/` 追到 Turbopack，再对照 Utoo 的 `pack-core`、`pack-api`、`pack-napi` 与 `packages/pack`。核实相同的触发条件和生命周期是否存在。记录上游提交、Utoo 对应位置和处理结论。
+3. 有相同问题就把修复落实在对应调用方。Bug 用最小复现验证修复前后。性能优化用相同输入、缓存状态和环境对比耗时、峰值内存或 Worker 数量。缺实测就注明，不能用编译成功或上游数字代替本地结果。
+
+例如 [Next.js #103450](https://github.com/vercel/next.js/pull/103450) 在静态页面 Worker 疑似被 OOM 杀死时等待 Turbopack 关闭再重试。检查 Utoo 的 HTML 生成是否与缓存落盘重叠、是否有可安全重试的同类任务，再决定是否移植。
+
 ## Fork
 
 - 在合入 U 前，记原候选为 C，计算 `base=$(git merge-base "$C" "$U")`。比较 `git diff --stat "$base" "$C"` 和 `git diff --stat "$base" "$U"`。用路径交集定位热点，核对 Rust 公共接口及主仓调用方，注意无文本冲突的行为变化。审查改名、删除、合并冲突历史和依赖更新。

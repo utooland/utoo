@@ -5,7 +5,7 @@ description: Monitor Next.js canary tags for Turbopack changes, merge into a rol
 
 # Utoo canary 同步
 
-每轮先查两仓同步 PR，逐个判断新 canary tag。每个有关的 tag 立即处理，复用对应 PR。保持上游和 fork 的 Git 祖先关系。主仓始终引用已验证的 fork commit SHA。
+每轮先查两仓同步 PR，逐个判断新 canary tag 对引擎和上层调用的影响。每个有关的 tag 立即处理，复用对应 PR。保持上游和 fork 的 Git 祖先关系。主仓始终引用已验证的 fork commit SHA。
 
 ## 入口和权限
 
@@ -43,7 +43,14 @@ python3 "$skill_dir/scripts/scan_canaries.py" --repo "$repo" --head "$fork_head"
 
 `upstream` 必须先验证为 vercel/next.js。`skill_dir` 是本 skill 路径。`fork_head` 使用已核实的 A 的 H，没有开放 A 时使用 F。`canary_sha` 是本次 fetch 后固定的上游提交。脚本只读本地对象，按主线祖先顺序输出相邻区间，从共同祖先开始。新会话可直接重算，没推进 H 时允许重复扫描无关区间。`off_mainline` 单独核查，不能用发布时间或字符串排序替代祖先检查。
 
-- `turbopack` 表示该段触及 `turbopack/`。直接进入处理，核对相关行为。`inspect` 需查具体提交和下游依赖，确认 Cargo、工具链、共享代码或 fork 重叠路径实际影响 Turbopack 后才触发。`skip` 是路径初筛，补看提交摘要和已知跨目录引用，排除漏检。纯 Next 应用、文档、发版号等无关区间直接跳过，既不改 PR 也不把它当同步目标。
+**每个 tag 都要看 Turbopack 本身和 Next.js 怎么调用它。** 扫描结果只决定先看哪里。
+
+- `turbopack` 直接同步，同时检查 `review_paths` 中的调用方变更。合入引擎代码不会自动把 Next.js 的封装移植到 Utoopack。
+- `inspect` 逐个检查相关提交的动机、实现和测试。[对照 Utoopack 调用链](references/verification.md#上层调用方)，即使只改了 Next.js 的 Rust 或 JS/TS 封装，只要有适用的优化或修复，也走下面的同步流程，并在主仓 PR 中实际适配、验证。
+- `skip` 仍需看区间提交摘要，发现构建性能、内存或正确性线索就按 `inspect` 处理。确认无关或已有等价实现才略过，记录依据。适用性不明时保留待核实项。
+
+**按标签推进**
+
 - 每个相关 tag 立即启动，不设周窗口、提交数门槛或等待下个 tag。一次发现多个时按顺序逐个处理，持续更新同一对 PR。跳过的中间提交仍会随下一个相关 tag 的完整历史合入。多个标签指向同一 SHA 只合一次。尚未打 tag 的提交不自动发布。
 - 标签已在候选中而 B 未更新时只补适配和验证，不重复 merge。若某个 tag 处理受阻，保留未完成阶段，不能用后续 tag 的扫描结果掩盖它。重新扫描时核对候选对应的上游 SHA 与记录。
 

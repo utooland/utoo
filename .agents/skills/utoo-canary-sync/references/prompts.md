@@ -4,11 +4,11 @@
 
 ## 单次检查
 
-> 使用 $utoo-canary-sync 的 scan 模式。先检查两仓是否已有同步 PR，再逐个判断未纳入的 canary tag，报告分支、各区间依据、需恢复的步骤和冲突预估。只读远端。
+> 使用 $utoo-canary-sync 的 scan 模式。先检查两仓是否已有同步 PR，再逐个检查未纳入的 canary tag，覆盖引擎和 Next.js 调用层，报告分支、各区间依据、需恢复的步骤和冲突预估。只读远端。
 
 ## 隔离演练
 
-> 使用 $utoo-canary-sync 的 rehearse 模式。复用现有同步进度，在临时 clone 按顺序合并有 Turbopack 更新的 canary 标签，适配主仓并验证。保留本地分支和日志，列出拟更新的两个 PR。不推送，不建 PR，不启动 Loop。
+> 使用 $utoo-canary-sync 的 rehearse 模式。复用现有同步进度，在临时 clone 按顺序处理涉及 Turbopack 或其上层调用的 canary 标签，适配主仓并验证。保留本地分支和日志，列出拟更新的两个 PR。不推送，不建 PR，不启动 Loop。
 
 ## 专用会话启动
 
@@ -24,7 +24,7 @@
 
 已授权的滚动 PR 维护
 
-> 使用 $utoo-canary-sync 执行一轮 publish。先恢复两仓同步 PR，逐个处理所有含 Turbopack 更新的新 canary 标签，优先追加已有 PR，缺哪边补哪边。检查最新 head 的适配、快照和 CI。仅维护候选分支和 PR，两个仓库都由维护者通过 GitHub PR 合入。不得直接更新目标分支、强推或发版。
+> 使用 $utoo-canary-sync 执行一轮 publish。先恢复两仓同步 PR，逐个检查新 canary 标签，同时看 Turbopack 和 Next.js 调用层，把适用的优化与修复移植到 Utoopack。优先追加已有 PR，缺哪边补哪边。检查最新 head 的适配、快照和 CI。仅维护候选分支和 PR，两个仓库都由维护者通过 GitHub PR 合入。不得直接更新目标分支、强推或发版。
 
 ## 切换会话
 
@@ -42,6 +42,7 @@
 - Fork <A 链接>，基线 <F>，候选 <H>，合入 <待合入或 M>
 - Utoo <B 链接>，基线 <P>，候选 <B head>，gitlink <实际 SHA>
 - 本次新增 <涉及模块、冲突处理、保留的本地行为、上游已覆盖的修复>
+- 上层调用 <上游提交、Utoo 对应调用点、已移植或不适用的依据、验证结果>
 - 适配和快照 <差异原因、回归样例、证据链接>
 - 验证 <通过、失败、执行中、未验证及对应 SHA>
 - 待决和下一步 <需要谁决定什么、当前可以合哪一边>
