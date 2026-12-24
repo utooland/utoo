@@ -538,6 +538,31 @@ test("output.clean and dev/build output isolation work against real OPFS", async
     let devNoHotUpdated = false;
     let rotateHasAllStats = false;
     let rotateModesIsolated = false;
+    let devAfterEvictAHasStats = false;
+    let devAfterEvictAHasJs = false;
+    let devAfterEvictAHasHmrOrRefresh = true;
+    let crossOutputErrorCount = -1;
+    let crossAFirstAssetName = "";
+    let crossOutputHasStatsMarker = false;
+    let evictConcurrentPassedTrials = 0;
+    const evictConcurrentErrors: string[] = [];
+    let standaloneHotFlags = { entry: false, hmr: false, refresh: false };
+    let concurrentHotAFlags = { entry: false, hmr: false, refresh: false };
+    let concurrentHotBFlags = { entry: false, hmr: false, refresh: false };
+    const crossEntryPath = "src/consume-out-cross-a.ts";
+    const concurrentHotEntryPath = "src/concurrent-hot-entry.tsx";
+    const reviewTempDirs = [
+      "out-review-a",
+      "out-review-b",
+      "out-cross-a",
+      "out-cross-b",
+      "out-evict-a",
+      "out-evict-b",
+      "out-evict-c",
+      "out-conc-a",
+      "out-conc-b",
+      "out-conc-b-standalone",
+    ];
     try {
       await project.build({
         config: previewConfig,
@@ -716,8 +741,203 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       } finally {
         await devNoHotSession.close();
       }
+
+      // Regression 1: build(A, dev, hot:false, clean:true) -> build(B) -> dev(A)
+      // must emit a non-empty output directory for A.
+      const reviewAConfig = {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        mode: "development",
+        devServer: { hot: false },
+        output: {
+          path: "out-review-a",
+          publicPath: "/preview/out-review-a",
+          clean: true,
+        },
+        nodePolyFill: true,
+        stats: true,
+      };
+      const reviewBConfig = {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        mode: "production",
+        output: {
+          path: "out-review-b",
+          publicPath: "/preview/out-review-b",
+          clean: true,
+        },
+        nodePolyFill: true,
+        stats: true,
+      };
+      await project.build({ config: reviewAConfig });
+      await project.build({ config: reviewBConfig });
+      let resolveReviewDevUpdate!: () => void;
+      const reviewDevReady = new Promise<void>((resolve) => {
+        resolveReviewDevUpdate = resolve;
+      });
+      const reviewDevSession = await project.dev({
+        config: reviewAConfig,
+        onUpdate: () => {
+          resolveReviewDevUpdate();
+        },
+      });
+      try {
+        await Promise.race([
+          reviewDevReady,
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () =>
+                reject(
+                  new Error("Timed out waiting for dev(A) after build(B)"),
+                ),
+              120_000,
+            ),
+          ),
+        ]);
+        const reviewAStats = await project.readFile(
+          "out-review-a/stats.json",
+          "utf8",
+        );
+        const reviewAJs = await readAllJsFiles("out-review-a");
+        devAfterEvictAHasStats = reviewAStats.length > 0;
+        devAfterEvictAHasJs = reviewAJs.length > 0;
+        devAfterEvictAHasHmrOrRefresh = hmrOrRefreshPattern.test(reviewAJs);
+      } finally {
+        await reviewDevSession.close();
+      }
+
+      // Regression 2: cached build(A) must not hide out-cross-a from build(B).
+      await project.writeFile(
+        crossEntryPath,
+        [
+          'import stats from "../out-cross-a/stats.json";',
+          'console.log("CROSS_OUTPUT_STATS", stats);',
+        ].join("\n"),
+      );
+      await project.build({
+        config: {
+          entry: [{ import: "./src/index.tsx", name: "index" }],
+          mode: "production",
+          output: {
+            path: "out-cross-a",
+            publicPath: "/preview/out-cross-a",
+            clean: true,
+          },
+          nodePolyFill: true,
+          stats: true,
+        },
+      });
+      const crossAStats = JSON.parse(
+        await project.readFile("out-cross-a/stats.json", "utf8"),
+      ) as { assets?: Array<{ name?: string }> };
+      crossAFirstAssetName = crossAStats.assets?.[0]?.name ?? "";
+      const crossBuildRes = await project.build({
+        config: {
+          entry: [{ import: `./${crossEntryPath}`, name: "consume" }],
+          mode: "production",
+          output: {
+            path: "out-cross-b",
+            publicPath: "/preview/out-cross-b",
+            clean: true,
+          },
+          nodePolyFill: true,
+          stats: true,
+        },
+      });
+      crossOutputErrorCount = (crossBuildRes.issues ?? []).filter(
+        (issue) => issue.severity === "error" || issue.severity === "fatal",
+      ).length;
+      const crossOutJs = await readAllJsFiles("out-cross-b");
+      crossOutputHasStatsMarker =
+        crossOutJs.includes("CROSS_OUTPUT_STATS") &&
+        crossAFirstAssetName.length > 0 &&
+        crossOutJs.includes(crossAFirstAssetName);
+
+      // Regression 3: evicting a full 2-slot cache must not reject concurrent disjoint build(A).
+      const makeEvictConfig = (dir: string) => ({
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        mode: "production",
+        output: {
+          path: dir,
+          publicPath: `/preview/${dir}`,
+          clean: true,
+        },
+        nodePolyFill: true,
+        stats: true,
+      });
+      for (let trial = 0; trial < 4; trial++) {
+        await project.build({ config: makeEvictConfig("out-evict-a") });
+        await project.build({ config: makeEvictConfig("out-evict-b") });
+        const [resC, resA] = await Promise.allSettled([
+          project.build({ config: makeEvictConfig("out-evict-c") }),
+          project.build({ config: makeEvictConfig("out-evict-a") }),
+        ]);
+        if (resC.status === "rejected") {
+          evictConcurrentErrors.push(`trial ${trial} C: ${String(resC.reason)}`);
+        }
+        if (resA.status === "rejected") {
+          evictConcurrentErrors.push(`trial ${trial} A: ${String(resA.reason)}`);
+        }
+        if (resC.status === "fulfilled" && resA.status === "fulfilled") {
+          const [statsC, statsA] = await Promise.all([
+            project.readFile("out-evict-c/stats.json", "utf8"),
+            project.readFile("out-evict-a/stats.json", "utf8"),
+          ]);
+          if (statsC.length > 0 && statsA.length > 0) {
+            evictConcurrentPassedTrials += 1;
+          }
+        }
+      }
+
+      // Regression 4: concurrent build() must preserve HMR and React Refresh for hot: true
+      // regardless of which concurrent build takes the ephemeral branch.
+      await project.writeFile(
+        concurrentHotEntryPath,
+        [
+          'import React from "react";',
+          'import { createRoot } from "react-dom/client";',
+          "function ConcurrentHotApp() {",
+          "  return <div>CONCURRENT_HOT_ENTRY</div>;",
+          "}",
+          'const root = document.getElementById("root");',
+          "if (root) createRoot(root).render(<ConcurrentHotApp />);",
+        ].join("\n"),
+      );
+      const makeHotConfig = (dir: string) => ({
+        entry: [{ import: `./${concurrentHotEntryPath}`, name: "hot" }],
+        mode: "development",
+        devServer: { hot: true },
+        output: {
+          path: dir,
+          publicPath: `/preview/${dir}`,
+          clean: true,
+        },
+        nodePolyFill: true,
+        stats: true,
+      });
+      const inspectHotFlags = (js: string) => ({
+        entry: js.includes("CONCURRENT_HOT_ENTRY"),
+        hmr: /bootstrap-messageport|initHMR\(/.test(js),
+        refresh: /prevRefreshReg|react-refresh-runtime\.development/.test(js),
+      });
+      await project.build({
+        config: makeHotConfig("out-conc-b-standalone"),
+        cleanup: true,
+      });
+      standaloneHotFlags = inspectHotFlags(
+        await readAllJsFiles("out-conc-b-standalone"),
+      );
+      await Promise.all([
+        project.build({ config: makeHotConfig("out-conc-a") }),
+        project.build({ config: makeHotConfig("out-conc-b") }),
+      ]);
+      concurrentHotAFlags = inspectHotFlags(await readAllJsFiles("out-conc-a"));
+      concurrentHotBFlags = inspectHotFlags(await readAllJsFiles("out-conc-b"));
     } finally {
       await project.writeFile("src/App.tsx", originalAppTsx);
+      await project.rm(crossEntryPath).catch(() => {});
+      await project.rm(concurrentHotEntryPath).catch(() => {});
+      for (const dir of reviewTempDirs) {
+        await project.rm(dir, { recursive: true }).catch(() => {});
+      }
       await project
         .rm(".build-cache/loaders", { recursive: true })
         .catch(() => {});
@@ -783,6 +1003,17 @@ test("output.clean and dev/build output isolation work against real OPFS", async
       devNoHotUpdated,
       rotateHasAllStats,
       rotateModesIsolated,
+      devAfterEvictAHasStats,
+      devAfterEvictAHasJs,
+      devAfterEvictAHasHmrOrRefresh,
+      crossOutputErrorCount,
+      crossAFirstAssetName,
+      crossOutputHasStatsMarker,
+      evictConcurrentPassedTrials,
+      evictConcurrentErrors,
+      standaloneHotFlags,
+      concurrentHotAFlags,
+      concurrentHotBFlags,
     };
   });
 
@@ -841,6 +1072,21 @@ test("output.clean and dev/build output isolation work against real OPFS", async
   expect(result.devNoHotHasHmrOrRefresh).toBe(false);
   expect(result.rotateHasAllStats).toBe(true);
   expect(result.rotateModesIsolated).toBe(true);
+  expect(result.devAfterEvictAHasStats).toBe(true);
+  expect(result.devAfterEvictAHasJs).toBe(true);
+  expect(result.devAfterEvictAHasHmrOrRefresh).toBe(false);
+  expect(result.crossOutputErrorCount).toBe(0);
+  expect(result.crossAFirstAssetName.length).toBeGreaterThan(0);
+  expect(result.crossOutputHasStatsMarker).toBe(true);
+  expect(result.evictConcurrentErrors).toEqual([]);
+  expect(result.evictConcurrentPassedTrials).toBe(4);
+  expect(result.standaloneHotFlags).toEqual({
+    entry: true,
+    hmr: true,
+    refresh: true,
+  });
+  expect(result.concurrentHotAFlags).toEqual(result.standaloneHotFlags);
+  expect(result.concurrentHotBFlags).toEqual(result.standaloneHotFlags);
 
   expect(
     consoleMessages.some((m) => /Rust project disposal exceeded/i.test(m)),

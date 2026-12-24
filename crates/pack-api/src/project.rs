@@ -381,6 +381,7 @@ pub struct DefineEnv(pub Vec<(RcStr, RcStr)>);
 pub struct ProjectContainer {
     name: RcStr,
     options_state: State<Option<ProjectOptions>>,
+    watcher_started: State<bool>,
     shared_source_file_systems: State<Option<OperationVc<SourceFileSystems>>>,
     #[turbo_tasks(debug_ignore, unsafe_ignore)]
     #[bincode(skip)]
@@ -402,6 +403,7 @@ impl ProjectContainer {
                 None
             },
             options_state: State::new(None),
+            watcher_started: State::new(false),
             shared_source_file_systems: State::new(None),
             options_update_lock: tokio::sync::Mutex::new(()),
         }
@@ -581,7 +583,18 @@ impl ProjectContainer {
     /// This is an associated function instead of a method because we don't currently implement
     /// [`std::ops::Receiver`] on [`OperationVc`].
     // #[tracing::instrument(level = "trace", name = "initialize project", skip_all)]
-    pub async fn initialize(this_op: OperationVc<Self>, mut options: ProjectOptions) -> Result<()> {
+    pub async fn initialize(this_op: OperationVc<Self>, options: ProjectOptions) -> Result<()> {
+        let start_watcher = options.watch.enable;
+        Self::initialize_with_watcher(this_op, options, start_watcher).await
+    }
+
+    /// Set up filesystems and initialize the [`Project`] instance inside the container while
+    /// controlling filesystem watcher startup independently from `options.watch.enable`.
+    pub async fn initialize_with_watcher(
+        this_op: OperationVc<Self>,
+        mut options: ProjectOptions,
+        start_watcher: bool,
+    ) -> Result<()> {
         let this = this_op.read_strongly_consistent().await?;
         let span = tracing::info_span!(
             "initialize project",
@@ -598,10 +611,11 @@ impl ProjectContainer {
             let output_fs = output_fs_operation(options.root_path.clone())
                 .read_strongly_consistent()
                 .await?;
-            activate_source_file_systems(&source_file_systems, &[], options.watch.enable).await?;
+            activate_source_file_systems(&source_file_systems, &[], start_watcher).await?;
             output_fs.invalidate_with_reason(|path| invalidation::Initialize {
                 path: RcStr::from(path.to_string_lossy()),
             });
+            this.watcher_started.set(start_watcher);
             this.options_state.set(Some(options));
             Ok(())
         }
@@ -648,7 +662,7 @@ impl ProjectContainer {
             let Some(options) = this.options_state.get().clone() else {
                 return Ok(());
             };
-            if !options.watch.enable {
+            if !*this.watcher_started.get() {
                 return Ok(());
             }
             prepare_source_file_systems(&options)
@@ -687,7 +701,7 @@ impl ProjectContainer {
                 .clone()
                 .context("ProjectContainer need to be initialized with initialize()")?;
             let uses_shared_sources = this.shared_source_file_systems.get().is_some();
-            let previous_watch = new_options.watch.enable;
+            let previous_watch = *this.watcher_started.get();
             let previous_sources = prepare_source_file_systems(&new_options);
             let previous_root = new_options.root_path.clone();
 
@@ -699,6 +713,7 @@ impl ProjectContainer {
                 new_options.process_env = process_env;
             }
 
+            let watch_updated = watch.is_some();
             if let Some(watch) = watch {
                 new_options.watch = watch;
             }
@@ -708,7 +723,11 @@ impl ProjectContainer {
             }
 
             // TODO: Handle mode switch, should prevent mode being switched.
-            let watch = new_options.watch.enable;
+            let watch = if watch_updated {
+                new_options.watch.enable
+            } else {
+                previous_watch
+            };
 
             if uses_shared_sources {
                 this.options_state.set(Some(new_options));
@@ -731,6 +750,7 @@ impl ProjectContainer {
                 &[]
             };
             activate_source_file_systems(&next_file_systems, previous, watch).await?;
+            this.watcher_started.set(watch);
             this.options_state.set(Some(new_options));
             if previous_watch {
                 for fs in previous_file_systems {
