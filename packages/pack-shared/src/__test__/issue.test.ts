@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   formatImportTraces,
   formatIssue,
@@ -95,6 +95,187 @@ describe("formatImportTraces", () => {
     ./src/app/page.ts [client]
     ./src/shared/util.ts
     ./src/server/data.ts [ssr]
+
+`,
+    );
+  });
+
+  it("prints per-item layers when leading items omit layer or use empty string", () => {
+    const leadingNull: PlainTrace = [
+      traceItem("src/a.ts", null),
+      traceItem("src/b.ts", "client"),
+      traceItem("src/c.ts", "client"),
+    ];
+    expect(formatImportTraces([leadingNull])).toBe(
+      `Import trace:
+  client:
+    ./src/a.ts
+    ./src/b.ts [client]
+    ./src/c.ts [client]
+
+`,
+    );
+
+    const leadingUndefined: PlainTrace = [
+      traceItem("src/a.ts", undefined),
+      traceItem("src/b.ts", "ssr"),
+    ];
+    expect(formatImportTraces([leadingUndefined])).toBe(
+      `Import trace:
+  ssr:
+    ./src/a.ts
+    ./src/b.ts [ssr]
+
+`,
+    );
+
+    const leadingEmpty: PlainTrace = [
+      traceItem("src/a.ts", ""),
+      traceItem("src/b.ts", "client"),
+    ];
+    expect(formatImportTraces([leadingEmpty])).toBe(
+      `Import trace:
+  client:
+    ./src/a.ts
+    ./src/b.ts [client]
+
+`,
+    );
+  });
+
+  it("prints per-item layers when middle or trailing items omit layer", () => {
+    const trailingNull: PlainTrace = [
+      traceItem("src/a.ts", "client"),
+      traceItem("src/b.ts", null),
+    ];
+    expect(formatImportTraces([trailingNull])).toBe(
+      `Import trace:
+  client:
+    ./src/a.ts [client]
+    ./src/b.ts
+
+`,
+    );
+
+    const trailingEmpty: PlainTrace = [
+      traceItem("src/a.ts", "client"),
+      traceItem("src/b.ts", ""),
+    ];
+    expect(formatImportTraces([trailingEmpty])).toBe(
+      `Import trace:
+  client:
+    ./src/a.ts [client]
+    ./src/b.ts
+
+`,
+    );
+
+    const middleUndefined: PlainTrace = [
+      traceItem("src/a.ts", "client"),
+      traceItem("src/b.ts", undefined),
+      traceItem("src/c.ts", "client"),
+    ];
+    expect(formatImportTraces([middleUndefined])).toBe(
+      `Import trace:
+  client:
+    ./src/a.ts [client]
+    ./src/b.ts
+    ./src/c.ts [client]
+
+`,
+    );
+  });
+
+  it("treats traces containing only empty, null, or undefined layers as unlayered", () => {
+    const trace: PlainTrace = [
+      traceItem("src/a.ts", ""),
+      traceItem("src/b.ts", null),
+      traceItem("src/c.ts", undefined),
+    ];
+    expect(formatImportTraces([trace])).toBe(
+      `Import trace:
+  ./src/a.ts
+  ./src/b.ts
+  ./src/c.ts
+
+`,
+    );
+  });
+
+  it("handles mixed layered and unlayered multiple traces", () => {
+    const traces: PlainTrace[] = [
+      [
+        traceItem("src/app/a.ts", "client"),
+        traceItem("src/lib/foo.ts", "client"),
+      ],
+      [traceItem("src/app/b.ts"), traceItem("src/lib/bar.ts")],
+    ];
+    expect(formatImportTraces(traces)).toBe(
+      `Import traces:
+  #1 [client]:
+    ./src/app/a.ts
+    ./src/lib/foo.ts
+
+  #2:
+    ./src/app/b.ts
+    ./src/lib/bar.ts
+
+`,
+    );
+  });
+
+  it("keeps per-item layer checks independent across distinct root layers", () => {
+    const traces: PlainTrace[] = [
+      [traceItem("src/a.ts", null), traceItem("src/b.ts", "client")],
+      [traceItem("src/c.ts", "ssr"), traceItem("src/d.ts", "ssr")],
+    ];
+    expect(formatImportTraces(traces)).toBe(
+      `Import traces:
+  client:
+    ./src/a.ts
+    ./src/b.ts [client]
+
+  ssr:
+    ./src/c.ts
+    ./src/d.ts
+
+`,
+    );
+  });
+
+  it("filters malformed entries while keeping valid traces in singular form", () => {
+    const mixed = [
+      [],
+      null,
+      [
+        { trace: "ignored.js" },
+        traceItem("src/valid.ts"),
+        null,
+        traceItem("src/entry.ts"),
+      ],
+    ] as unknown as PlainTrace[];
+    expect(formatImportTraces(mixed)).toBe(
+      `Import trace:
+  ./src/valid.ts
+  ./src/entry.ts
+
+`,
+    );
+  });
+
+  it("formats fsName boundaries for empty, project, and custom names", () => {
+    const trace: PlainTrace = [
+      traceItem("src/empty.ts", undefined, ""),
+      traceItem("src/project.ts", undefined, "project"),
+      traceItem("pkg/index.js", undefined, "external"),
+      traceItem("mod.js", undefined, "virtual"),
+    ];
+    expect(formatImportTraces([trace])).toBe(
+      `Import trace:
+  ./src/empty.ts
+  ./src/project.ts
+  [external]/pkg/index.js
+  [virtual]/mod.js
 
 `,
     );
@@ -213,5 +394,55 @@ https://example.test/docs/module-not-found
     expect(() => handleIssues([issue], true, false)).toThrow(
       /Import trace:\n  \.\/node_modules\/debug\/src\/common\.js\n  \.\/src\/components\/Markdown\.tsx/,
     );
+  });
+
+  it("renders description, importTraces, and documentationLink in order", () => {
+    const issue = createBaseIssue({
+      description: {
+        type: "text",
+        value: "Package 'ms' is missing from node_modules.",
+      },
+      documentationLink: "https://example.test/docs/module-not-found",
+      importTraces: [
+        [
+          traceItem("node_modules/debug/src/common.js"),
+          traceItem("src/components/Markdown.tsx"),
+        ],
+      ],
+    });
+    expect(formatIssue(issue, false)).toBe(
+      `./node_modules/debug/src/common.js
+Module not found: Can't resolve 'ms'
+Package 'ms' is missing from node_modules.
+
+Import trace:
+  ./node_modules/debug/src/common.js
+  ./src/components/Markdown.tsx
+
+https://example.test/docs/module-not-found
+
+`,
+    );
+  });
+
+  it("logs import trace to console.error when throwErrors is false", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const issue = createBaseIssue({
+        importTraces: [
+          [
+            traceItem("node_modules/debug/src/common.js"),
+            traceItem("src/components/Markdown.tsx"),
+          ],
+        ],
+      });
+      handleIssues([issue], false, false);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy.mock.calls[0]?.[0]).toMatch(
+        /Import trace:\n  \.\/node_modules\/debug\/src\/common\.js\n  \.\/src\/components\/Markdown\.tsx/,
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
