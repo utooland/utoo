@@ -2,13 +2,14 @@ import { type ConfigComplete, type UpdateMessage } from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import {
   BuildCallOptions,
+  BuildOutput,
   DepsOptions,
   InstallOptions,
   PackFile,
-  ProjectEndpoint,
   ProjectOptions,
   RawDirent,
   RawStats,
+  RemoteProjectEndpoint,
   Stats,
   WatchOptionsConfig,
 } from "../types";
@@ -25,7 +26,7 @@ import {
 } from "../webpackLoaders/loaderWorkerPool";
 import { DevTaskTracker } from "./devTaskTracker";
 
-class InternalEndpoint implements ProjectEndpoint {
+class InternalEndpoint implements RemoteProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
   options?: Omit<ProjectOptions, "workerUrl" | "serviceWorker">;
   loaderWorkerPoolInitialized = false;
@@ -82,6 +83,19 @@ class InternalEndpoint implements ProjectEndpoint {
 
     const buildOptions = new BuildOptions();
     buildOptions.cleanup = options?.cleanup ?? false;
+    buildOptions.ignorePersistentCache =
+      options?.ignorePersistentCache ?? false;
+    if (options?.persistentCaching !== undefined) {
+      buildOptions.persistentCaching = options.persistentCaching;
+    }
+    if (options?.persistentCacheMaxRawBytes !== undefined) {
+      buildOptions.persistentCacheMaxRawBytes =
+        options.persistentCacheMaxRawBytes;
+    }
+    if (options?.persistentCacheMaxCompressedBytes !== undefined) {
+      buildOptions.persistentCacheMaxCompressedBytes =
+        options.persistentCacheMaxCompressedBytes;
+    }
     if (options?.config) {
       buildOptions.config = options.config;
     }
@@ -101,11 +115,14 @@ class InternalEndpoint implements ProjectEndpoint {
     await ProjectInternal.dispose();
   }
 
-  // @ts-expect-error - Comlink delivers (config, onUpdate, watchOptions) as separate args, not as options object
   async dev(
     config?: ConfigComplete,
-    onUpdate?: (result: any) => void,
+    onUpdate?: (result: BuildOutput) => void,
     watchOptions?: WatchOptionsConfig,
+    persistentCaching?: boolean,
+    ignorePersistentCache?: boolean,
+    persistentCacheMaxRawBytes?: number,
+    persistentCacheMaxCompressedBytes?: number,
   ): Promise<{ sessionId: number }> {
     await this.wasmInit!;
     const generation = this.devTasks.beginDev();
@@ -125,6 +142,10 @@ class InternalEndpoint implements ProjectEndpoint {
         onUpdate?.(result);
       },
       watchOptions?.ignored,
+      persistentCaching,
+      ignorePersistentCache,
+      persistentCacheMaxRawBytes,
+      persistentCacheMaxCompressedBytes,
     );
     const sessionId = this.devTasks.commitDev(generation, rootTask, onUpdate);
     return { sessionId };

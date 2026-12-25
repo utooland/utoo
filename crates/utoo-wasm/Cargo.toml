@@ -15,6 +15,7 @@ deno_semver              = "0.7"
 flate2                   = "1.1.5"
 futures                  = { workspace = true }
 js-sys                   = "0.3.83"
+lz4_flex                 = { version = "0.14.0", default-features = false, features = ["checked-decode", "std"], optional = true }
 oneshot                  = "0.1.11"
 opfs-project             = "0.2.11"
 petgraph                 = "0.6"
@@ -41,9 +42,13 @@ turbo-rcstr              = { workspace = true, optional = true }
 turbo-tasks              = { workspace = true, optional = true }
 turbo-tasks-backend      = { workspace = true, optional = true }
 turbo-tasks-fs           = { workspace = true, optional = true }
+turbo-tasks-hash         = { workspace = true, optional = true }
 turbo-tasks-malloc       = { workspace = true, default-features = false, features = ["custom_allocator"] }
 turbopack-core           = { workspace = true, optional = true }
 turbopack-node           = { workspace = true, default-features = false, features = ["worker_pool"], optional = true }
+
+[build-dependencies]
+vergen-gitcl = { version = "1.0.8", features = ["cargo"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom    = { version = "0.2", features = ["js"] }
@@ -52,13 +57,14 @@ getrandom    = { version = "0.2", features = ["js"] }
 getrandom-v4 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [features]
-default  = ["utoopack"]
-utoopack = [
+default                = ["utoopack"]
+persistent-cache-codec = ["lz4_flex", "turbo-tasks-backend", "turbo-tasks-hash"]
+utoopack               = [
   "pack-api",
   "pack-core",
+  "persistent-cache-codec",
   "turbo-rcstr",
   "turbo-tasks",
-  "turbo-tasks-backend",
   "turbo-tasks-fs",
   "turbopack-core",
   "turbopack-node",

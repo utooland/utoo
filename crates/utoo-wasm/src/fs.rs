@@ -14,6 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::errors::to_js_error;
 use crate::pm::OPFS_PROJECT;
 use crate::tokio_runtime::runtime;
+use crate::virtual_root::resolve_virtual_path;
 
 /// Monotonic counter incremented whenever WASM/OPFS project files are mutated.
 static FS_MUTATION_VERSION: AtomicU32 = AtomicU32::new(0);
@@ -123,8 +124,9 @@ impl Fs {
             .as_ref()
             .cloned()
             .ok_or_else(|| JsError::new("not initialised"))?;
+        let real_path = resolve_virtual_path(path);
         let bytes = project
-            .read(path)
+            .read(real_path)
             .await
             .with_context(|| format!("Failed to read file: {}", path))
             .map_err(to_js_error)?;
@@ -138,8 +140,9 @@ impl Fs {
             .as_ref()
             .cloned()
             .ok_or_else(|| JsError::new("not initialised"))?;
+        let real_path = resolve_virtual_path(path);
         let buf = project
-            .read(path)
+            .read(real_path)
             .await
             .with_context(|| format!("Failed to read file: {}", path))
             .map_err(to_js_error)?;
@@ -149,7 +152,8 @@ impl Fs {
     #[wasm_bindgen]
     pub async fn write(path: &str, content: js_sys::Uint8Array) -> Result<(), JsError> {
         let content = content.to_vec();
-        tokio_fs_ext::write(path, &content)
+        let real_path = resolve_virtual_path(path);
+        tokio_fs_ext::write(real_path, &content)
             .await
             .with_context(|| format!("Failed to write file: {}", path))
             .map_err(to_js_error)?;
@@ -159,7 +163,8 @@ impl Fs {
 
     #[wasm_bindgen(js_name = "writeString")]
     pub async fn write_string(path: &str, content: &str) -> Result<(), JsError> {
-        tokio_fs_ext::write(path, content)
+        let real_path = resolve_virtual_path(path);
+        tokio_fs_ext::write(real_path, content)
             .await
             .with_context(|| format!("Failed to write file: {}", path))
             .map_err(to_js_error)?;
@@ -174,8 +179,9 @@ impl Fs {
             .as_ref()
             .cloned()
             .ok_or_else(|| JsError::new("not initialised"))?;
+        let real_path = resolve_virtual_path(path);
         let read_dir = project
-            .read_dir(path)
+            .read_dir(real_path)
             .await
             .with_context(|| format!("Failed to read directory: {}", path))
             .map_err(to_js_error)?;
@@ -192,7 +198,8 @@ impl Fs {
 
     #[wasm_bindgen(js_name = createDir)]
     pub async fn create_dir(path: &str) -> Result<(), JsError> {
-        tokio_fs_ext::create_dir(path)
+        let real_path = resolve_virtual_path(path);
+        tokio_fs_ext::create_dir(real_path)
             .await
             .with_context(|| format!("Failed to create directory: {}", path))
             .map_err(to_js_error)?;
@@ -202,7 +209,8 @@ impl Fs {
 
     #[wasm_bindgen(js_name = createDirAll)]
     pub async fn create_dir_all(path: &str) -> Result<(), JsError> {
-        tokio_fs_ext::create_dir_all(path)
+        let real_path = resolve_virtual_path(path);
+        tokio_fs_ext::create_dir_all(real_path)
             .await
             .with_context(|| format!("Failed to create directory recursively: {}", path))
             .map_err(to_js_error)?;
@@ -212,7 +220,9 @@ impl Fs {
 
     #[wasm_bindgen(js_name = copyFile)]
     pub async fn copy_file(src: &str, dst: &str) -> Result<(), JsError> {
-        tokio_fs_ext::copy(src, dst)
+        let real_src = resolve_virtual_path(src);
+        let real_dst = resolve_virtual_path(dst);
+        tokio_fs_ext::copy(real_src, real_dst)
             .await
             .with_context(|| format!("Failed to copy file from {} to {}", src, dst))
             .map_err(to_js_error)?;
@@ -222,7 +232,8 @@ impl Fs {
 
     #[wasm_bindgen(js_name = removeFile)]
     pub async fn remove_file(path: &str) -> Result<(), JsError> {
-        tokio_fs_ext::remove_file(path)
+        let real_path = resolve_virtual_path(path);
+        tokio_fs_ext::remove_file(real_path)
             .await
             .with_context(|| format!("Failed to remove file: {}", path))
             .map_err(to_js_error)?;
@@ -232,13 +243,14 @@ impl Fs {
 
     #[wasm_bindgen(js_name = removeDir)]
     pub async fn remove_dir(path: &str, recursive: bool) -> Result<(), JsError> {
+        let real_path = resolve_virtual_path(path);
         if recursive {
-            tokio_fs_ext::remove_dir_all(path)
+            tokio_fs_ext::remove_dir_all(real_path)
                 .await
                 .with_context(|| format!("Failed to remove directory recursively: {}", path))
                 .map_err(to_js_error)?;
         } else {
-            tokio_fs_ext::remove_dir(path)
+            tokio_fs_ext::remove_dir(real_path)
                 .await
                 .with_context(|| format!("Failed to remove directory: {}", path))
                 .map_err(to_js_error)?;
@@ -250,7 +262,8 @@ impl Fs {
 
     #[wasm_bindgen(js_name = metadata)]
     pub async fn metadata(path: &str) -> Result<Metadata, JsError> {
-        tokio_fs_ext::metadata(path)
+        let real_path = resolve_virtual_path(path);
+        tokio_fs_ext::metadata(real_path)
             .await
             .and_then(Metadata::try_from)
             .with_context(|| format!("Failed to get metadata: {}", path))

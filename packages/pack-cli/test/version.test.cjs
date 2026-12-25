@@ -6,25 +6,26 @@ const test = require("node:test");
 const pkg = require("../package.json");
 const binPath = path.resolve(__dirname, "../bin/run.js");
 
-test("up --version outputs the @utoo/pack-cli package version", () => {
+function runUp(flag, env = process.env) {
   const { status, error, stdout, stderr } = spawnSync(
     process.execPath,
-    [binPath, "--version"],
-    { encoding: "utf8", timeout: 10_000 },
+    [binPath, flag],
+    { env, encoding: "utf8", timeout: 10_000 },
   );
   if (error) throw error;
   assert.equal(status, 0, stdout + stderr);
-  assert.equal(stdout.trim(), pkg.version);
-  assert.notEqual(stdout.trim(), "0.0.0");
-});
+  return stdout;
+}
+
+for (const ci of ["false", "true"]) {
+  test(`up --version prints only the package version with CI=${ci}`, () => {
+    const stdout = runUp("--version", { ...process.env, CI: ci });
+    assert.equal(stdout, `${pkg.version}\n`);
+    assert.notEqual(stdout.trim(), "0.0.0");
+  });
+}
 
 test("up --help displays the @utoo/pack-cli package version", () => {
-  const { status, error, stdout, stderr } = spawnSync(
-    process.execPath,
-    [binPath, "--help"],
-    { encoding: "utf8", timeout: 10_000 },
-  );
-  if (error) throw error;
-  assert.equal(status, 0, stdout + stderr);
-  assert.match(stdout, new RegExp(`\\(up v${pkg.version.replaceAll(".", "\\.")}\\)`));
+  const stdout = runUp("--help");
+  assert.ok(stdout.includes(`(up v${pkg.version})`), stdout);
 });

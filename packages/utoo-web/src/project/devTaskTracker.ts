@@ -34,7 +34,7 @@ export class DevTaskTracker {
   private devSessionId = 0;
   private devGeneration = 0;
   private activeDevSessionId: number | null = null;
-  private devUpdateCallback?: (result: unknown) => void;
+  private devUpdateCallback?: unknown;
 
   public get activeSessionId(): number | null {
     return this.activeDevSessionId;
@@ -52,7 +52,7 @@ export class DevTaskTracker {
   public commitDev(
     generation: number,
     rootTask: DisposableTask,
-    onUpdate?: (result: unknown) => void,
+    onUpdate?: unknown,
   ): number {
     if (this.devGeneration !== generation) {
       rootTask.free();
