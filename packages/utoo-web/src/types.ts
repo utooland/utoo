@@ -2,7 +2,17 @@ import { ConfigComplete, Issue, type UpdateMessage } from "@utoo/pack-shared";
 import type { HmrClient } from "./hmr";
 import initWasm, { DirEntryType } from "./utoo";
 
-export { type UpdateMessage } from "@utoo/pack-shared";
+export {
+  type Issue,
+  type IssueSource,
+  type IssueSourceRange,
+  type PlainTrace,
+  type PlainTraceItem,
+  type Source,
+  type SourcePos,
+  type StyledString,
+  type UpdateMessage,
+} from "@utoo/pack-shared";
 
 export interface RawDirent {
   name: string;
