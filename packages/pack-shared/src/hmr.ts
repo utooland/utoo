@@ -4,6 +4,8 @@
  */
 
 import type { BrowserToTerminal } from "./config";
+import type { PlainTrace } from "./issue";
+import type { StyledString } from "./styledString";
 
 // ============================================================================
 // Resource and Issue Types
@@ -18,12 +20,12 @@ export interface HmrIssue {
   severity: string;
   stage: string;
   filePath: string;
-  title: unknown;
-  description?: unknown;
-  detail?: unknown;
-  source?: HmrIssueSource;
+  title: StyledString;
+  description?: StyledString | null;
+  detail?: StyledString | null;
+  source?: HmrIssueSource | null;
   documentationLink: string;
-  importTraces: unknown;
+  importTraces?: PlainTrace[];
 }
 
 export interface HmrIssueSource {
