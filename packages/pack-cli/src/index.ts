@@ -17,10 +17,12 @@ function getPackageVersion(): string {
   return "0.0.0";
 }
 
+const version = getPackageVersion();
+
 const main = defineCommand({
   meta: {
     name: "up",
-    version: getPackageVersion(),
+    version,
     description: "Utoo pack cli",
   },
   subCommands: {
@@ -32,6 +34,12 @@ const main = defineCommand({
 });
 
 export const run = async (rawArgs = process.argv.slice(2)) => {
+  // Citty logs the version through Consola, which adds a [log] prefix in CI.
+  if (rawArgs.length === 1 && rawArgs[0] === "--version") {
+    process.stdout.write(`${version}\n`);
+    return;
+  }
+
   // Citty runs parent handlers after subcommands and treats option values as
   // subcommand names. Dispatch replay separately so it never starts a capture.
   if (rawArgs[0] === "analyze" && rawArgs[1] === "export") {
