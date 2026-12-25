@@ -1,0 +1,17 @@
+{
+  "runtimeType": "Production",
+  "config": {
+    "entry": [
+      {
+        "import": "input/index.js",
+        "name": "main",
+        "library": { "name": "Library" }
+      }
+    ],
+    "optimization": { "minify": true, "concatenateModules": true },
+    "sourceMaps": false,
+    "externals": {
+      "external": { "root": "External", "commonjs": "external" }
+    }
+  }
+}
