@@ -4237,9 +4237,8 @@ dependencies = [
 
 [[package]]
 name = "opfs-project"
-version = "0.2.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a412851aeb669d0a5601df6e4cee1535904504c7fe6900929fff01ddba059bf1"
+version = "0.2.6"
+source = "git+https://github.com/utooland/opfs-project.git?rev=7a877fcaec0ed4b218d2465b10aa08f8ac48de4d#7a877fcaec0ed4b218d2465b10aa08f8ac48de4d"
 dependencies = [
  "anyhow",
  "bytes",
