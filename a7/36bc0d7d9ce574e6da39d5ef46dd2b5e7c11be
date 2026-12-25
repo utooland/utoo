@@ -1,0 +1,16 @@
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  h_d7a261a277bab8 18-49,58,96-114,117,119,122-124,135,138-141,144,146,167,176-181,213,221-231,263,304-305,307,319-322,332-337,354-360,367,424-426
+packages/utoo-web/tests/cjs.test.ts
+  h_d7a261a277bab8 32-34,133-134,141-183,203,249-250,252-253,255-268,282,284-285,288-289,292-297,300-301,306-310,316-317,321,334-337,353-355,363-371,387
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a736bc0d7d9ce574e6da39d5ef46dd2b5e7c11be",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

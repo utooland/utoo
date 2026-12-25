@@ -1,0 +1,40 @@
+packages/pack/src/__test__/getInitialAssets.test.ts
+  s_876d054abaec02::t_b37ede3cc977ac 39,60,78,102-105,107
+  s_876d054abaec02::t_ad2a6f716fd1e3 106
+packages/pack/src/utils/getInitialAssets.ts
+  s_876d054abaec02::t_b37ede3cc977ac 18-24,26-27,29-31,33-42,44,50,52-53,56-57,63,69-71
+  s_876d054abaec02::t_112ff5d9c8416a 25,28,32,51,54-55
+packages/pack-analyzer/src/duplicate-modules.tsx
+  s_876d054abaec02::t_b37ede3cc977ac 35,37-41,105
+crates/pack-api/src/paths.rs
+  s_876d054abaec02::t_b37ede3cc977ac 146,150-157
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-2ysdshg_8x8hr.js
+  s_876d054abaec02::t_bdfb61949402de 2980
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-2ysdshg_8x8hr.js.map
+  s_876d054abaec02::t_caf44892707493 10-11
+next.js
+  s_876d054abaec02::t_49254043aea9f6 1
+packages/pack/src/__test__/styleOrder.test.ts
+  s_876d054abaec02::t_a134e59e987307 12-21
+packages/pack/src/__test__/styleOrderChild.ts
+  s_876d054abaec02::t_fbfd471caf6ca3 6,19-20,31-32,34-37,39-63,69-71,81-83,85-88,95-100,120,137-150,175,181-192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9a7048f6e4732f2a0382941d7aa1a16565d508cb",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b37ede3cc977ac": 51
+  }
+}

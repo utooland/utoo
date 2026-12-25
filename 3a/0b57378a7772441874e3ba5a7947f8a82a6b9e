@@ -1,0 +1,16 @@
+packages/utoo-web/API.md
+  h_d7a261a277bab8 287,328-332,358,364-372,377,379-380,383,385-388,393-401,404-407
+packages/utoo-web/API_zh-CN.md
+  h_d7a261a277bab8 287,328-332,358,364-372,377,379-380,383,385-388,393-401,404-407
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3a0b57378a7772441874e3ba5a7947f8a82a6b9e",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}
