@@ -1,0 +1,23 @@
+crates/utoo-wasm/Cargo.toml
+  s_a2976e14bc5807::t_ab85c4ba7ea2bf 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "707525622b9d09564c86d0f7b71e21219d67ce98",
+  "prompts": {},
+  "sessions": {
+    "s_a2976e14bc5807": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "95d02bfe-310e-4ee2-ac41-f91ae1069f57",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ab85c4ba7ea2bf": 9,
+    "t_edebbdf4dd7ee1": 8
+  }
+}
