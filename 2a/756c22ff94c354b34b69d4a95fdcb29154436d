@@ -1,0 +1,55 @@
+crates/pack-schema/src/lib.rs
+  s_29527ad7f1a841::t_068621c44d5db0 270-273,1494
+packages/pack-shared/src/__test__/webpackCompat.test.ts
+  s_6635f45c069fb9::t_610d9355d2cfee 5-13
+packages/pack-shared/src/config.ts
+  s_6635f45c069fb9::t_03a2b33e4aa39d 241-242
+packages/pack-shared/src/webpackCompat.ts
+  s_6635f45c069fb9::t_d66dcbfdd67020 809-811
+packages/pack/README.md
+  s_6635f45c069fb9::t_0ef5db29bd794a 341-350
+packages/pack/config_schema.json
+  s_6635f45c069fb9::t_0c349ec26768d1 726-735
+packages/pack/src/__test__/devServerPublishing.test.ts
+  s_7064ad436fa0aa::t_2dccaf8f44fa6a 241
+packages/pack/src/__test__/serveClientPathsChild.ts
+  s_7064ad436fa0aa::t_254457ea212efe 32
+packages/pack/src/__test__/serveHistoryFallback.test.ts
+  s_6635f45c069fb9::t_0d28f3b88d690c 522-527,535-571
+packages/pack/src/__test__/serveLazyHmrChild.ts
+  s_7064ad436fa0aa::t_5abecaf6bfce82 46-48
+packages/pack/src/commands/dev.ts
+  s_6635f45c069fb9::t_279a1be036ecd0 28,578-591
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "2a756c22ff94c354b34b69d4a95fdcb29154436d",
+  "prompts": {},
+  "sessions": {
+    "s_29527ad7f1a841": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7ed-f015-7590-81f3-d562f309751d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_6635f45c069fb9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a297cd-fa1b-72e3-87cd-7cad97726cf2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_7064ad436fa0aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2977e-403d-7e13-98ea-f70c5de99ac2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

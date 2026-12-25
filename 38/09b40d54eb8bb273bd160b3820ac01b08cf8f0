@@ -1,0 +1,149 @@
+crates/pack-napi/src/pack_api/project.rs
+  s_7fd6ebb35163fb::t_38ab8ba58ae8cd 949
+  s_7fd6ebb35163fb::t_8c5bcaf387641b 925,948,954-957
+packages/pack-shared/src/webpackCompat.ts
+  s_7fd6ebb35163fb::t_10380d42d434e9 809-810
+packages/pack-shared/src/__test__/webpackCompat.test.ts
+  s_7fd6ebb35163fb::t_10380d42d434e9 5-10,15-16
+  s_7fd6ebb35163fb::t_47d42d0c9e6b18 11-14
+crates/pack-api/src/versioned_content_map.rs
+  s_7fd6ebb35163fb::t_38ab8ba58ae8cd 3,5,214-218,221-236,238,263
+  s_7fd6ebb35163fb::t_e87faed4349920 272,274-275
+packages/pack/src/commands/dev.ts
+  s_7fd6ebb35163fb::t_f59a772d03a5eb 108
+  s_7fd6ebb35163fb::t_10380d42d434e9 109,140
+crates/pack-api/src/project.rs
+  s_7fd6ebb35163fb::t_38ab8ba58ae8cd 1692-1693
+  s_7fd6ebb35163fb::t_a2e9cbffcd49d9 1694-1700
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/main.js
+  s_7fd6ebb35163fb::t_47d42d0c9e6b18 2255-2258
+  s_d33024bee6211e::t_e666048d7ed951 603,607,645,2418-2426,2436-2437,2439-2442
+crates/pack-tests/tests/snapshot/basic/multi_server_entries/output/server/entries/server.d94fbf77.js
+  s_d33024bee6211e::t_913038c70067df 588,592,630
+crates/pack-tests/tests/snapshot/basic/multi_server_entries/output/server/stats.json
+  s_d33024bee6211e::t_5b7f1a79f31487 88,100,112,148,160,172
+crates/pack-tests/tests/snapshot/basic/multi_server_entries_sourcemap/output/server/entries/server.4d3628fe.js
+  s_d33024bee6211e::t_bfe6923efb5b67 588,592,630
+crates/pack-tests/tests/snapshot/basic/multi_server_entries_sourcemap/output/server/entries/server.4d3628fe.js.map
+  s_d33024bee6211e::t_006b3977da9e66 5-9
+crates/pack-tests/tests/snapshot/basic/multi_server_entries_sourcemap/output/server/stats.json
+  s_d33024bee6211e::t_d997ae8dcd393d 88,100,112,172,184,196,208,220,232
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.6608683e.js
+  s_d33024bee6211e::t_92ad97673b2840 599,603,641,1553
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.6608683e.js.map
+  s_d33024bee6211e::t_542e2694d41009 5-8
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-3ib-xl-nog5ec.js
+  s_d33024bee6211e::t_fe4417b3f56b32 599,603,641,1761
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-3ib-xl-nog5ec.js.map
+  s_d33024bee6211e::t_ffcb716631e392 5-10
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.e29c1fac.js
+  s_d33024bee6211e::t_cf0f49117557e6 2
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.e29c1fac.js.map
+  s_d33024bee6211e::t_a8bce02f2348a6 5
+crates/pack-tests/tests/snapshot/library/extract-comments/output/main.9ca1daa4.js
+  s_d33024bee6211e::t_af995f96ff6c49 2
+crates/pack-tests/tests/snapshot/library/inline_css_minified_no_maps/output/main.min.js
+  s_d33024bee6211e::t_c4291dd1adf93a 1
+crates/pack-tests/tests/snapshot/module_references/browser/output/main.js
+  s_d33024bee6211e::t_758b455b648c3f 588,592,630
+crates/pack-tests/tests/snapshot/module_references/browser/output/main.js.map
+  s_d33024bee6211e::t_0e34ab60f2a0b4 5-11
+crates/pack-tests/tests/snapshot/module_references/node/output/main.js
+  s_d33024bee6211e::t_099b8082457fb4 588,592,630
+crates/pack-tests/tests/snapshot/module_references/node/output/main.js.map
+  s_d33024bee6211e::t_00cf0dfb91b9da 5-9
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/stats.json
+  s_d33024bee6211e::t_c3196c148e7dd7 9,22,31,41,112,116,183,190
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/turbopack-1rsxa6-c3_s6x.js
+  s_d33024bee6211e::t_c78dde5eb83431 1
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-17rv2z-v6ove3.js
+  s_d33024bee6211e::t_452c0b9faab88a 599,603,641,1553
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-17rv2z-v6ove3.js.map
+  s_d33024bee6211e::t_7205b1775c3dc9 5-8
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-2wtkeuv483632.js
+  s_d33024bee6211e::t_f9f15eadb4ec15 599,603,641,1553
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-2wtkeuv483632.js.map
+  s_d33024bee6211e::t_04c89d59327422 5-8
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-0hpuf3d60ytnz.js
+  s_d33024bee6211e::t_1f9f2ac8fff150 599,603,641,1553
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-0hpuf3d60ytnz.js.map
+  s_d33024bee6211e::t_d52b6721ead150 5-8
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-1bj5ck1epefxw.js
+  s_d33024bee6211e::t_004efe118b248b 599,603,641,1553
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-1bj5ck1epefxw.js.map
+  s_d33024bee6211e::t_a1ac2c64f4f0d1 1-9
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-298pugfsjj7_-.js
+  s_d33024bee6211e::t_6a3e6e839f312a 599,603,641,1553
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-298pugfsjj7_-.js.map
+  s_d33024bee6211e::t_a38697d7bb6d78 1-9
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-1s01caq1dau-a.js
+  s_d33024bee6211e::t_a950765352f12a 603,607,645,2255-2258,2418-2426,2436-2437,2439-2442,2969
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-1s01caq1dau-a.js.map
+  s_d33024bee6211e::t_8ec66d2a0b50bf 5-12
+crates/pack-tests/tests/snapshot/runtime/browser_library_commonjs_external/output/main.js
+  s_d33024bee6211e::t_5512cdfdd81890 588,592,630
+crates/pack-tests/tests/snapshot/runtime/browser_library_commonjs_external/output/main.js.map
+  s_d33024bee6211e::t_8818143345da54 5-9
+crates/pack-tests/tests/snapshot/runtime/browser_library_promise_external/output/main.js
+  s_d33024bee6211e::t_48f1acfc0cf076 588,592,630
+crates/pack-tests/tests/snapshot/runtime/browser_library_promise_external/output/main.js.map
+  s_d33024bee6211e::t_820b79d9799cbd 5-10
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-22twkxownb6mv.js
+  s_d33024bee6211e::t_48ce8b32eeb2cd 599,603,641,1553
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-22twkxownb6mv.js.map
+  s_d33024bee6211e::t_0b71d1b445b969 1-9
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-3td619nngwjde.js
+  s_d33024bee6211e::t_7d1adf85127694 640,644,682,1610
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-3td619nngwjde.js.map
+  s_d33024bee6211e::t_f1bb285b76fd50 6-9
+crates/pack-tests/tests/snapshot/runtime/library_build_runtime/output/main.js
+  s_d33024bee6211e::t_8bcbeb91a17b18 588,592,630
+crates/pack-tests/tests/snapshot/runtime/library_build_runtime/output/main.js.map
+  s_d33024bee6211e::t_53696ff35c84ac 5-10
+crates/pack-tests/tests/snapshot/runtime/library_build_runtime_legacy/output/main.js
+  s_d33024bee6211e::t_5b3d3a4d83c108 838,842,880
+crates/pack-tests/tests/snapshot/runtime/node_library_build_runtime/output/main.js
+  s_d33024bee6211e::t_e5db6aa1c87358 588,592,630
+crates/pack-tests/tests/snapshot/runtime/node_library_build_runtime/output/main.js.map
+  s_d33024bee6211e::t_6cb10ee4303f2c 5-10
+crates/pack-tests/tests/snapshot/runtime/script_external_reexport/output/main.js
+  s_d33024bee6211e::t_84b524c36637bf 858,862,900
+crates/pack-tests/tests/snapshot/runtime/target_node_runtime/output/_turbopack__runtime.js
+  s_d33024bee6211e::t_3e4091891259ea 579,583,621
+crates/pack-tests/tests/snapshot/runtime/target_node_runtime/output/_turbopack__runtime.js.map
+  s_d33024bee6211e::t_684e037a1886dc 5-9
+next.js
+  s_7fd6ebb35163fb::t_563d8c1651c2d3 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3809b40d54eb8bb273bd160b3820ac01b08cf8f0",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_d33024bee6211e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282c8-ab85-7ab2-92d2-d31cf77030e0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_057b3feedfea9e": 4,
+    "t_10380d42d434e9": 28,
+    "t_38ab8ba58ae8cd": 28,
+    "t_47d42d0c9e6b18": 28,
+    "t_dd2d5d72eaa226": 4,
+    "t_f59a772d03a5eb": 28
+  }
+}

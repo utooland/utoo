@@ -1,0 +1,52 @@
+packages/pack-cli/test/async-groups.test.cjs
+  s_7fd6ebb35163fb::t_64ff4bd819de21 345-347,367
+  s_7fd6ebb35163fb::t_45033265ac683f 334-337,350-351,355,360-361,363-364,370-388
+  s_7fd6ebb35163fb::t_65ae7419189da4 338-344,348-349,352-354,356-359,362,365-366,368-369,389-390
+packages/pack/README.md
+  s_7fd6ebb35163fb::t_8c95cc406a58f3 375-380
+crates/pack-core/src/client/context.rs
+  s_7fd6ebb35163fb::t_2424ae9bb53c99 824,828-830,832
+crates/pack-tests/tests/snapshot/basic/js_filename_dev/output/chunks/input_index_11lo8plvb-si2.dev.js
+  s_7fd6ebb35163fb::t_0b6541cbebf7f1 3
+crates/pack-tests/tests/snapshot/basic/js_filename_dev/output/scripts/main.dev.js
+  s_7fd6ebb35163fb::t_2dc12977fa5b8b 3
+crates/pack-tests/tests/snapshot/basic/public_hmr_api/output/input_index_11lo8plvb-si2.js
+  s_7fd6ebb35163fb::t_2d3f65ffbf1552 3
+crates/pack-tests/tests/snapshot/hmr/dynamic_chunk_lists/output/input_index_11lo8plvb-si2.js
+  s_7fd6ebb35163fb::t_883ebfd736a394 3
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/input_index_11lo8plvb-si2.js
+  s_7fd6ebb35163fb::t_0b61b2f2674449 3
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/main.js
+  s_7fd6ebb35163fb::t_8196c8c5366092 3
+next.js
+  s_7fd6ebb35163fb::t_75bf9f2589da03 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c1239e145435a22d96f030128f26b7b981a25654",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0db00544aaf706": 4,
+    "t_233ba76efa566a": 4,
+    "t_281c9bef005613": 4,
+    "t_2b2fd33fa7b31d": 4,
+    "t_45033265ac683f": 2,
+    "t_62cb8dd5fa85e7": 4,
+    "t_64ff4bd819de21": 2,
+    "t_65ae7419189da4": 21,
+    "t_8c95cc406a58f3": 21,
+    "t_c0b789521bcecb": 4,
+    "t_d27826212f31f0": 4
+  }
+}

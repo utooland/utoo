@@ -1,0 +1,78 @@
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/main.js
+  s_876d054abaec02::t_844f392413bfaf 2516-2520,2536-2538,2540,2542-2547,2550-2554,2560-2561,2680
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/assert.js
+  s_876d054abaec02::t_792f82abf3c04d 17-24,28-30,44,46-50,100-122
+  s_876d054abaec02::t_f2761cc0cf199a 16,123-130
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.f4f37d1f.js
+  s_876d054abaec02::t_cefcb9a03579c0 1258-1262,1278-1280,1282,1284-1289,1292-1296,1302-1303,1422,1541
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.f4f37d1f.js.map
+  s_876d054abaec02::t_cceb1555521c8b 8
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-2nbywrc49wd34.js
+  s_876d054abaec02::t_01380d2ce8677e 1466-1470,1486-1488,1490,1492-1497,1500-1504,1510-1511,1630,1749
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-2nbywrc49wd34.js.map
+  s_876d054abaec02::t_ccc470d057f62c 10
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/stats.json
+  s_876d054abaec02::t_75798305c564be 9,22,31,41,112-113,116,183,185,190
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/turbopack-42sxwwt5artr-.js
+  s_876d054abaec02::t_90ed60609120bf 1
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-1_2zofqcnz4vz.js
+  s_876d054abaec02::t_9345e99f629551 1258-1262,1278-1280,1282,1284-1289,1292-1296,1302-1303,1422,1541
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-1_2zofqcnz4vz.js.map
+  s_876d054abaec02::t_cfba9427d34063 8
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-3uitgu27io-6t.js
+  s_876d054abaec02::t_b86f4ffde44963 1258-1262,1278-1280,1282,1284-1289,1292-1296,1302-1303,1422,1541
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-3uitgu27io-6t.js.map
+  s_876d054abaec02::t_7b0f7674b0f89c 8
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-1zlakgqsp52vv.js
+  s_876d054abaec02::t_f2921667b5c955 1258-1262,1278-1280,1282,1284-1289,1292-1296,1302-1303,1422,1541
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-1zlakgqsp52vv.js.map
+  s_876d054abaec02::t_05b859403e70ab 8
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/input/index.js
+  s_876d054abaec02::t_faed0ed4baaaac 2
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/2fh9le5lx2ox-.js
+  s_876d054abaec02::t_a51348069d1c1a 13,34
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/2fh9le5lx2ox-.js.map
+  s_876d054abaec02::t_0511bf3b3da1eb 5
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-1mf-voi0hsdmq.js
+  s_876d054abaec02::t_51b6c45b14e8f4 3,1258-1262,1278-1280,1282,1284-1289,1292-1296,1302-1303,1422,1541
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-1mf-voi0hsdmq.js.map
+  s_876d054abaec02::t_f53ef930448743 1-9
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-09cvp5a3x3ghh.js
+  s_876d054abaec02::t_b36edb08287a66 1258-1262,1278-1280,1282,1284-1289,1292-1296,1302-1303,1422,1541
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-09cvp5a3x3ghh.js.map
+  s_876d054abaec02::t_759a3cafc04f16 1-9
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-3vc1pobeqatd6.js
+  s_876d054abaec02::t_19a9fc707fef27 2516-2520,2536-2538,2540,2542-2547,2550-2554,2560-2561,2680,2911
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-3vc1pobeqatd6.js.map
+  s_876d054abaec02::t_eb001b3e8546fa 11-12
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-1l0ghameo420z.js
+  s_876d054abaec02::t_4ba9a62f60d3c0 1258-1262,1278-1280,1282,1284-1289,1292-1296,1302-1303,1422,1541
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-1l0ghameo420z.js.map
+  s_876d054abaec02::t_1d99713d751367 1-9
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-2lt--d7zzec44.js
+  s_876d054abaec02::t_8439e64dcb68ca 1299-1303,1319-1321,1323,1325-1330,1333-1337,1343-1344,1463,1598
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-2lt--d7zzec44.js.map
+  s_876d054abaec02::t_1402b1855cc45b 9
+next.js
+  s_876d054abaec02::t_033fc209aa5480 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "06515cd57f21e0a9d069f8a94ae88727b591723e",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_792f82abf3c04d": 39,
+    "t_844f392413bfaf": 38
+  }
+}

@@ -1,0 +1,100 @@
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/input/index.js
+  s_c43c7ad08e4eba::t_d5171ad00f7414 4-11
+crates/pack-core/src/client/context.rs
+  s_c43c7ad08e4eba::t_6685e27c7ff36e 461
+packages/pack-cli/test/async-groups.test.cjs
+  s_c43c7ad08e4eba::t_2cb58f878f74ed 9,15,25,37-38,40,50,52,56,69,96,110,135,146,156,190-191,256-280
+  s_c43c7ad08e4eba::t_0b76e1f448f76e 58-59,226,246-252
+  s_c43c7ad08e4eba::t_650f7576a2f15d 1-8,10-13,16-24,26-33,36,39,48-49,51,62-63,72,75-80,92,95,97-98,104-105,112,134,153,281
+  s_c43c7ad08e4eba::t_cc067c96d4773e 14,41,46-47,55,57,60,90-91,93-94,103,106-109,111,113-114,119-120,126-127,131-133,136-139,194,218
+  s_c43c7ad08e4eba::t_3d0144a04f5860 53-54,64-68,70-71,73-74,81-89,99-102,115-118,121-125,128-130,140-145,147-152,154-155,157-189,192-193,195-217,219-225,227-245,254-255
+  s_c43c7ad08e4eba::t_93b2ca60c59998 34-35
+  s_c43c7ad08e4eba::t_274eab4f854d7e 42-45,61,253
+crates/pack-api/src/analyze.rs
+  s_c43c7ad08e4eba::t_fb64e8262c16b5 157
+packages/pack-shared/src/config.ts
+  s_c43c7ad08e4eba::t_e755a741eb5240 356
+  s_c43c7ad08e4eba::t_09a4b4c338a3b8 357
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/input/left.js
+  s_c43c7ad08e4eba::t_880a22a7b9d0ad 1
+crates/pack-core/src/library/chunking_context.rs
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 23,1046-1047
+  s_c43c7ad08e4eba::t_45edd7148fd908 1027,1039,1043,1063,1065-1069
+crates/pack-api/src/analyze/membership.rs
+  s_c43c7ad08e4eba::t_091ca12595726b 113-118,124-125
+  s_c43c7ad08e4eba::t_4eeacfbf4aac1a 21
+  s_c43c7ad08e4eba::t_0f2e2f3a861eed 119-123,134-138
+packages/pack/docs/features-list.md
+  s_c43c7ad08e4eba::t_e755a741eb5240 51,81
+crates/pack-schema/src/lib.rs
+  s_c43c7ad08e4eba::t_09a4b4c338a3b8 677
+  s_c43c7ad08e4eba::t_e755a741eb5240 674-676
+crates/pack-core/src/config.rs
+  s_c43c7ad08e4eba::t_d811f70e567825 1,590,650
+  s_c43c7ad08e4eba::t_d7d65d01fd7053 2280-2283,2285-2288,2290-2303
+  s_c43c7ad08e4eba::t_fb64e8262c16b5 30-33,35,589,651-667,669-670
+  s_c43c7ad08e4eba::t_6685e27c7ff36e 649,668
+  s_c43c7ad08e4eba::t_40c298d3068b82 34
+  s_c43c7ad08e4eba::t_c1f39c77ff0dfd 2279
+  s_c43c7ad08e4eba::t_1f5cbcb7961c2f 2284
+  s_c43c7ad08e4eba::t_ad641bc29efe68 2289
+crates/pack-api/src/analyze/trace.rs
+  s_c43c7ad08e4eba::t_fb64e8262c16b5 44
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/assert.js
+  s_c43c7ad08e4eba::t_05cf136663c95f 4,66-71,73-80,84,87-107
+  s_c43c7ad08e4eba::t_890574dd2de195 23-24,48-50,63-65,72,81-83,85-86
+crates/pack-core/src/server/contexts.rs
+  s_c43c7ad08e4eba::t_6685e27c7ff36e 298
+packages/pack/docs/features-list.json
+  s_c43c7ad08e4eba::t_09a4b4c338a3b8 286-288,290,501,503
+  s_c43c7ad08e4eba::t_e755a741eb5240 289,504
+  s_29527ad7f1a841::t_fd9beca03b6870 285
+packages/pack/README.md
+  s_c43c7ad08e4eba::t_09a4b4c338a3b8 293-294,296-318,329
+  s_c43c7ad08e4eba::t_e755a741eb5240 295,319-328
+packages/pack/config_schema.json
+  s_c43c7ad08e4eba::t_09a4b4c338a3b8 1473,1477-1483
+  s_c43c7ad08e4eba::t_e755a741eb5240 1474-1476
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/input/right.js
+  s_c43c7ad08e4eba::t_880a22a7b9d0ad 1
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/input_0zjqzsunadhjj.js
+  s_c43c7ad08e4eba::t_8d84f6d2f12ddc 12-33
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/input_1jn9v0jditegb.js
+  s_c43c7ad08e4eba::t_878d2b53dc96a9 1-17
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/input_index_0v35ad79qwm9a.js
+  s_c43c7ad08e4eba::t_d8a81555913460 6-10,15-20
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/input_index_11lo8plvb-si2.js
+  s_c43c7ad08e4eba::t_7d5b31c75eef8e 3,5
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/main.js
+  s_c43c7ad08e4eba::t_0bcd5d25d65b41 3
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/named-async-group_0bx0_2x-mbd-1.js
+  s_c43c7ad08e4eba::t_35f7a92dc0aba7 1-6
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/named-async-group_1nt7ycclofo15.js
+  s_c43c7ad08e4eba::t_7cca8ebfd410c8 1-7
+next.js
+  s_c43c7ad08e4eba::t_7c1d6605308014 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "108fa2924f03c6584b32e6d7027166b6a89c5493",
+  "prompts": {},
+  "sessions": {
+    "s_29527ad7f1a841": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1f7ed-f015-7590-81f3-d562f309751d",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_c43c7ad08e4eba": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22f82-f3a2-7b52-a811-df1366caea5c",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

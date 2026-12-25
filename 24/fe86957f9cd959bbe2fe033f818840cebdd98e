@@ -1,0 +1,34 @@
+packages/utoo-web/tests/Project.test.ts
+  s_a3d400eeec9883::t_e9c162d0456599 759-780
+crates/utoo-wasm/src/persistent_cache_codec.rs
+  s_a3d400eeec9883::t_d287a878e7e4f6 345
+crates/utoo-wasm/build.rs
+  s_a3d400eeec9883::t_1a8e6675f6aa07 75-82,88-92
+  s_a3d400eeec9883::t_45b30c73e3642f 93
+packages/utoo-web/src/project/Project.ts
+  s_a3d400eeec9883::t_29bad748d596e8 65-70
+next.js
+  s_a3d400eeec9883::t_31ca0cba1cff9d 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "24fe86957f9cd959bbe2fe033f818840cebdd98e",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1a8e6675f6aa07": 57,
+    "t_29bad748d596e8": 57,
+    "t_d287a878e7e4f6": 57,
+    "t_e9c162d0456599": 57
+  }
+}

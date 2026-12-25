@@ -1,0 +1,49 @@
+crates/pack-core/src/config.rs
+  s_cfe05dbbec9597::t_6f428e45669a03 545-547,1964-1966,1969
+  s_cfe05dbbec9597::t_fd34ef8c9bb9c9 1967-1968,1970-1972
+packages/pack/README.md
+  s_cfe05dbbec9597::t_6f428e45669a03 276-283
+crates/pack-core/src/client/context.rs
+  s_cfe05dbbec9597::t_6f428e45669a03 602-605
+crates/pack-tests/tests/snapshot/resolving/webpack_condition/input/shared.mjs
+  s_cfe05dbbec9597::t_86a8a50f2acee2 1-3
+crates/pack-tests/tests/snapshot/resolving/webpack_condition/config.json
+  s_cfe05dbbec9597::t_86a8a50f2acee2 1-10
+crates/pack-tests/tests/snapshot/resolving/webpack_condition/input/index.js
+  s_cfe05dbbec9597::t_86a8a50f2acee2 1-3
+packages/pack-shared/src/__test__/webpackCompat.test.ts
+  s_cfe05dbbec9597::t_5b4b57ec675973 15-27,29-32
+  s_cfe05dbbec9597::t_193e275c2bf4c0 4-14,28,33-34
+crates/pack-tests/tests/snapshot/resolving/webpack_condition/input/fallback.cjs
+  s_cfe05dbbec9597::t_86a8a50f2acee2 1
+crates/pack-tests/tests/snapshot/resolving/webpack_condition/input/package.json
+  s_cfe05dbbec9597::t_86a8a50f2acee2 1-10
+packages/pack-shared/src/webpackCompat.ts
+  s_cfe05dbbec9597::t_6f428e45669a03 614-620,622-626
+crates/pack-tests/tests/snapshot/resolving/webpack_condition/output/0ptx2_fjzsw24.js
+  s_cfe05dbbec9597::t_bc061f3e714b07 1-20
+crates/pack-tests/tests/snapshot/resolving/webpack_condition/output/turbopack-3mst44moerrml.js
+  s_cfe05dbbec9597::t_830cd1302e1cd6 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "309dbdac975632ead0299f68c9a3900389e834eb",
+  "prompts": {},
+  "sessions": {
+    "s_cfe05dbbec9597": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2786f-1ae7-7c12-8a3f-dde1ba9b7c4b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_193e275c2bf4c0": 23,
+    "t_5b4b57ec675973": 23,
+    "t_6f428e45669a03": 23,
+    "t_86a8a50f2acee2": 23
+  }
+}

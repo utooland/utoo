@@ -1,0 +1,29 @@
+packages/pack/src/__test__/serveLazyHmrChild.ts
+  s_7fd6ebb35163fb::t_a282c8186679e2 86,97,99-101,104,113-114,130
+packages/pack/src/__test__/serveLazyHmr.test.ts
+  s_7fd6ebb35163fb::t_a282c8186679e2 12,18-46,51
+crates/pack-api/src/versioned_content_map.rs
+  s_7fd6ebb35163fb::t_2ec4f99c72a467 4,8-9,17,54,56,63-65,67,83,94,98,149-150,168-172,174-179,211-216,218
+next.js
+  s_7fd6ebb35163fb::t_c6669387517627 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "757df8133e1ee12abf3ea4e76f91f075a09490d0",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2ec4f99c72a467": 14,
+    "t_a282c8186679e2": 5
+  }
+}

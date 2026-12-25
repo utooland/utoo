@@ -1,0 +1,78 @@
+crates/pack-api/src/versioned_content_map.rs
+  s_7fd6ebb35163fb::t_cd0512cd212ed8 16
+  s_7fd6ebb35163fb::t_7876eeb69a41d5 7,11,53-54,60-63,79,83-95,110,119,136,144-155,159-179,208-220,353,360
+  s_7fd6ebb35163fb::t_41ad5ac1789b90 156-158
+crates/pack-api/src/hmr.rs
+  s_7fd6ebb35163fb::t_7876eeb69a41d5 27-28,32,35-37
+crates/pack-core/src/client/context.rs
+  s_7fd6ebb35163fb::t_c41cde90452e4a 817,820,824-832
+packages/pack/src/__test__/serveLazyHmrChild.ts
+  s_7fd6ebb35163fb::t_fbb1baccc54733 6,13-19,52,55,62,64,67,75,78,91-96,103-107,130-134,143,157-158,160
+  s_7fd6ebb35163fb::t_e9bdd07a962ab4 1-5,7-12,20,22-51,53-54,56-61,63,65-66,68-74,76-77,79-90,97-102,108-129,135-142,146-148,150-156,159,161-169
+  s_7fd6ebb35163fb::t_0a82b8d6428fe3 144-145
+  s_7fd6ebb35163fb::t_a933c85fcb3202 21,149
+crates/pack-napi/src/pack_api/project.rs
+  s_7fd6ebb35163fb::t_6197d3667fef78 913-915,934,965
+  s_7fd6ebb35163fb::t_7876eeb69a41d5 879,898
+.github/workflows/pack-integration.yml
+  s_7fd6ebb35163fb::t_eff0031d142100 99
+crates/pack-api/src/project.rs
+  s_7fd6ebb35163fb::t_7876eeb69a41d5 1652,1659-1660,1706,1708-1715
+packages/pack-cli/test/async-groups.test.cjs
+  s_7fd6ebb35163fb::t_d302e7ded03278 364,372,377,382,385,390,406,409-414
+  s_7fd6ebb35163fb::t_e6d60a0733d16c 292-308,310-317,319-327,329,331-344,363,415
+  s_7fd6ebb35163fb::t_0f435899ddb696 367-370,386-389,407-408
+  s_7fd6ebb35163fb::t_89abf3ad310743 309,318,328,330
+packages/pack-shared/src/config.ts
+  s_7fd6ebb35163fb::t_c41cde90452e4a 241,245-246
+crates/utoo-wasm/src/pack.rs
+  s_7fd6ebb35163fb::t_7876eeb69a41d5 1650
+packages/pack/src/__test__/serveLazyHmr.test.ts
+  s_7fd6ebb35163fb::t_e9bdd07a962ab4 1-35
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/input_index_11lo8plvb-si2.js
+  s_7fd6ebb35163fb::t_3268824a0b5808 3
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/main.js
+  s_7fd6ebb35163fb::t_f4f3130c17fdcb 3,2182,2185,2191,2196,2225,2229-2240,2257,2289,2291,2304-2316,2325,2329,2349,2424-2426
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-17kf5ellft47_.js
+  s_7fd6ebb35163fb::t_d7e413fb21f193 2182,2185,2191,2196,2225,2229-2240,2257,2289,2291,2304-2316,2325,2329,2349,2424-2426,2936
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-17kf5ellft47_.js.map
+  s_7fd6ebb35163fb::t_a435477e924236 9-12
+next.js
+  s_7fd6ebb35163fb::t_3eebaaccf09228 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c6ca223338aed463dc78471bd5c623ecd645a247",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a82b8d6428fe3": 5,
+    "t_0f435899ddb696": 4,
+    "t_6197d3667fef78": 14,
+    "t_65cdb602b3139e": 14,
+    "t_7876eeb69a41d5": 14,
+    "t_7af89ba16f16c5": 14,
+    "t_89abf3ad310743": 4,
+    "t_95810b741dd59e": 14,
+    "t_9a7ee75050657b": 14,
+    "t_a933c85fcb3202": 5,
+    "t_c41cde90452e4a": 14,
+    "t_cd0512cd212ed8": 14,
+    "t_d302e7ded03278": 4,
+    "t_e4c43322de3db9": 5,
+    "t_e6d60a0733d16c": 4,
+    "t_e9bdd07a962ab4": 5,
+    "t_eff0031d142100": 14,
+    "t_fbb1baccc54733": 5
+  }
+}
