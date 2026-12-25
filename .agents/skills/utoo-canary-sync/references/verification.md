@@ -2,7 +2,7 @@
 
 ## 抓取与续跑
 
-修改抓取或扫描逻辑后，在 skill 目录运行 `python3 -B scripts/test_fetch_canaries.py`。至少一次用正式入口对真实上游扫描。演练完成后用新的 H 重扫，确认已合入标签不再出现。若上游 SHA 不变，后续区间边界应保持一致。重叠文件和调用方提示可能随本地补丁变化。
+修改抓取或扫描逻辑后，在 skill 目录运行 `python3 -B scripts/test_fetch_canaries.py`。至少一次用正式入口对真实上游扫描。演练完成后用新的 H 重扫，确认已合入标签不再出现。若上游 SHA 不变，后续区间边界应保持一致。重叠文件和调用方提示可能随本地补丁变化。多标签场景要覆盖中间有引擎变化、末尾只有文档、分支顶端还含未打标签的提交。只合入最后的标签，重扫不得再返回已同步区间。
 
 ## 上层调用方
 
@@ -24,7 +24,7 @@
 
 在隔离主仓中让 `next.js` 检出确切 H，适配 `crates/pack-*`、`crates/utoo-wasm` 与消费方。区分两仓 Cargo.lock，审查 SWC、MDX、lightningcss 和 tokio 来源。工具链变化时核对 rust-toolchain.toml、CI、容器 nightly 和 rust-src。按需分开提交指针、接口、工具链和快照，排除无关生成文件。
 
-1. 每个检查点做针对性编译和回归。遵循项目 AGENTS.md 的 Rust 编辑后检查。先 `cargo fmt` 并审查差异，再 `cargo clippy --all-targets -- -D warnings --no-deps`。
+1. 全量验证针对本轮最终候选。排查冲突时可对中间版本做定向测试。遵循项目 AGENTS.md 的 Rust 编辑后检查。先 `cargo fmt` 并审查差异，再 `cargo clippy --all-targets -- -D warnings --no-deps`。
 2. 跑 `cargo check --locked -p pack-napi --features plugin` 和 `cargo test -p pack-tests`。涉及插件执行 `cargo build --features plugin -p pack-napi --profile release-local`。
 3. 首次测试不设 UPDATE。分析 JS、CSS、runtime、哈希、source map 等差异，定位对应上游或适配提交。只对确认预期的失败用例设置 `UPDATE=1` 并用测试过滤器定向重跑。审查实际改动，取消 UPDATE 后跑完整 Pack 测试。禁止通过跳过测试或全量接受未知结果消除失败。
 4. 读取候选基线的 `.github/workflows/pack-integration.yml` 执行实际 binding 构建、加载和相关 CLI、Loader、Worker、HMR、示例回归。缓存相关改动需在干净的已提交副本中复测。执行 `npm run build:local --workspace @utoo/web` 并按 `utooweb-ci.yml` 运行 demo 浏览器 E2E。

@@ -62,8 +62,14 @@ def scan(repo, head, canary):
             "signal": "turbopack" if turbo else "inspect" if review else "skip",
         })
         previous = sha
-    return {"head": head, "base": base, "canary": canary, "intervals": intervals,
-            "off_mainline": dict(tags)}
+    # The last first-parent tag bounds the whole batch, even if the branch has
+    # advanced since then. Caller review still determines whether to sync at all.
+    latest = None
+    if intervals:
+        last = intervals[-1]
+        latest = {"tags": last["tags"], "sha": last["to"]}
+    return {"head": head, "base": base, "canary": canary, "latest_tagged": latest,
+            "intervals": intervals, "off_mainline": dict(tags)}
 
 
 if __name__ == "__main__":

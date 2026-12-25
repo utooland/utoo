@@ -50,6 +50,25 @@ class CanaryFetchTest(unittest.TestCase):
         resumed = scan(self.repo, "HEAD", refresh(self.repo))
         self.assertEqual(resumed["intervals"], result["intervals"][1:])
 
+    def test_catch_up_uses_one_tagged_endpoint_and_keeps_every_interval(self):
+        # The last release has no engine changes. A later untagged commit and
+        # a numerically higher tag on an earlier commit must not become targets.
+        last = self.add("docs/news.md", "v1.2.3-canary.11")
+        git(self.source, "tag", "v1.2.4-canary.0")
+        git(self.source, "tag", "v9.0.0-canary.99", self.first)
+        git(self.source, "commit", "-qm", "unreleased", "--allow-empty")
+        tip = refresh(self.repo)
+        result = scan(self.repo, self.base, tip)
+        self.assertNotEqual(tip, last)
+        self.assertEqual([i["signal"] for i in result["intervals"]],
+                         ["turbopack", "inspect", "skip"])
+        self.assertEqual(result["latest_tagged"],
+                         {"tags": ["v1.2.3-canary.11", "v1.2.4-canary.0"], "sha": last})
+        git(self.repo, "merge", "-q", "--no-ff", "-m", "catch up", last)
+        resumed = scan(self.repo, "HEAD", tip)
+        self.assertEqual(resumed["intervals"], [])
+        self.assertIsNone(resumed["latest_tagged"])
+
     def test_new_tag_after_cached_scan(self):
         refresh(self.repo)
         latest = self.add("packages/next/src/build/index.ts", "v1.2.3-canary.11")
