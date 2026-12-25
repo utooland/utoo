@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     ops::Deref,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     str::FromStr,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -55,6 +55,10 @@ use crate::persistent_cache::{
 };
 use crate::persistent_cache_dev::DevPersistHandle;
 use crate::tokio_runtime::runtime;
+use crate::virtual_root::{
+    normalize_opfs_path, real_to_virtual_with_root, rewrite_config_paths_to_virtual,
+    virtual_to_real_with_root, VIRTUAL_PROJECT_ROOT,
+};
 
 // https://github.com/dtolnay/inventory/blob/f1be63af0ab00ce41c39f1dd190a624de949c684/src/lib.rs#L105-L148
 unsafe extern "C" {
@@ -680,32 +684,6 @@ pub fn worker_created(worker_id: u32) {
     turbopack_node::worker_pool::web_worker::worker_created(worker_id);
 }
 
-fn normalize_opfs_path(path: &Path) -> PathBuf {
-    let slash_normalized = path.to_string_lossy().replace('\\', "/");
-    let mut normalized = Vec::new();
-    for component in Path::new(&slash_normalized).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match normalized.last() {
-                Some(Component::RootDir) => {}
-                Some(Component::Normal(_)) => {
-                    normalized.pop();
-                }
-                None
-                | Some(Component::CurDir)
-                | Some(Component::ParentDir)
-                | Some(Component::Prefix(_)) => normalized.push(component),
-            },
-            comp => normalized.push(comp),
-        }
-    }
-    if normalized.is_empty() {
-        PathBuf::from("/")
-    } else {
-        normalized.iter().collect()
-    }
-}
-
 fn normalize_lexical_path(base: &Path, target: &str) -> PathBuf {
     let normalized_target = target.replace('\\', "/");
     let joined = if normalized_target.starts_with('/') {
@@ -843,6 +821,7 @@ async fn resolve_project_root() -> Result<String> {
 struct EffectivePackConfig {
     config_json: String,
     output_path: PathBuf,
+    virtual_output_path: PathBuf,
     output_paths: Vec<PathBuf>,
     output_clean: bool,
     watch_ignored: Vec<RcStr>,
@@ -1079,12 +1058,15 @@ async fn load_effective_config(
         }
     }
 
+    let virtual_output_path = real_to_virtual_with_root(&output_path, root_path);
+    rewrite_config_paths_to_virtual(&mut config, root_path);
     let config_json = serde_json::to_string(&config)?;
     serde_json::from_str::<pack_core::config::Config>(&config_json)
         .with_context(|| format!("Invalid utoopack configuration: {config_json}"))?;
     Ok(EffectivePackConfig {
         config_json,
         output_path,
+        virtual_output_path,
         output_paths,
         output_clean,
         watch_ignored,
@@ -1149,17 +1131,16 @@ async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()>
 }
 
 fn build_project_options(
-    project_root: &str,
     effective: &EffectivePackConfig,
     dev: bool,
     watch_enable: bool,
 ) -> ProjectOptions {
-    let project_path: RcStr = project_root.into();
+    let virtual_root: RcStr = VIRTUAL_PROJECT_ROOT.into();
     ProjectOptions {
-        root_path: project_path.clone(),
-        project_path: project_path.clone(),
+        root_path: virtual_root.clone(),
+        project_path: virtual_root.clone(),
         config: effective.config_json.clone().into(),
-        build_id: project_path,
+        build_id: virtual_root,
         watch: WatchOptions {
             enable: watch_enable,
             ignored: effective.watch_ignored.clone(),
@@ -1179,9 +1160,9 @@ async fn create_pack_project(
     start_watcher: bool,
     dependency_tracking: bool,
 ) -> Result<Arc<PackProject>> {
-    let options = build_project_options(&project_root, effective, dev, watch_enable);
+    let options = build_project_options(effective, dev, watch_enable);
     let container_name: RcStr = if effective.persistent_caching {
-        deterministic_container_name(dev, &effective.output_path)
+        deterministic_container_name(dev, &effective.virtual_output_path)
     } else {
         format!(
             "utoopack-web-{}-{}",
@@ -1393,9 +1374,10 @@ async fn sync_expected_output_assets(
     expected_assets: &[(RcStr, ResolvedVc<Box<dyn OutputAsset>>)],
     sync_mode: OutputAssetSyncMode,
 ) -> Result<()> {
+    let real_root = Path::new(&pack_project.project_root);
     let mut targets: Vec<(PathBuf, ResolvedVc<Box<dyn OutputAsset>>)> = Vec::new();
     for (path_str, asset) in expected_assets {
-        let path = PathBuf::from(path_str.as_str());
+        let path = virtual_to_real_with_root(Path::new(path_str.as_str()), real_root);
         let should_write = match sync_mode {
             OutputAssetSyncMode::None => false,
             OutputAssetSyncMode::MissingOnly => tokio_fs_ext::metadata(&path).await.is_err(),
@@ -1635,6 +1617,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         let ephemeral_effective = EffectivePackConfig {
             config_json: effective.config_json.clone(),
             output_path: effective.output_path.clone(),
+            virtual_output_path: effective.virtual_output_path.clone(),
             output_paths: effective.output_paths.clone(),
             output_clean: effective.output_clean,
             watch_ignored: effective.watch_ignored.clone(),

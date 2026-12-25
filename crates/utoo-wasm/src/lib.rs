@@ -7,6 +7,12 @@
     allow(dead_code)
 )]
 pub(crate) mod persistent_cache_codec;
+#[cfg(any(all(target_family = "wasm", target_os = "unknown"), test))]
+#[cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    allow(dead_code)
+)]
+pub(crate) mod virtual_root;
 
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 mod wasm_entry {

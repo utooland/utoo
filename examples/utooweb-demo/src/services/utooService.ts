@@ -85,8 +85,10 @@ export const deleteProjectFiles = async (
 };
 
 export const initializeProject = async () => {
+  const e2eCwd = new URLSearchParams(location.search).get("e2eCwd");
+  const effectiveCwd = e2eCwd && e2eCwd.startsWith("/") ? e2eCwd : projectName;
   const projectInstance = new UtooProject({
-    cwd: projectName,
+    cwd: effectiveCwd,
     workerUrl,
     threadWorkerUrl,
     loaderWorkerUrl,

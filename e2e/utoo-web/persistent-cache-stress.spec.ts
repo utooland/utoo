@@ -2008,3 +2008,248 @@ test("@stress case 8: dev session.close() concurrent with project.dispose() flus
 
   assertNoUnexpectedErrors(consoleMessages, pageErrors);
 });
+
+test("case 9: virtual project root relocates persistent cache across OPFS directories with rebuild and dev HMR", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const consoleMessages = collectConsoleMessages(page);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  const dirA = "/reloc-dir-a";
+  const dirB = "/reloc-dir-b";
+  const makeAppTsx = (marker: string) => `import { useState } from "react";
+
+export function App() {
+  const [count, setCount] = useState(0);
+  return (
+    <main data-marker="${marker}">
+      <h1>Relocation ${marker}</h1>
+      <button onClick={() => setCount((c) => c + 1)}>{count}</button>
+    </main>
+  );
+}
+`;
+
+  // 1. Seed and cold-build inside /reloc-dir-a.
+  await page.goto(`/?e2eEmptyProject=1&e2eCwd=${encodeURIComponent(dirA)}`);
+  await waitForProjectReady(page);
+  await cleanProjectRoot(page);
+  await writeFiles(page, {
+    "package.json": REACT_PKG_JSON,
+    "tsconfig.json": COMMON_TSCONFIG,
+    "src/index.tsx": INDEX_TSX,
+    "src/styles.css": "body { margin: 0; font-family: sans-serif; }\n",
+    "src/App.tsx": makeAppTsx("RELOC_MARKER_V1"),
+  });
+  await installDeps(page);
+
+  const coldStart = consoleMessages.length;
+  const cold = await runBuild(page, { persistentCaching: true });
+  expect(cold.fatalIssues).toEqual([]);
+  expect(cold.bundleJs).toContain("RELOC_MARKER_V1");
+  const coldSaved = await waitForConsoleMatch(
+    consoleMessages,
+    SAVED_LOG_PATTERN,
+    coldStart,
+    30_000,
+  );
+  expect(coldSaved).toContain("skipped_write=false");
+
+  // 2. Copy the entire directory (excluding build output) from /reloc-dir-a to /reloc-dir-b
+  // via raw OPFS, then delete /reloc-dir-a so /reloc-dir-b cannot accidentally read the old root.
+  await page.evaluate(
+    async ({ fromName, toName }) => {
+      const opfsRoot = await navigator.storage.getDirectory();
+      const removeIfExists = async (
+        parent: FileSystemDirectoryHandle,
+        name: string,
+      ) => {
+        try {
+          await parent.removeEntry(name, { recursive: true });
+        } catch {
+          // ignore if absent
+        }
+      };
+      const copyDir = async (
+        src: FileSystemDirectoryHandle,
+        dst: FileSystemDirectoryHandle,
+        skipTopLevel: Set<string>,
+        depth = 0,
+      ) => {
+        for await (const [name, handle] of (src as any).entries()) {
+          if (depth === 0 && skipTopLevel.has(name)) continue;
+          if (handle.kind === "directory") {
+            const subDst = await dst.getDirectoryHandle(name, { create: true });
+            await copyDir(
+              handle as FileSystemDirectoryHandle,
+              subDst,
+              skipTopLevel,
+              depth + 1,
+            );
+          } else {
+            const file = await (handle as FileSystemFileHandle).getFile();
+            const dstFile = await dst.getFileHandle(name, { create: true });
+            const writable = await dstFile.createWritable();
+            await writable.write(file);
+            await writable.close();
+          }
+        }
+      };
+
+      const srcDir = await opfsRoot.getDirectoryHandle(fromName);
+      await removeIfExists(opfsRoot, toName);
+      const dstDir = await opfsRoot.getDirectoryHandle(toName, {
+        create: true,
+      });
+      await copyDir(srcDir, dstDir, new Set([".stress-dist"]));
+      await opfsRoot.removeEntry(fromName, { recursive: true });
+    },
+    { fromName: dirA.slice(1), toName: dirB.slice(1) },
+  );
+
+  // 3. Boot a fresh worker at /reloc-dir-b and verify cache hit + emitted output in the new root.
+  await page.goto(`/?e2eEmptyProject=1&e2eCwd=${encodeURIComponent(dirB)}`);
+  await waitForProjectReady(page);
+  const relocatedStart = consoleMessages.length;
+  const relocated = await runBuild(page, { persistentCaching: true });
+  expect(relocated.fatalIssues).toEqual([]);
+  expect(relocated.bundleJs).toContain("RELOC_MARKER_V1");
+  const relocatedOpen = await waitForConsoleMatch(
+    consoleMessages,
+    OPEN_LOG_PATTERN,
+    relocatedStart,
+    30_000,
+  );
+  expect(relocatedOpen).toContain("hit=true");
+  expect(relocatedOpen).toContain("state=cached");
+  const afterRelocLogs = consoleMessages.slice(relocatedStart).map(stripAnsi);
+  expect(
+    afterRelocLogs.some((line) => INVALIDATED_WARN_PATTERN.test(line)),
+  ).toBe(false);
+
+  // 4. Edit src/App.tsx in /reloc-dir-b and verify incremental rebuild picks up the change.
+  await writeFiles(page, { "src/App.tsx": makeAppTsx("RELOC_MARKER_V2") });
+  const warmStart = consoleMessages.length;
+  const warm = await runBuild(page, { persistentCaching: true });
+  expect(warm.fatalIssues).toEqual([]);
+  expect(warm.bundleJs).toContain("RELOC_MARKER_V2");
+  expect(warm.bundleJs).not.toContain("RELOC_MARKER_V1");
+  await waitForConsoleMatch(
+    consoleMessages,
+    SAVED_LOG_PATTERN,
+    warmStart,
+    30_000,
+  );
+
+  // 5. Start dev() in /reloc-dir-b and verify OPFS watcher event path remapping triggers HMR.
+  const devResult = await page.evaluate(async (markerV3) => {
+    const project = (window as any).project;
+    let updateCount = 0;
+    let resolveInitial!: () => void;
+    let resolveUpdated!: () => void;
+    let rejectDev!: (err: Error) => void;
+
+    const initialDone = new Promise<void>((res, rej) => {
+      resolveInitial = res;
+      rejectDev = rej;
+    });
+    const updatedDone = new Promise<void>((res) => {
+      resolveUpdated = res;
+    });
+
+    const timer = setTimeout(
+      () => rejectDev(new Error("case 9 dev HMR timed out")),
+      60_000,
+    );
+
+    const session = await project.dev({
+      persistentCaching: true,
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: {
+          path: ".stress-dev-dist",
+          publicPath: "/preview/.stress-dev-dist",
+          clean: true,
+        },
+        nodePolyFill: true,
+      },
+      onUpdate: (res: { issues?: Array<{ severity?: string }> }) => {
+        const fatal = (res.issues ?? []).filter(
+          (i) => i.severity === "error" || i.severity === "fatal",
+        );
+        if (fatal.length > 0) {
+          clearTimeout(timer);
+          rejectDev(new Error(JSON.stringify(fatal)));
+          return;
+        }
+        updateCount += 1;
+        if (updateCount === 1) {
+          resolveInitial();
+        } else {
+          resolveUpdated();
+        }
+      },
+    });
+
+    try {
+      await initialDone;
+      const nextApp = `import { useState } from "react";
+
+export function App() {
+  const [count, setCount] = useState(0);
+  return (
+    <main data-marker="${markerV3}">
+      <h1>Relocation ${markerV3}</h1>
+      <button onClick={() => setCount((c) => c + 1)}>{count}</button>
+    </main>
+  );
+}
+`;
+      await project.writeFile("src/App.tsx", nextApp, "utf8");
+      await Promise.race([
+        updatedDone,
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error("HMR update timed out")), 30_000),
+        ),
+      ]);
+
+      const readBundle = async (dir: string): Promise<string> => {
+        let out = "";
+        let entries: Array<{ name: string; isDirectory: () => boolean }> = [];
+        try {
+          entries = await project.readdir(dir);
+        } catch {
+          return out;
+        }
+        for (const entry of entries) {
+          const full = `${dir}/${entry.name}`;
+          if (entry.isDirectory()) {
+            out += await readBundle(full);
+          } else if (entry.name.endsWith(".js")) {
+            out += await project.readFile(full, "utf8");
+          }
+        }
+        return out;
+      };
+
+      const devBundle = await readBundle(".stress-dev-dist");
+      return { updateCount, devBundle };
+    } finally {
+      clearTimeout(timer);
+      await session.close();
+    }
+  }, "RELOC_MARKER_V3");
+
+  expect(devResult.updateCount).toBeGreaterThanOrEqual(2);
+  expect(devResult.devBundle).toContain("RELOC_MARKER_V3");
+
+  // Clean up relocated directory.
+  await page.evaluate(async (name) => {
+    const opfsRoot = await navigator.storage.getDirectory();
+    await opfsRoot.removeEntry(name, { recursive: true });
+  }, dirB.slice(1));
+
+  assertNoUnexpectedErrors(consoleMessages, pageErrors);
+});
