@@ -46,7 +46,9 @@ use turbopack_ecmascript::{
 };
 use turbopack_ecmascript_runtime::RuntimeType;
 
-use crate::library::ecmascript::chunk::{EcmascriptLibraryChunk, EcmascriptLibraryEvaluateChunk};
+use crate::library::ecmascript::{
+    EcmascriptLibraryChunk, EcmascriptLibraryEvaluateChunk, StandaloneOptimizations,
+};
 
 #[turbo_tasks::task_input]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, DeterministicHash, Encode, Decode)]
@@ -334,20 +336,26 @@ impl LibraryChunkingContext {
         self.is_node_platform
     }
 
-    pub(crate) fn can_prune_runtime(
+    pub(crate) fn standalone_optimizations(
         &self,
         options: &EcmascriptEmitOptions,
         other_chunks: &[ResolvedVc<Box<dyn OutputAsset>>],
         has_async_modules: bool,
-    ) -> bool {
-        !has_async_modules
-            && other_chunks.is_empty()
-            && !self.is_node_platform
-            && !self.shared_chunks
-            && options
-                .swc_minify_options
-                .as_ref()
-                .is_some_and(|options| options.compress.is_some())
+    ) -> Option<StandaloneOptimizations> {
+        let minify = options.swc_minify_options.as_ref()?;
+        if has_async_modules
+            || !other_chunks.is_empty()
+            || self.is_node_platform
+            || self.shared_chunks
+            || minify.compress.is_none()
+        {
+            return None;
+        }
+        Some(StandaloneOptimizations {
+            // Without scope hoisting many small factories repeat the same key
+            // declarations, which can increase the compressed transfer size.
+            share_import_keys: self.enable_module_merging && minify.mangle.is_some(),
+        })
     }
 }
 
@@ -443,9 +451,15 @@ impl LibraryChunkingContext {
                 hasher.write_value("library-evaluate-v1");
                 // The module bytes alone do not reflect changes to the runtime template.
                 let emit_options = EcmascriptEmitOptions::get_or_default(Vc::upcast(self)).await?;
-                if this.can_prune_runtime(&emit_options, &other_chunks, *needs_async_runtime.await?)
-                {
+                if let Some(optimizations) = this.standalone_optimizations(
+                    &emit_options,
+                    &other_chunks,
+                    *needs_async_runtime.await?,
+                ) {
                     hasher.write_value("pruned-web-runtime-v1");
+                    if optimizations.share_import_keys {
+                        hasher.write_value("shared-import-keys-v1");
+                    }
                 }
                 hasher.write_value(chunk_content_hash.as_str());
                 hasher.write_ref(&this.runtime_root);

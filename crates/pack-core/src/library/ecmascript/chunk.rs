@@ -468,11 +468,9 @@ impl EcmascriptLibraryEvaluateChunk {
         let emit_options =
             EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context)).await?;
         let other_chunks = this.other_chunks.await?;
-        let stage = if context.can_prune_runtime(&emit_options, &other_chunks, has_async_modules) {
-            CodegenStage::LowerStandalone
-        } else {
-            CodegenStage::Lower
-        };
+        let stage = context
+            .standalone_optimizations(&emit_options, &other_chunks, has_async_modules)
+            .map_or(CodegenStage::Lower, CodegenStage::LowerStandalone);
         let mut code =
             generate_library_code(code.build(), environment, source_map_options, stage).await?;
 
