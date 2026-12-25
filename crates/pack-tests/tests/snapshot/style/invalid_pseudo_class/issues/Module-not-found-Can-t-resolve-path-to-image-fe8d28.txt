@@ -1,13 +1,13 @@
-warning - [resolve] /style/invalid_pseudo_class/input/index.less:34:5  Module not found: Can't resolve '<path-to-image>'
+warning - [resolve] /style/invalid_pseudo_class/input/index.less:33:5  Module not found: Can't resolve '<path-to-image>'
   
-      30 |     background-image: url('');
-      31 | }
-      32 | 
-      33 | .layoutContainer2 {
+      29 |     background-image: url('');
+      30 | }
+      31 | 
+      32 | .layoutContainer2 {
          +     v
-      34 +     background-image: url(<path-to-image>) lightgray 50% / cover no-repeat
+      33 +     background-image: url(<path-to-image>) lightgray 50% / cover no-repeat
          +     ^
-      35 | }
+      34 | }
   
   
   
