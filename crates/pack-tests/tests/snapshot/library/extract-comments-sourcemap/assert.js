@@ -28,6 +28,17 @@ assert.match(
   /package license/,
 );
 
-const sandbox = { URL };
-vm.runInNewContext(content, sandbox, { timeout: 2000 });
-assert.equal(sandbox.MyLibrary.value, 42);
+// This entry needs no context map, dynamic namespace proxy or script loader.
+assert.doesNotMatch(content, /MODULE_NOT_FOUND|new Proxy|Failed to load script/);
+for (const sandbox of [
+  { URL },
+  { URL, exports: {} },
+  { URL, exports: {}, module: { exports: {} } },
+]) {
+  vm.runInNewContext(content, sandbox, { timeout: 2000 });
+  const library = sandbox.module
+    ? sandbox.module.exports
+    : (sandbox.exports ?? sandbox).MyLibrary;
+  assert.equal(library.value, 42);
+  assert.deepEqual(Object.keys(library), ["value"]);
+}

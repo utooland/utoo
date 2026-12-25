@@ -39,6 +39,7 @@ use turbopack_ecmascript::parse::{IdentCollector, generate_js_source_map};
 
 pub(super) enum CodegenStage {
     Lower,
+    LowerStandalone,
     EmitMinified,
 }
 
@@ -61,7 +62,7 @@ pub(super) async fn generate_library_code(
     } else {
         EsVersion::Es5
     };
-    let lower = matches!(stage, CodegenStage::Lower);
+    let lower = !matches!(stage, CodegenStage::EmitMinified);
     let lower_global_this = lower
         && !*environment
             .runtime_versions()
@@ -107,9 +108,12 @@ pub(super) async fn generate_library_code(
             let unresolved_mark = Mark::new();
             let top_level_mark = Mark::new();
             program.mutate(resolver(unresolved_mark, top_level_mark, false));
+            let pruned = matches!(stage, CodegenStage::LowerStandalone)
+                && super::runtime_helpers::prune_unused_helpers(&mut program);
             // Compare after resolving bindings, before hygiene/fixer can change formatting.
             // ES5 still needs emission to normalize raw literals and statement separators.
-            let original_program = (lower && target != EsVersion::Es5).then(|| program.clone());
+            let original_program =
+                (lower && !pruned && target != EsVersion::Es5).then(|| program.clone());
             // Library output is self-contained: new transform helpers cannot be imports.
             let has_helpers = if lower {
                 HELPERS.set(&Helpers::new(false), || {

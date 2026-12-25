@@ -20,7 +20,7 @@ use turbopack_core::{
         ChunkGroupResult, ChunkItem, ChunkItemOrBatchWithAsyncModuleInfo,
         ChunkItemWithAsyncModuleInfo, ChunkType, ChunkableModule, ChunkingConfig, ChunkingConfigs,
         ChunkingContext, EmitOption, EmitOptions, EntryChunkGroupResult, EvaluatableAsset,
-        NamedAsyncGroup, SourceMapSourceType, UnusedReferences,
+        EvaluatableAssets, NamedAsyncGroup, SourceMapSourceType, UnusedReferences,
         availability_info::AvailabilityInfo,
         chunk_group::{MakeChunkGroupResult, make_chunk_group},
         chunk_id_strategy::ModuleIdStrategy,
@@ -333,10 +333,46 @@ impl LibraryChunkingContext {
     pub fn is_node_platform(&self) -> bool {
         self.is_node_platform
     }
+
+    pub(crate) fn can_prune_runtime(
+        &self,
+        options: &EcmascriptEmitOptions,
+        other_chunks: &[ResolvedVc<Box<dyn OutputAsset>>],
+        has_async_modules: bool,
+    ) -> bool {
+        !has_async_modules
+            && other_chunks.is_empty()
+            && !self.is_node_platform
+            && !self.shared_chunks
+            && options
+                .swc_minify_options
+                .as_ref()
+                .is_some_and(|options| options.compress.is_some())
+    }
 }
 
 #[turbo_tasks::value_impl]
 impl LibraryChunkingContext {
+    // Both the filename hash and runtime generation must agree on async support.
+    #[turbo_tasks::function]
+    pub(crate) async fn needs_async_runtime(
+        &self,
+        module_graph: Vc<ModuleGraph>,
+        entries: Vc<EvaluatableAssets>,
+    ) -> Result<Vc<bool>> {
+        if !matches!(self.runtime_type, RuntimeType::Production)
+            || !module_graph.async_module_info().await?.is_empty()
+        {
+            return Ok(Vc::cell(true));
+        }
+        for entry in &*entries.await? {
+            if *entry.is_self_async().await? {
+                return Ok(Vc::cell(true));
+            }
+        }
+        Ok(Vc::cell(false))
+    }
+
     #[turbo_tasks::function]
     pub(crate) async fn ecmascript_chunk_ident_with_filename_template(
         self: Vc<Self>,
@@ -380,6 +416,7 @@ impl LibraryChunkingContext {
         ident: Vc<AssetIdent>,
         ecmascript_chunk: Vc<EcmascriptChunk>,
         other_chunks: Vc<OutputAssets>,
+        needs_async_runtime: Vc<bool>,
     ) -> Result<Vc<AssetIdent>> {
         let ident = ident.await?;
         let query = QString::from(ident.query.as_str());
@@ -404,6 +441,12 @@ impl LibraryChunkingContext {
                 // Shared non-entry chunks retain their module-only content hashes.
                 let mut hasher = Xxh3Hash64Hasher::new();
                 hasher.write_value("library-evaluate-v1");
+                // The module bytes alone do not reflect changes to the runtime template.
+                let emit_options = EcmascriptEmitOptions::get_or_default(Vc::upcast(self)).await?;
+                if this.can_prune_runtime(&emit_options, &other_chunks, *needs_async_runtime.await?)
+                {
+                    hasher.write_value("pruned-web-runtime-v1");
+                }
                 hasher.write_value(chunk_content_hash.as_str());
                 hasher.write_ref(&this.runtime_root);
                 hasher.write_ref(&this.runtime_export);
@@ -966,6 +1009,7 @@ impl ChunkingContext for LibraryChunkingContext {
                             ident,
                             *ecmascript_chunk,
                             other_chunks,
+                            self.needs_async_runtime(*module_graph, evaluatable_assets),
                         );
 
                         Ok(ResolvedVc::upcast(
