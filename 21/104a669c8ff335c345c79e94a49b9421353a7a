@@ -1,0 +1,20 @@
+crates/utoo-wasm/src/pack.rs
+  h_d7a261a277bab8 77-78,84-190,226,364,368,372-374,387,391,403-405,456,459-462,760,886-887,890-893,898-901,914,1008,1035,1052-1054,1065,1095,1273-1349,1425-1427,1429-1431,1478-1480,1486-1495,1497-1510,1515-1521
+e2e/utoo-web/utooweb-demo.spec.ts
+  h_d7a261a277bab8 195-198
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  h_d7a261a277bab8 297-300,561-562,564,566-572
+packages/utoo-web/tests/cjs.test.ts
+  h_d7a261a277bab8 1060-1083
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "21104a669c8ff335c345c79e94a49b9421353a7a",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

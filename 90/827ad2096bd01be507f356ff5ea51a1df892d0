@@ -1,0 +1,18 @@
+crates/utoo-wasm/src/pack.rs
+  h_d7a261a277bab8 21-24,57-81,376-439,752-756,840-846,850-858,869-873
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  h_d7a261a277bab8 28,37-49,453,510-513,535,542,546,558,562,583,587,646,650,662-663,666,694
+packages/utoo-web/tests/cjs.test.ts
+  h_d7a261a277bab8 796-862
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "90827ad2096bd01be507f356ff5ea51a1df892d0",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}
