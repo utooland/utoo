@@ -73,6 +73,10 @@ jobs:
           fi
           echo "Publishing with tag: $TAG"
 
+          PACK_SHARED_VERSION=$(node .github/scripts/resolve-pack-shared-version.mjs "${TAG}")
+          echo "Pinning @utoo/pack-shared to ${PACK_SHARED_VERSION}"
+
+          npm pkg set "dependencies.@utoo/pack-shared=${PACK_SHARED_VERSION}" --workspace=@utoo/web &&
           npm version --workspace=@utoo/web "${VERSION}" --no-git-tag-version --workspaces-update=false &&
           npm publish --workspace=@utoo/web --access public --tag "${TAG}"
         env:
