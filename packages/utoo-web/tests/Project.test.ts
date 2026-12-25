@@ -11,6 +11,8 @@ class MockWorker extends EventTarget {
     watchOptions: unknown;
     persistentCaching: unknown;
     ignorePersistentCache: unknown;
+    persistentCacheMaxRawBytes: unknown;
+    persistentCacheMaxCompressedBytes: unknown;
   }> = [];
   static stopDevCalls: Array<number | undefined> = [];
   static buildCalls: Array<{ options: unknown }> = [];
@@ -29,6 +31,8 @@ class MockWorker extends EventTarget {
     watchOptions: unknown,
     persistentCaching: unknown,
     ignorePersistentCache: unknown,
+    persistentCacheMaxRawBytes: unknown,
+    persistentCacheMaxCompressedBytes: unknown,
   ) => Promise<{ sessionId: number }>;
   static stopDevImpl?: (sessionId?: number) => Promise<void>;
   static nextSessionId = 0;
@@ -65,6 +69,8 @@ class MockWorker extends EventTarget {
             watchOptions: unknown,
             persistentCaching: unknown,
             ignorePersistentCache: unknown,
+            persistentCacheMaxRawBytes: unknown,
+            persistentCacheMaxCompressedBytes: unknown,
           ) => {
             MockWorker.devCalls.push({
               config,
@@ -72,6 +78,8 @@ class MockWorker extends EventTarget {
               watchOptions,
               persistentCaching,
               ignorePersistentCache,
+              persistentCacheMaxRawBytes,
+              persistentCacheMaxCompressedBytes,
             });
             if (MockWorker.devImpl) {
               return MockWorker.devImpl(
@@ -80,6 +88,8 @@ class MockWorker extends EventTarget {
                 watchOptions,
                 persistentCaching,
                 ignorePersistentCache,
+                persistentCacheMaxRawBytes,
+                persistentCacheMaxCompressedBytes,
               );
             }
             return { sessionId: ++MockWorker.nextSessionId };
@@ -607,7 +617,7 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
 });
 
 describe("Project persistent cache crash invalidation", () => {
-  it("forwards persistentCaching and ignorePersistentCache in dev() and build()", async () => {
+  it("forwards persistentCaching, ignorePersistentCache, and size limits in dev() and build()", async () => {
     MockWorker.buildImpl = async () => ({ issues: [] });
     project = createProject();
 
@@ -616,6 +626,8 @@ describe("Project persistent cache crash invalidation", () => {
       watchOptions: { ignored: [".cache-tmp"] },
       persistentCaching: true,
       ignorePersistentCache: true,
+      persistentCacheMaxRawBytes: 192 * 1024 * 1024,
+      persistentCacheMaxCompressedBytes: 96 * 1024 * 1024,
     });
     await session.close();
 
@@ -623,6 +635,8 @@ describe("Project persistent cache crash invalidation", () => {
       config: { mode: "production" } as any,
       persistentCaching: true,
       ignorePersistentCache: true,
+      persistentCacheMaxRawBytes: 256 * 1024 * 1024,
+      persistentCacheMaxCompressedBytes: 128 * 1024 * 1024,
     });
 
     expect(MockWorker.devCalls).toHaveLength(1);
@@ -632,6 +646,12 @@ describe("Project persistent cache crash invalidation", () => {
     });
     expect(MockWorker.devCalls[0].persistentCaching).toBe(true);
     expect(MockWorker.devCalls[0].ignorePersistentCache).toBe(true);
+    expect(MockWorker.devCalls[0].persistentCacheMaxRawBytes).toBe(
+      192 * 1024 * 1024,
+    );
+    expect(MockWorker.devCalls[0].persistentCacheMaxCompressedBytes).toBe(
+      96 * 1024 * 1024,
+    );
 
     expect(MockWorker.buildCalls).toEqual([
       {
@@ -639,6 +659,8 @@ describe("Project persistent cache crash invalidation", () => {
           config: { mode: "production" },
           persistentCaching: true,
           ignorePersistentCache: true,
+          persistentCacheMaxRawBytes: 256 * 1024 * 1024,
+          persistentCacheMaxCompressedBytes: 128 * 1024 * 1024,
         },
       },
     ]);

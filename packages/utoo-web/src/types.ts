@@ -148,6 +148,16 @@ export interface DevOptions {
    * and overwrite the persistent cache on success.
    */
   ignorePersistentCache?: boolean;
+  /**
+   * Maximum uncompressed persistent cache snapshot size in bytes.
+   * Overrides `config.persistentCacheMaxRawBytes`. Defaults to 128 MiB and is clamped to 384 MiB.
+   */
+  persistentCacheMaxRawBytes?: number;
+  /**
+   * Maximum compressed persistent cache blob size in bytes.
+   * Overrides `config.persistentCacheMaxCompressedBytes`. Defaults to 64 MiB and is clamped to 192 MiB.
+   */
+  persistentCacheMaxCompressedBytes?: number;
 }
 
 export interface BuildCallOptions {
@@ -168,6 +178,16 @@ export interface BuildCallOptions {
    * run a cold build, and overwrite the persistent cache on success.
    */
   ignorePersistentCache?: boolean;
+  /**
+   * Maximum uncompressed persistent cache snapshot size in bytes.
+   * Overrides `config.persistentCacheMaxRawBytes`. Defaults to 128 MiB and is clamped to 384 MiB.
+   */
+  persistentCacheMaxRawBytes?: number;
+  /**
+   * Maximum compressed persistent cache blob size in bytes.
+   * Overrides `config.persistentCacheMaxCompressedBytes`. Defaults to 64 MiB and is clamped to 192 MiB.
+   */
+  persistentCacheMaxCompressedBytes?: number;
 }
 
 export interface DevSession {
@@ -228,6 +248,8 @@ export type RemoteDevArgs = [
   watchOptions?: WatchOptionsConfig,
   persistentCaching?: boolean,
   ignorePersistentCache?: boolean,
+  persistentCacheMaxRawBytes?: number,
+  persistentCacheMaxCompressedBytes?: number,
 ];
 
 export type RemoteProjectEndpoint = Omit<ProjectEndpoint, "dev"> & {

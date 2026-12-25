@@ -45,6 +45,8 @@ export class ForkedProject implements ProjectEndpoint {
       options?.watchOptions,
       options?.persistentCaching,
       options?.ignorePersistentCache,
+      options?.persistentCacheMaxRawBytes,
+      options?.persistentCacheMaxCompressedBytes,
     );
   }
 

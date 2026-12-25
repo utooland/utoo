@@ -158,12 +158,37 @@ struct InvalidationMarker {
     reason_code: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SnapshotIdentity {
+    pub(crate) slot: CacheSlot,
+    pub(crate) generation: u64,
+    pub(crate) checksum: u64,
+    pub(crate) epoch: u64,
+}
+
+enum SnapshotMatch {
+    StillCurrent,
+    Superseded(Option<CacheManifest>),
+    ManifestUnavailable,
+}
+
 pub(crate) struct LoadedSnapshot {
     pub(crate) slot: CacheSlot,
     pub(crate) generation: u64,
     pub(crate) checksum: u64,
     pub(crate) compressed_len: usize,
     pub(crate) raw: Vec<u8>,
+}
+
+impl LoadedSnapshot {
+    pub(crate) fn identity(&self, epoch: u64) -> SnapshotIdentity {
+        SnapshotIdentity {
+            slot: self.slot,
+            generation: self.generation,
+            checksum: self.checksum,
+            epoch,
+        }
+    }
 }
 
 pub(crate) struct PersistentCacheStore {
@@ -181,7 +206,10 @@ pub(crate) struct PersistentCacheStore {
     min_valid_epoch: AtomicU64,
     /// Tracks the last committed `(slot, generation, epoch)`.
     active_slot: Mutex<Option<(CacheSlot, u64, u64)>>,
-    circuit_open: AtomicBool,
+    io_circuit_open: AtomicBool,
+    /// Last limits that tripped the budget circuit breaker; retrying with strictly higher
+    /// raw/compressed limits is allowed, while equal or tighter limits skip persistence.
+    budget_circuit_limits: Mutex<Option<PersistentCacheLimits>>,
 }
 
 impl PersistentCacheStore {
@@ -221,7 +249,8 @@ impl PersistentCacheStore {
             epoch_seq: AtomicU64::new(1),
             min_valid_epoch: AtomicU64::new(1),
             active_slot: Mutex::new(None),
-            circuit_open: AtomicBool::new(false),
+            io_circuit_open: AtomicBool::new(false),
+            budget_circuit_limits: Mutex::new(None),
         }
     }
 
@@ -366,58 +395,110 @@ impl PersistentCacheStore {
         }
     }
 
-    /// Deletes the inactive opposite slot once snapshot hydration has succeeded, provided this
-    /// session's epoch, in-memory active slot/generation, and on-disk manifest still match.
-    pub(crate) async fn cleanup_inactive_slot(
-        &self,
-        expected_slot: CacheSlot,
-        expected_generation: u64,
-        expected_epoch: u64,
-    ) {
-        let _guard = self.save_lock.lock().await;
-        if expected_epoch < self.min_valid_epoch.load(Ordering::Acquire) {
-            return;
+    /// Verifies that `id` is still the active snapshot in both memory and on-disk `manifest.json`.
+    /// Callers must hold `self.save_lock`.
+    async fn inspect_current_snapshot(&self, id: SnapshotIdentity) -> SnapshotMatch {
+        if id.epoch < self.min_valid_epoch.load(Ordering::Acquire) {
+            return SnapshotMatch::Superseded(self.read_manifest().await);
         }
-        let matches_memory = self.active_slot.lock().is_some_and(|(slot, gen, epoch)| {
-            slot == expected_slot && gen == expected_generation && epoch == expected_epoch
+        let memory_changed = self.active_slot.lock().is_some_and(|(slot, gen, epoch)| {
+            slot != id.slot || gen != id.generation || epoch != id.epoch
         });
-        if !matches_memory {
-            tracing::debug!(
-                "[persistent-cache] skipping inactive slot cleanup because in-memory active slot \
-                 changed (expected slot={}, gen={expected_generation}, epoch={expected_epoch})",
-                expected_slot.as_str()
-            );
-            return;
+        if memory_changed {
+            return SnapshotMatch::Superseded(self.read_manifest().await);
         }
         let Some(manifest) = self.read_manifest().await else {
-            tracing::debug!(
-                "[persistent-cache] skipping inactive slot cleanup because manifest is missing or \
-                 unreadable"
-            );
-            return;
+            return SnapshotMatch::ManifestUnavailable;
         };
-        if manifest.active_slot != expected_slot || manifest.generation != expected_generation {
-            tracing::debug!(
-                "[persistent-cache] skipping inactive slot cleanup because manifest changed \
-                 (expected slot={}, gen={expected_generation}; actual slot={}, gen={})",
-                expected_slot.as_str(),
-                manifest.active_slot.as_str(),
-                manifest.generation
-            );
-            return;
+        if manifest.active_slot == id.slot
+            && manifest.generation == id.generation
+            && manifest.checksum == id.checksum
+        {
+            SnapshotMatch::StillCurrent
+        } else {
+            SnapshotMatch::Superseded(Some(manifest))
         }
-        self.remove_file_quietly(&self.slot_path(expected_slot.other()))
-            .await;
     }
 
-    /// Cleans up the cache root when outer snapshot decoding fails after cache read.
-    /// Writes `INVALIDATION_MARKER` first, deletes all other entries, removes the marker only on
-    /// complete cleanup, and advances the invalidation epoch.
-    pub(crate) async fn handle_hydrate_failure(&self, expected_epoch: u64) -> Option<u64> {
+    /// Deletes the inactive opposite slot once snapshot hydration has succeeded, provided this
+    /// session's snapshot identity is still current in memory and on disk.
+    pub(crate) async fn cleanup_inactive_slot(&self, id: SnapshotIdentity) {
         let _guard = self.save_lock.lock().await;
-        if expected_epoch < self.min_valid_epoch.load(Ordering::Acquire) {
-            return None;
+        match self.inspect_current_snapshot(id).await {
+            SnapshotMatch::StillCurrent => {
+                self.remove_file_quietly(&self.slot_path(id.slot.other()))
+                    .await;
+            }
+            SnapshotMatch::Superseded(_) => {
+                tracing::debug!(
+                    "[persistent-cache] skipping inactive slot cleanup because snapshot changed \
+                     (expected slot={}, gen={}, epoch={})",
+                    id.slot.as_str(),
+                    id.generation,
+                    id.epoch,
+                );
+            }
+            SnapshotMatch::ManifestUnavailable => {
+                tracing::debug!(
+                    "[persistent-cache] skipping inactive slot cleanup because manifest is missing \
+                     or unreadable"
+                );
+            }
         }
+    }
+
+    async fn has_other_slot_file(&self, excluded_slot: CacheSlot) -> bool {
+        let other_name = excluded_slot.other().filename();
+        self.fs
+            .read_dir(&self.version_dir)
+            .await
+            .is_ok_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| !entry.is_dir && entry.file_name.to_string_lossy() == other_name)
+            })
+    }
+
+    /// Cleans up the cache root when outer snapshot decoding fails after cache read, only if `id`
+    /// is still the current snapshot so a late failure handler never wipes a newer committed slot.
+    pub(crate) async fn handle_hydrate_failure(&self, id: SnapshotIdentity) -> Option<u64> {
+        let _guard = self.save_lock.lock().await;
+        match self.inspect_current_snapshot(id).await {
+            SnapshotMatch::Superseded(disk_manifest) => {
+                if let Some(m) = disk_manifest {
+                    let mut active = self.active_slot.lock();
+                    let should_sync = active.is_none_or(|(slot, gen, _)| {
+                        m.generation > gen || (m.generation == gen && m.active_slot != slot)
+                    });
+                    if should_sync {
+                        *active = Some((m.active_slot, m.generation, id.epoch));
+                    }
+                }
+                tracing::warn!(
+                    "[persistent-cache] skipping hydrate failure cleanup because snapshot changed \
+                     (failed slot={}, gen={}, epoch={})",
+                    id.slot.as_str(),
+                    id.generation,
+                    id.epoch,
+                );
+                return None;
+            }
+            SnapshotMatch::ManifestUnavailable => {
+                if self.has_other_slot_file(id.slot).await {
+                    // Another slot exists and manifest is unreadable: drop only the confirmed-bad
+                    // slot so a newer valid fallback slot can survive for the next startup scan.
+                    self.remove_file_quietly(&self.slot_path(id.slot)).await;
+                    tracing::warn!(
+                        "[persistent-cache] removed unreadable slot {} while preserving sibling \
+                         slot because manifest is unavailable",
+                        id.slot.as_str()
+                    );
+                    return None;
+                }
+            }
+            SnapshotMatch::StillCurrent => {}
+        }
+
         self.write_invalidation_marker(invalidation_reasons::UNREADABLE)
             .await;
         self.cleanup_invalidated_cache_root().await;
@@ -430,7 +511,11 @@ impl PersistentCacheStore {
         Some(next_epoch)
     }
 
-    async fn read_and_decode_slot(&self, slot: CacheSlot) -> Option<Result<LoadedSnapshot>> {
+    async fn read_and_decode_slot(
+        &self,
+        slot: CacheSlot,
+        limits: PersistentCacheLimits,
+    ) -> Option<Result<LoadedSnapshot>> {
         let path = self.slot_path(slot);
         let compressed = match self.fs.read(&path).await {
             Ok(bytes) => bytes,
@@ -439,12 +524,14 @@ impl PersistentCacheStore {
         };
         let compressed_len = compressed.len();
         Some(
-            decode_wasm_cache_blob(&compressed, self.fingerprint).map(|decoded| LoadedSnapshot {
-                slot,
-                generation: decoded.generation,
-                checksum: decoded.checksum,
-                compressed_len,
-                raw: decoded.raw,
+            decode_wasm_cache_blob(&compressed, self.fingerprint, limits).map(|decoded| {
+                LoadedSnapshot {
+                    slot,
+                    generation: decoded.generation,
+                    checksum: decoded.checksum,
+                    compressed_len,
+                    raw: decoded.raw,
+                }
             }),
         )
     }
@@ -492,7 +579,7 @@ impl PersistentCacheStore {
         }
     }
 
-    async fn seed_previous_slot_for_cold_overwrite(&self) {
+    async fn seed_previous_slot_for_cold_overwrite(&self, limits: PersistentCacheLimits) {
         if self.active_slot.lock().is_some() {
             return;
         }
@@ -504,7 +591,7 @@ impl PersistentCacheStore {
         // still writes to the opposite slot instead of clobbering the only valid slot in place.
         let mut best: Option<(CacheSlot, u64)> = None;
         for slot in [CacheSlot::A, CacheSlot::B] {
-            if let Some(Ok(snapshot)) = self.read_and_decode_slot(slot).await {
+            if let Some(Ok(snapshot)) = self.read_and_decode_slot(slot, limits).await {
                 let replace = best.is_none_or(|(_, gen)| snapshot.generation > gen);
                 if replace {
                     best = Some((snapshot.slot, snapshot.generation));
@@ -519,6 +606,7 @@ impl PersistentCacheStore {
     pub(crate) async fn open_and_load(
         &self,
         ignore_persistent_cache: bool,
+        limits: PersistentCacheLimits,
     ) -> (Option<LoadedSnapshot>, StartupCacheState, u64) {
         let _guard = self.save_lock.lock().await;
 
@@ -533,7 +621,7 @@ impl PersistentCacheStore {
         // 2. `ignorePersistentCache`: preserve existing valid slot until the cold build commits.
         if ignore_persistent_cache {
             let cold_epoch = self.epoch_seq.fetch_add(1, Ordering::AcqRel) + 1;
-            self.seed_previous_slot_for_cold_overwrite().await;
+            self.seed_previous_slot_for_cold_overwrite(limits).await;
             return (
                 None,
                 StartupCacheState::Invalidated {
@@ -550,7 +638,7 @@ impl PersistentCacheStore {
 
         // 3. Fast path: try the manifest-designated active slot first.
         if let Some(ref m) = manifest {
-            if let Some(result) = self.read_and_decode_slot(m.active_slot).await {
+            if let Some(result) = self.read_and_decode_slot(m.active_slot, limits).await {
                 match result {
                     Ok(snapshot)
                         if snapshot.generation == m.generation
@@ -586,7 +674,7 @@ impl PersistentCacheStore {
         let mut best: Option<LoadedSnapshot> = None;
         let mut saw_error = manifest.is_some();
         for slot in [CacheSlot::A, CacheSlot::B] {
-            if let Some(result) = self.read_and_decode_slot(slot).await {
+            if let Some(result) = self.read_and_decode_slot(slot, limits).await {
                 match result {
                     Ok(snapshot) => {
                         let replace = best
@@ -696,7 +784,7 @@ impl PersistentCacheStore {
 
         if let Err(err) = write_res {
             self.remove_file_quietly(&next_slot_path).await;
-            self.circuit_open.store(true, Ordering::Relaxed);
+            self.io_circuit_open.store(true, Ordering::Relaxed);
             tracing::warn!(
                 "[persistent-cache] circuit opened after write failure (previous slot preserved): \
                  {err:?}"
@@ -707,6 +795,7 @@ impl PersistentCacheStore {
         self.min_valid_epoch
             .fetch_max(expected_epoch, Ordering::AcqRel);
         *self.active_slot.lock() = Some((next_slot, next_generation, expected_epoch));
+        *self.budget_circuit_limits.lock() = None;
 
         if let Some((prev_slot, _, _)) = prev_committed {
             if prev_slot != next_slot {
@@ -717,8 +806,20 @@ impl PersistentCacheStore {
         Ok(Some(write_ms))
     }
 
+    fn is_budget_circuit_open(&self, limits: PersistentCacheLimits) -> bool {
+        self.budget_circuit_limits.lock().is_some_and(|prev| {
+            limits.max_raw_bytes <= prev.max_raw_bytes
+                && limits.max_compressed_bytes <= prev.max_compressed_bytes
+        })
+    }
+
     #[cfg(test)]
-    async fn save_raw_for_test(&self, raw: &[u8], expected_epoch: u64) -> Result<bool> {
+    async fn save_raw_for_test(
+        &self,
+        raw: &[u8],
+        expected_epoch: u64,
+        limits: PersistentCacheLimits,
+    ) -> Result<bool> {
         let guard = self.save_lock.lock().await;
         if expected_epoch < self.min_valid_epoch.load(Ordering::Acquire) {
             return Ok(false);
@@ -726,10 +827,24 @@ impl PersistentCacheStore {
         if self.read_invalidation_marker().await.is_some() {
             return Ok(false);
         }
+        if self.io_circuit_open.load(Ordering::Relaxed) || self.is_budget_circuit_open(limits) {
+            return Ok(false);
+        }
         let prev_committed = *self.active_slot.lock();
         let next_slot = prev_committed.map_or(CacheSlot::A, |(slot, _, _)| slot.other());
         let next_generation = prev_committed.map_or(1, |(_, gen, _)| gen.saturating_add(1));
-        let (blob, checksum) = encode_wasm_cache_blob(raw, self.fingerprint, next_generation)?;
+        let (blob, checksum) =
+            match encode_wasm_cache_blob(raw, self.fingerprint, next_generation, limits) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    *self.budget_circuit_limits.lock() = Some(limits);
+                    tracing::warn!(
+                        "[persistent-cache] circuit opened (budget exceeded); skipping persist: \
+                         {err}"
+                    );
+                    return Ok(false);
+                }
+            };
         Ok(self
             .commit_prepared_blob(
                 &guard,
@@ -749,6 +864,7 @@ impl PersistentCacheStore {
         &self,
         turbo_tasks: &pack_api::turbo_tasks::UtooTurboTasks,
         expected_epoch: u64,
+        limits: PersistentCacheLimits,
     ) -> Result<()> {
         let guard = self.save_lock.lock().await;
 
@@ -771,7 +887,7 @@ impl PersistentCacheStore {
             return Ok(());
         }
 
-        if self.circuit_open.load(Ordering::Relaxed) {
+        if self.io_circuit_open.load(Ordering::Relaxed) || self.is_budget_circuit_open(limits) {
             tracing::debug!("[persistent-cache] circuit open; skipping snapshot write");
             return Ok(());
         }
@@ -826,24 +942,24 @@ impl PersistentCacheStore {
                 return Ok::<_, anyhow::Error>(PersistOutcome::None);
             };
             let raw_len = raw.len();
-            if raw_len > MAX_PERSISTENT_CACHE_RAW_BYTES {
+            if raw_len > limits.max_raw_bytes {
                 return Ok::<_, anyhow::Error>(PersistOutcome::BudgetExceeded {
                     reason: format!(
-                        "snapshot raw size ({raw_len} bytes) exceeds limit \
-                         ({MAX_PERSISTENT_CACHE_RAW_BYTES} bytes)"
+                        "snapshot raw size ({raw_len} bytes) exceeds limit ({} bytes)",
+                        limits.max_raw_bytes
                     ),
                 });
             }
             let comp_start = Instant::now();
-            let (blob, checksum) = match encode_wasm_cache_blob(&raw, fingerprint, next_generation)
-            {
-                Ok(pair) => pair,
-                Err(err) => {
-                    return Ok::<_, anyhow::Error>(PersistOutcome::BudgetExceeded {
-                        reason: err.to_string(),
-                    });
-                }
-            };
+            let (blob, checksum) =
+                match encode_wasm_cache_blob(&raw, fingerprint, next_generation, limits) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        return Ok::<_, anyhow::Error>(PersistOutcome::BudgetExceeded {
+                            reason: err.to_string(),
+                        });
+                    }
+                };
             let compress_ms = comp_start.elapsed().as_secs_f64() * 1000.0;
             Ok(PersistOutcome::Written {
                 had_new_data,
@@ -871,10 +987,10 @@ impl PersistentCacheStore {
                 Ok(())
             }
             PersistOutcome::BudgetExceeded { reason } => {
-                self.circuit_open.store(true, Ordering::Relaxed);
+                *self.budget_circuit_limits.lock() = Some(limits);
                 tracing::warn!(
                     "[persistent-cache] circuit opened (budget exceeded); skipping persist for \
-                     this runtime: {reason}"
+                     equal or tighter limits: {reason}"
                 );
                 Ok(())
             }
@@ -966,14 +1082,15 @@ mod tests {
         std::fs::create_dir_all(&stale_version).unwrap();
         std::fs::write(stale_version.join("slot-a.bin"), [1, 2, 3]).unwrap();
 
-        let (snap, state, epoch) = store.open_and_load(false).await;
+        let defaults = PersistentCacheLimits::default();
+        let (snap, state, epoch) = store.open_and_load(false, defaults).await;
         assert!(snap.is_none());
         assert!(matches!(state, StartupCacheState::NoCache));
         assert!(!stale_version.exists());
         assert_eq!(std::fs::read(&sentinel).unwrap(), br#"{"keep":true}"#);
 
         assert!(store
-            .save_raw_for_test(b"snapshot-v1", epoch)
+            .save_raw_for_test(b"snapshot-v1", epoch, defaults)
             .await
             .unwrap());
         assert!(store.slot_path(CacheSlot::A).exists());
@@ -981,7 +1098,7 @@ mod tests {
         store
             .write_invalidation_marker(invalidation_reasons::PANIC)
             .await;
-        let (snap, state, _) = store.open_and_load(false).await;
+        let (snap, state, _) = store.open_and_load(false, defaults).await;
         assert!(snap.is_none());
         assert!(matches!(state, StartupCacheState::Invalidated { .. }));
         assert!(!store.slot_path(CacheSlot::A).exists());
@@ -995,11 +1112,12 @@ mod tests {
         let fail_rm = Arc::new(AtomicBool::new(false));
         let store =
             PersistentCacheStore::new_with_std_fs(temp.path().to_path_buf(), fail_rm.clone());
+        let defaults = PersistentCacheLimits::default();
 
-        let (_, state, old_epoch) = store.open_and_load(false).await;
+        let (_, state, old_epoch) = store.open_and_load(false, defaults).await;
         assert!(matches!(state, StartupCacheState::NoCache));
         assert!(store
-            .save_raw_for_test(b"valid-before-invalidation", old_epoch)
+            .save_raw_for_test(b"valid-before-invalidation", old_epoch, defaults)
             .await
             .unwrap());
         assert!(store.slot_path(CacheSlot::A).exists());
@@ -1009,7 +1127,7 @@ mod tests {
             .await;
         fail_rm.store(true, Ordering::Release);
 
-        let (snap, state, new_epoch) = store.open_and_load(false).await;
+        let (snap, state, new_epoch) = store.open_and_load(false, defaults).await;
         assert!(snap.is_none());
         assert!(matches!(state, StartupCacheState::Invalidated { .. }));
         assert!(new_epoch > old_epoch);
@@ -1022,14 +1140,14 @@ mod tests {
         // A delayed save from the pre-invalidation epoch must be rejected and must not clear the
         // marker.
         assert!(!store
-            .save_raw_for_test(b"stale-write", old_epoch)
+            .save_raw_for_test(b"stale-write", old_epoch, defaults)
             .await
             .unwrap());
         assert!(store.invalidation_path().exists());
 
         // Even a current-epoch save must not bypass or remove an existing invalidation marker.
         assert!(!store
-            .save_raw_for_test(b"blocked-by-marker", new_epoch)
+            .save_raw_for_test(b"blocked-by-marker", new_epoch, defaults)
             .await
             .unwrap());
         assert!(store.invalidation_path().exists());
@@ -1037,7 +1155,7 @@ mod tests {
         // Once cleanup succeeds on a subsequent open without saving a replacement, slot A must
         // stay invalidated instead of being reloaded.
         fail_rm.store(false, Ordering::Release);
-        let (snap, state, _) = store.open_and_load(false).await;
+        let (snap, state, _) = store.open_and_load(false, defaults).await;
         assert!(snap.is_none());
         assert!(matches!(state, StartupCacheState::Invalidated { .. }));
         assert!(!store.slot_path(CacheSlot::A).exists());
@@ -1055,34 +1173,33 @@ mod tests {
             temp.path().to_path_buf(),
             Arc::new(AtomicBool::new(false)),
         );
+        let defaults = PersistentCacheLimits::default();
 
-        let (_, _, seed_epoch) = store1.open_and_load(false).await;
+        let (_, _, seed_epoch) = store1.open_and_load(false, defaults).await;
         assert!(store1
-            .save_raw_for_test(b"slot-a-v1", seed_epoch)
+            .save_raw_for_test(b"slot-a-v1", seed_epoch, defaults)
             .await
             .unwrap());
 
         // Instance 1 opens and reads slot A (gen=1), then pauses before cleanup_inactive_slot.
-        let (snap1, state1, epoch1) = store1.open_and_load(false).await;
+        let (snap1, state1, epoch1) = store1.open_and_load(false, defaults).await;
         let snap1 = snap1.expect("store1 should load slot A");
         assert!(matches!(state1, StartupCacheState::Cached));
         assert_eq!(snap1.slot, CacheSlot::A);
         assert_eq!(snap1.generation, 1);
 
         // Instance 2 opens slot A (gen=1), commits slot B (gen=2), and removes slot A.
-        let (snap2, _, epoch2) = store2.open_and_load(false).await;
+        let (snap2, _, epoch2) = store2.open_and_load(false, defaults).await;
         assert_eq!(snap2.unwrap().slot, CacheSlot::A);
         assert!(store2
-            .save_raw_for_test(b"slot-b-v2", epoch2)
+            .save_raw_for_test(b"slot-b-v2", epoch2, defaults)
             .await
             .unwrap());
         assert!(!store2.slot_path(CacheSlot::A).exists());
         assert!(store2.slot_path(CacheSlot::B).exists());
 
         // Instance 1 resumes cleanup for its stale (A, gen=1) view; slot B must survive.
-        store1
-            .cleanup_inactive_slot(snap1.slot, snap1.generation, epoch1)
-            .await;
+        store1.cleanup_inactive_slot(snap1.identity(epoch1)).await;
         assert!(
             store2.slot_path(CacheSlot::B).exists(),
             "stale cleanup must not delete newer active slot B"
@@ -1092,11 +1209,163 @@ mod tests {
             temp.path().to_path_buf(),
             Arc::new(AtomicBool::new(false)),
         );
-        let (snap3, state3, _) = store3.open_and_load(false).await;
+        let (snap3, state3, _) = store3.open_and_load(false, defaults).await;
         let snap3 = snap3.expect("store3 should load slot B");
         assert!(matches!(state3, StartupCacheState::Cached));
         assert_eq!(snap3.slot, CacheSlot::B);
         assert_eq!(snap3.generation, 2);
         assert_eq!(snap3.raw, b"slot-b-v2");
+    }
+
+    #[tokio::test]
+    async fn late_hydrate_failure_skips_cleanup_when_newer_snapshot_committed() {
+        let temp = TempDirGuard::new("late-hydrate-fail");
+        let defaults = PersistentCacheLimits::default();
+
+        // Single-store case: open A/1, commit B/2 in the same store, then resume stale failure.
+        let single = PersistentCacheStore::new_with_std_fs(
+            temp.path().to_path_buf(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (_, _, seed_epoch) = single.open_and_load(false, defaults).await;
+        assert!(single
+            .save_raw_for_test(b"slot-a-v1", seed_epoch, defaults)
+            .await
+            .unwrap());
+        let (snap1, _, epoch1) = single.open_and_load(false, defaults).await;
+        let snap1 = snap1.unwrap();
+        assert!(single
+            .save_raw_for_test(b"slot-b-v2", epoch1, defaults)
+            .await
+            .unwrap());
+        assert!(single
+            .handle_hydrate_failure(snap1.identity(epoch1))
+            .await
+            .is_none());
+        assert!(single.slot_path(CacheSlot::B).exists());
+        assert!(single.manifest_path().exists());
+
+        // Cross-store case: store1 opens B/2, store2 advances to A/3, then store1 resumes failure
+        // for B/2. Store1 must preserve A/3 AND sync active_slot so its next write becomes B/4.
+        let store1 = PersistentCacheStore::new_with_std_fs(
+            temp.path().to_path_buf(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let store2 = PersistentCacheStore::new_with_std_fs(
+            temp.path().to_path_buf(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (snap_s1, _, epoch_s1) = store1.open_and_load(false, defaults).await;
+        let snap_s1 = snap_s1.unwrap();
+        assert_eq!((snap_s1.slot, snap_s1.generation), (CacheSlot::B, 2));
+
+        let (snap_s2, _, epoch_s2) = store2.open_and_load(false, defaults).await;
+        assert_eq!((snap_s2.unwrap().slot), CacheSlot::B);
+        assert!(store2
+            .save_raw_for_test(b"slot-a-v3", epoch_s2, defaults)
+            .await
+            .unwrap());
+        assert!(store2.slot_path(CacheSlot::A).exists());
+
+        assert!(store1
+            .handle_hydrate_failure(snap_s1.identity(epoch_s1))
+            .await
+            .is_none());
+        assert!(store2.slot_path(CacheSlot::A).exists());
+        assert!(store2.manifest_path().exists());
+
+        // Store1's subsequent write must rotate to opposite slot B (gen=4), not clobber A/3.
+        assert!(store1
+            .save_raw_for_test(b"slot-b-v4", epoch_s1, defaults)
+            .await
+            .unwrap());
+        let reader = PersistentCacheStore::new_with_std_fs(
+            temp.path().to_path_buf(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (latest, _, _) = reader.open_and_load(false, defaults).await;
+        let latest = latest.unwrap();
+        assert_eq!(latest.slot, CacheSlot::B);
+        assert_eq!(latest.generation, 4);
+        assert_eq!(latest.raw, b"slot-b-v4");
+    }
+
+    #[tokio::test]
+    async fn hydrate_failure_cleans_when_snapshot_is_unchanged() {
+        let temp = TempDirGuard::new("hydrate-fail-clean");
+        let defaults = PersistentCacheLimits::default();
+        let store = PersistentCacheStore::new_with_std_fs(
+            temp.path().to_path_buf(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (_, _, epoch) = store.open_and_load(false, defaults).await;
+        assert!(store
+            .save_raw_for_test(b"corrupt-inner-v1", epoch, defaults)
+            .await
+            .unwrap());
+        let (snap, _, open_epoch) = store.open_and_load(false, defaults).await;
+        let snap = snap.unwrap();
+
+        let next_epoch = store
+            .handle_hydrate_failure(snap.identity(open_epoch))
+            .await
+            .expect("unchanged snapshot should be invalidated");
+        assert!(next_epoch > open_epoch);
+        assert!(!store.slot_path(CacheSlot::A).exists());
+        assert!(!store.manifest_path().exists());
+        assert!(!store.invalidation_path().exists());
+    }
+
+    #[tokio::test]
+    async fn budget_circuit_respects_custom_limits_and_allows_higher_retry() {
+        let temp = TempDirGuard::new("budget-circuit");
+        let store = PersistentCacheStore::new_with_std_fs(
+            temp.path().to_path_buf(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let tight = PersistentCacheLimits {
+            max_raw_bytes: 256,
+            max_compressed_bytes: 1024,
+        };
+        let generous = PersistentCacheLimits {
+            max_raw_bytes: 1024,
+            max_compressed_bytes: 1024,
+        };
+        let payload = b"0123456789abcdef".repeat(32); // 512 bytes
+
+        let (_, _, epoch) = store.open_and_load(false, tight).await;
+        assert!(store
+            .save_raw_for_test(b"small-initial", epoch, tight)
+            .await
+            .unwrap());
+        assert!(store.slot_path(CacheSlot::A).exists());
+
+        // Exceeding tight raw budget opens the budget circuit while keeping slot A intact.
+        assert!(!store
+            .save_raw_for_test(&payload, epoch, tight)
+            .await
+            .unwrap());
+        assert!(store.slot_path(CacheSlot::A).exists());
+        assert!(!store.slot_path(CacheSlot::B).exists());
+
+        // Subsequent writes at the same tight limit stay tripped even for small payloads.
+        assert!(!store
+            .save_raw_for_test(b"tiny-while-tripped", epoch, tight)
+            .await
+            .unwrap());
+
+        // Raising the limit clears the budget circuit and commits slot B.
+        assert!(store
+            .save_raw_for_test(&payload, epoch, generous)
+            .await
+            .unwrap());
+        assert!(store.slot_path(CacheSlot::B).exists());
+
+        // Re-opening with tighter limits safely treats the oversized slot as unreadable and cleans.
+        let (snap, state, _) = store.open_and_load(false, tight).await;
+        assert!(snap.is_none());
+        assert!(matches!(state, StartupCacheState::Invalidated { .. }));
+        assert!(!store.slot_path(CacheSlot::B).exists());
+        assert!(!store.invalidation_path().exists());
     }
 }

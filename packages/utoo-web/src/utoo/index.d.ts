@@ -11,6 +11,10 @@ export class BuildOptions {
     [Symbol.dispose](): void;
     constructor();
     config: any;
+    get persistentCacheMaxCompressedBytes(): number | undefined;
+    set persistentCacheMaxCompressedBytes(value: number | null | undefined);
+    get persistentCacheMaxRawBytes(): number | undefined;
+    set persistentCacheMaxRawBytes(value: number | null | undefined);
     get persistentCaching(): boolean | undefined;
     set persistentCaching(value: boolean | null | undefined);
     get watchIgnored(): string[] | undefined;
@@ -127,7 +131,7 @@ export class Project {
      * This will watch for file changes and automatically rebuild.
      * Returns a RootTask that must be held by JS to keep the subscription active.
      */
-    static entrypointsSubscribe(config: any, callback: Function, watch_ignored?: string[] | null, persistent_caching?: boolean | null, ignore_persistent_cache?: boolean | null): Promise<RootTask>;
+    static entrypointsSubscribe(config: any, callback: Function, watch_ignored?: string[] | null, persistent_caching?: boolean | null, ignore_persistent_cache?: boolean | null, persistent_cache_max_raw_bytes?: number | null, persistent_cache_max_compressed_bytes?: number | null): Promise<RootTask>;
     /**
      * Create a tar.gz archive and return bytes (no file I/O)
      */
@@ -234,7 +238,7 @@ export interface InitOutput {
     readonly project_cwd: () => [number, number];
     readonly project_deps: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly project_dispose: () => any;
-    readonly project_entrypointsSubscribe: (a: any, b: any, c: number, d: number, e: number, f: number) => any;
+    readonly project_entrypointsSubscribe: (a: any, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => any;
     readonly project_gzip: (a: any) => any;
     readonly project_hmrEvents: (a: number, b: number, c: any) => any;
     readonly project_init: (a: number, b: number) => void;
@@ -286,8 +290,12 @@ export interface InitOutput {
     readonly __wbg_set_buildoptions_ignorePersistentCache: (a: number, b: number) => void;
     readonly buildoptions_config: (a: number) => any;
     readonly buildoptions_new: () => number;
+    readonly buildoptions_persistentCacheMaxCompressedBytes: (a: number) => [number, number];
+    readonly buildoptions_persistentCacheMaxRawBytes: (a: number) => [number, number];
     readonly buildoptions_persistentCaching: (a: number) => number;
     readonly buildoptions_set_config: (a: number, b: any) => void;
+    readonly buildoptions_set_persistentCacheMaxCompressedBytes: (a: number, b: number, c: number) => void;
+    readonly buildoptions_set_persistentCacheMaxRawBytes: (a: number, b: number, c: number) => void;
     readonly buildoptions_set_persistentCaching: (a: number, b: number) => void;
     readonly buildoptions_set_watchIgnored: (a: number, b: number, c: number) => void;
     readonly buildoptions_watchIgnored: (a: number) => [number, number];

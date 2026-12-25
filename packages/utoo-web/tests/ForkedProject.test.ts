@@ -29,6 +29,8 @@ describe("ForkedProject", () => {
       cleanup: true,
       persistentCaching: true,
       ignorePersistentCache: true,
+      persistentCacheMaxRawBytes: 192 * 1024 * 1024,
+      persistentCacheMaxCompressedBytes: 96 * 1024 * 1024,
     };
     const result = await forked.build(options);
 
@@ -37,7 +39,7 @@ describe("ForkedProject", () => {
     expect(build).toHaveBeenCalledWith(options);
   });
 
-  it("forwards all 5 positional dev arguments and proxies onUpdate", async () => {
+  it("forwards all 7 positional dev arguments and proxies onUpdate", async () => {
     let capturedArgs: unknown[] | undefined;
     let resolveCalled!: () => void;
     const called = new Promise<void>((resolve) => {
@@ -65,6 +67,8 @@ describe("ForkedProject", () => {
       watchOptions,
       persistentCaching: true,
       ignorePersistentCache: true,
+      persistentCacheMaxRawBytes: 200 * 1024 * 1024,
+      persistentCacheMaxCompressedBytes: 100 * 1024 * 1024,
     });
 
     await called;
@@ -72,12 +76,14 @@ describe("ForkedProject", () => {
       expect(onUpdate).toHaveBeenCalledTimes(1);
     });
 
-    expect(capturedArgs).toHaveLength(5);
+    expect(capturedArgs).toHaveLength(7);
     expect(capturedArgs?.[0]).toEqual(config);
     expect(typeof capturedArgs?.[1]).toBe("function");
     expect(capturedArgs?.[2]).toEqual(watchOptions);
     expect(capturedArgs?.[3]).toBe(true);
     expect(capturedArgs?.[4]).toBe(true);
+    expect(capturedArgs?.[5]).toBe(200 * 1024 * 1024);
+    expect(capturedArgs?.[6]).toBe(100 * 1024 * 1024);
     expect(receivedUpdates).toEqual([{ issues: [] }]);
   });
 
@@ -102,6 +108,8 @@ describe("ForkedProject", () => {
       undefined,
       undefined,
       false,
+      undefined,
+      undefined,
       undefined,
     ]);
   });

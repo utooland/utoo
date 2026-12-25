@@ -633,6 +633,8 @@ export class Project implements ProjectEndpoint {
           options?.watchOptions,
           options?.persistentCaching,
           options?.ignorePersistentCache,
+          options?.persistentCacheMaxRawBytes,
+          options?.persistentCacheMaxCompressedBytes,
         ),
       );
       const started = await startPromise;

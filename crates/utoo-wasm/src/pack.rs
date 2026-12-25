@@ -50,11 +50,10 @@ use wasm_bindgen::{prelude::wasm_bindgen, JsValue};
 use crate::fs::{bump_fs_mutation_version, Fs};
 use crate::operations::OperationGuard;
 use crate::persistent_cache::{
-    format_invalidation_warning, startup_state_label, PersistentCacheStore,
+    format_invalidation_warning, startup_state_label, PersistentCacheLimits, PersistentCacheStore,
+    SnapshotIdentity,
 };
-use crate::persistent_cache_dev::{
-    clear_and_flush_dev_persist, flush_active_dev_persist, DevPersistHandle,
-};
+use crate::persistent_cache_dev::DevPersistHandle;
 use crate::tokio_runtime::runtime;
 
 // https://github.com/dtolnay/inventory/blob/f1be63af0ab00ce41c39f1dd190a624de949c684/src/lib.rs#L105-L148
@@ -200,8 +199,10 @@ pub struct PackProject {
     pub watch_ignored: Vec<RcStr>,
     pub persistent_caching: bool,
     pub cache_dir: Option<PathBuf>,
+    pub cache_limits: PersistentCacheLimits,
     pub cache_store: Option<Arc<PersistentCacheStore>>,
     pub cache_epoch: u64,
+    pub dev_persist: Option<Arc<DevPersistHandle>>,
 }
 
 /// Options for the build operation, exposed to JS with auto-generated typings.
@@ -225,6 +226,12 @@ pub struct BuildOptions {
     /// cold build, then overwrites the persistent cache on success.
     #[wasm_bindgen(js_name = ignorePersistentCache)]
     pub ignore_persistent_cache: bool,
+    /// Optional override for the maximum uncompressed persistent snapshot size in bytes.
+    /// Defaults to 128 MiB and is clamped to 384 MiB.
+    persistent_cache_max_raw_bytes: Option<f64>,
+    /// Optional override for the maximum compressed persistent cache blob size in bytes.
+    /// Defaults to 64 MiB and is clamped to 192 MiB.
+    persistent_cache_max_compressed_bytes: Option<f64>,
 }
 
 #[wasm_bindgen]
@@ -266,6 +273,26 @@ impl BuildOptions {
     #[wasm_bindgen(setter, js_name = persistentCaching)]
     pub fn set_persistent_caching(&mut self, val: Option<bool>) {
         self.persistent_caching = val;
+    }
+
+    #[wasm_bindgen(getter, js_name = persistentCacheMaxRawBytes)]
+    pub fn persistent_cache_max_raw_bytes(&self) -> Option<f64> {
+        self.persistent_cache_max_raw_bytes
+    }
+
+    #[wasm_bindgen(setter, js_name = persistentCacheMaxRawBytes)]
+    pub fn set_persistent_cache_max_raw_bytes(&mut self, val: Option<f64>) {
+        self.persistent_cache_max_raw_bytes = val;
+    }
+
+    #[wasm_bindgen(getter, js_name = persistentCacheMaxCompressedBytes)]
+    pub fn persistent_cache_max_compressed_bytes(&self) -> Option<f64> {
+        self.persistent_cache_max_compressed_bytes
+    }
+
+    #[wasm_bindgen(setter, js_name = persistentCacheMaxCompressedBytes)]
+    pub fn set_persistent_cache_max_compressed_bytes(&mut self, val: Option<f64>) {
+        self.persistent_cache_max_compressed_bytes = val;
     }
 }
 
@@ -373,6 +400,9 @@ async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
     runtime().spawn(async move {
         let guard = ActiveShutdownGuard { id };
         let inner = tokio::spawn(async move {
+            if let Some(ref dev_persist) = project.dev_persist {
+                dev_persist.flush_and_stop().await;
+            }
             let container = project.container;
             let _ = project
                 .turbo_tasks
@@ -439,8 +469,8 @@ where
 }
 
 pub async fn stop_dev_project() -> Result<()> {
-    flush_active_dev_persist().await;
-    finish_retired_slots(retire_dev_slot()).await
+    finish_retired_slots(retire_dev_slot()).await?;
+    await_active_shutdowns().await
 }
 
 async fn stop_build_projects() -> Result<()> {
@@ -505,7 +535,6 @@ async fn await_active_shutdowns() -> Result<()> {
 }
 
 pub async fn dispose_pack_project() -> Result<()> {
-    flush_active_dev_persist().await;
     await_in_flight_cache_saves().await;
     let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
@@ -820,6 +849,7 @@ struct EffectivePackConfig {
     persistent_caching: bool,
     ignore_persistent_cache: bool,
     cache_dir: Option<PathBuf>,
+    cache_limits: PersistentCacheLimits,
     eviction_mode: EvictionMode,
     turbopack_gc: Option<bool>,
 }
@@ -911,13 +941,34 @@ fn extract_output_settings(config: &Value) -> Result<(String, bool, Option<Strin
     Ok((raw_output_path, output_clean, raw_server_output_path))
 }
 
+fn extract_optional_f64_field(obj: &mut serde_json::Map<String, Value>, key: &str) -> Option<f64> {
+    let value = obj.remove(key)?;
+    if value.is_null() {
+        return None;
+    }
+    match value.as_f64() {
+        Some(n) => Some(n),
+        None => {
+            tracing::warn!("Invalid `{key}` value {value}; expected a number, using default");
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct PersistentCacheOverrides {
+    persistent_caching: Option<bool>,
+    ignore_persistent_cache: bool,
+    max_raw_bytes: Option<f64>,
+    max_compressed_bytes: Option<f64>,
+}
+
 async fn load_effective_config(
     project_root: &str,
     config: Option<String>,
     dev: bool,
     extra_watch_ignored: Option<Vec<String>>,
-    persistent_caching_override: Option<bool>,
-    ignore_persistent_cache: bool,
+    cache_overrides: PersistentCacheOverrides,
 ) -> Result<EffectivePackConfig> {
     let mut config: Value = if let Some(cfg) = config {
         serde_json::from_str(&cfg).context("Invalid JSON configuration provided")?
@@ -938,6 +989,8 @@ async fn load_effective_config(
     // (which enforces `deny_unknown_fields`).
     let mut config_ignored: Vec<String> = Vec::new();
     let mut turbopack_gc: Option<bool> = None;
+    let mut config_max_raw_bytes: Option<f64> = None;
+    let mut config_max_compressed_bytes: Option<f64> = None;
     if let Some(obj) = config.as_object_mut() {
         if let Some(watch_opts) = obj.remove("watchOptions") {
             if let Some(ignored_arr) = watch_opts.get("ignored").and_then(|v| v.as_array()) {
@@ -953,6 +1006,9 @@ async fn load_effective_config(
                 turbopack_gc = Some(gc_bool);
             }
         }
+        config_max_raw_bytes = extract_optional_f64_field(obj, "persistentCacheMaxRawBytes");
+        config_max_compressed_bytes =
+            extract_optional_f64_field(obj, "persistentCacheMaxCompressedBytes");
     }
 
     // Apply default mode and HMR settings only when omitted or null.
@@ -973,15 +1029,16 @@ async fn load_effective_config(
     };
 
     let config_persistent_caching = config.get("persistentCaching").and_then(Value::as_bool);
-    let persistent_caching = persistent_caching_override
+    let persistent_caching = cache_overrides
+        .persistent_caching
         .or(config_persistent_caching)
         .unwrap_or(false);
-    if ignore_persistent_cache && !persistent_caching {
+    if cache_overrides.ignore_persistent_cache && !persistent_caching {
         tracing::warn!(
             "ignorePersistentCache is true but persistentCaching is disabled; ignoring flag"
         );
     }
-    let ignore_persistent_cache = ignore_persistent_cache && persistent_caching;
+    let ignore_persistent_cache = cache_overrides.ignore_persistent_cache && persistent_caching;
     let eviction_mode = parse_eviction_mode(config.get("turbopackMemoryEviction"));
     let raw_cache_dir = config
         .get("cacheDirectory")
@@ -991,6 +1048,12 @@ async fn load_effective_config(
         .to_string();
     let normalized_cache_dir = normalize_lexical_path(root_path, &raw_cache_dir);
     let cache_dir = persistent_caching.then_some(normalized_cache_dir);
+    let cache_limits = PersistentCacheLimits::resolve(
+        cache_overrides.max_raw_bytes.or(config_max_raw_bytes),
+        cache_overrides
+            .max_compressed_bytes
+            .or(config_max_compressed_bytes),
+    );
 
     let mut seen = HashSet::<String>::new();
     let mut watch_ignored = Vec::<RcStr>::new();
@@ -1028,6 +1091,7 @@ async fn load_effective_config(
         persistent_caching,
         ignore_persistent_cache,
         cache_dir,
+        cache_limits,
         eviction_mode,
         turbopack_gc,
     })
@@ -1133,6 +1197,7 @@ async fn create_pack_project(
     let persistent_caching = effective.persistent_caching;
     let ignore_persistent_cache = effective.ignore_persistent_cache;
     let cache_dir = effective.cache_dir.clone();
+    let cache_limits = effective.cache_limits;
     let eviction_mode = effective.eviction_mode;
     let turbopack_gc = effective.turbopack_gc;
 
@@ -1140,7 +1205,9 @@ async fn create_pack_project(
         if let Some(ref dir) = cache_dir {
             let store = PersistentCacheStore::get_or_create(dir.clone());
             let read_start = Instant::now();
-            let (snap, state, epoch) = store.open_and_load(ignore_persistent_cache).await;
+            let (snap, state, epoch) = store
+                .open_and_load(ignore_persistent_cache, cache_limits)
+                .await;
             let elapsed = read_start.elapsed().as_secs_f64() * 1000.0;
             if let StartupCacheState::Invalidated { ref reason_code } = state {
                 tracing::warn!("{}", format_invalidation_warning(reason_code.as_deref()));
@@ -1154,19 +1221,18 @@ async fn create_pack_project(
 
     let cache_store_for_cleanup = cache_store.clone();
     let init_task = runtime().spawn(async move {
-        let mut hydrate_failed = false;
-        let mut hydrated_slot = None;
+        let mut failed_snapshot: Option<SnapshotIdentity> = None;
+        let mut hydrated_snapshot: Option<SnapshotIdentity> = None;
         let turbo_tasks = if persistent_caching {
-            let (raw_opt, compressed_len, loaded_slot, generation) = match loaded_snapshot {
-                Some(snap) => (
-                    Some(snap.raw),
-                    snap.compressed_len,
-                    Some(snap.slot),
-                    snap.generation,
-                ),
-                None => (None, 0, None, 0),
+            let (raw_opt, compressed_len, loaded_identity) = match loaded_snapshot {
+                Some(snap) => {
+                    let id = snap.identity(cache_epoch);
+                    (Some(snap.raw), snap.compressed_len, Some(id))
+                }
+                None => (None, 0, None),
             };
-            let slot_label = loaded_slot.map_or("none", |s| s.as_str());
+            let (slot_label, generation) =
+                loaded_identity.map_or(("none", 0), |id| (id.slot.as_str(), id.generation));
             let raw_len = raw_opt.as_ref().map_or(0, Vec::len);
             let hydrate_start = Instant::now();
             let (tt, hit) = create_persistent_turbo_tasks(
@@ -1175,9 +1241,10 @@ async fn create_pack_project(
                 turbopack_gc,
                 raw_opt.as_deref(),
             )?;
-            hydrate_failed = loaded_slot.is_some() && !hit;
             if hit {
-                hydrated_slot = loaded_slot.map(|slot| (slot, generation));
+                hydrated_snapshot = loaded_identity;
+            } else {
+                failed_snapshot = loaded_identity;
             }
             let hydrate_ms = hydrate_start.elapsed().as_secs_f64() * 1000.0;
             tracing::info!(
@@ -1211,11 +1278,11 @@ async fn create_pack_project(
                 return Ok::<
                     (
                         Result<PackProject>,
-                        bool,
-                        Option<(crate::persistent_cache::CacheSlot, u64)>,
+                        Option<SnapshotIdentity>,
+                        Option<SnapshotIdentity>,
                     ),
                     anyhow::Error,
-                >((Err(err.into()), hydrate_failed, None));
+                >((Err(err.into()), failed_snapshot, None));
             }
         };
 
@@ -1231,32 +1298,42 @@ async fn create_pack_project(
                 watch_ignored,
                 persistent_caching,
                 cache_dir,
+                cache_limits,
                 cache_store,
                 cache_epoch,
+                dev_persist: None,
             }),
-            hydrate_failed,
-            hydrated_slot,
+            failed_snapshot,
+            hydrated_snapshot,
         ))
     });
     let _operation = OperationGuard::track_tokio(&init_task);
-    let (pack_result, hydrate_failed, hydrated_slot) = init_task
+    let (pack_result, failed_snapshot, hydrated_snapshot) = init_task
         .await
         .context("fail to initialize pack project")??;
     let mut updated_epoch = None;
-    if hydrate_failed {
+    if let Some(failed_id) = failed_snapshot {
         if let Some(ref store) = cache_store_for_cleanup {
-            updated_epoch = store.handle_hydrate_failure(cache_epoch).await;
+            updated_epoch = store.handle_hydrate_failure(failed_id).await;
         }
     }
     let mut pack_context = pack_result?;
     if let Some(next_epoch) = updated_epoch {
         pack_context.cache_epoch = next_epoch;
     }
-    if let Some((slot, generation)) = hydrated_slot {
+    if let Some(hydrated_id) = hydrated_snapshot {
         if let Some(ref store) = pack_context.cache_store {
-            store
-                .cleanup_inactive_slot(slot, generation, pack_context.cache_epoch)
-                .await;
+            store.cleanup_inactive_slot(hydrated_id).await;
+        }
+    }
+    if pack_context.dev {
+        if let Some(ref store) = pack_context.cache_store {
+            pack_context.dev_persist = Some(DevPersistHandle::spawn(
+                store.clone(),
+                pack_context.turbo_tasks.clone(),
+                pack_context.cache_epoch,
+                pack_context.cache_limits,
+            ));
         }
     }
 
@@ -1456,6 +1533,7 @@ fn find_and_touch_matching_build_project(
     watch_ignored: &[RcStr],
     persistent_caching: bool,
     cache_dir: &Option<PathBuf>,
+    cache_limits: PersistentCacheLimits,
 ) -> Option<Arc<PackProject>> {
     let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
     let idx = build_guard.iter().position(|existing| {
@@ -1464,6 +1542,7 @@ fn find_and_touch_matching_build_project(
             && watch_ignored_equivalent(&existing.watch_ignored, watch_ignored)
             && existing.persistent_caching == persistent_caching
             && existing.cache_dir == *cache_dir
+            && existing.cache_limits == cache_limits
     })?;
     let matched = build_guard.remove(idx);
     build_guard.push(matched.clone());
@@ -1518,8 +1597,12 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         options.config_string(),
         false,
         options.watch_ignored.clone(),
-        options.persistent_caching,
-        options.ignore_persistent_cache,
+        PersistentCacheOverrides {
+            persistent_caching: options.persistent_caching,
+            ignore_persistent_cache: options.ignore_persistent_cache,
+            max_raw_bytes: options.persistent_cache_max_raw_bytes,
+            max_compressed_bytes: options.persistent_cache_max_compressed_bytes,
+        },
     )
     .await
     .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
@@ -1558,6 +1641,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             persistent_caching: false,
             ignore_persistent_cache: false,
             cache_dir: None,
+            cache_limits: effective.cache_limits,
             eviction_mode: effective.eviction_mode,
             turbopack_gc: effective.turbopack_gc,
         };
@@ -1609,6 +1693,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             &effective.watch_ignored,
             effective.persistent_caching,
             &effective.cache_dir,
+            effective.cache_limits,
         ) {
             Some(existing) => {
                 if effective.output_clean {
@@ -1651,7 +1736,11 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         if let Some(ref cache_store) = pack_project.cache_store {
             let _save_guard = track_in_flight_cache_save();
             if let Err(err) = cache_store
-                .save_snapshot(&pack_project.turbo_tasks, pack_project.cache_epoch)
+                .save_snapshot(
+                    &pack_project.turbo_tasks,
+                    pack_project.cache_epoch,
+                    pack_project.cache_limits,
+                )
                 .await
             {
                 tracing::warn!("[persistent-cache] failed to save snapshot: {err:?}");
@@ -1670,6 +1759,8 @@ pub async fn project_entrypoints_subscribe(
     watch_ignored: Option<Vec<String>>,
     persistent_caching: Option<bool>,
     ignore_persistent_cache: Option<bool>,
+    persistent_cache_max_raw_bytes: Option<f64>,
+    persistent_cache_max_compressed_bytes: Option<f64>,
     callback: js_sys::Function,
 ) -> Result<RootTask, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
@@ -1682,8 +1773,12 @@ pub async fn project_entrypoints_subscribe(
         config,
         true,
         watch_ignored,
-        persistent_caching,
-        ignore_persistent_cache.unwrap_or(false),
+        PersistentCacheOverrides {
+            persistent_caching,
+            ignore_persistent_cache: ignore_persistent_cache.unwrap_or(false),
+            max_raw_bytes: persistent_cache_max_raw_bytes,
+            max_compressed_bytes: persistent_cache_max_compressed_bytes,
+        },
     )
     .await
     .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
@@ -1798,13 +1893,7 @@ pub async fn project_entrypoints_subscribe(
     // Spawn a receiver loop on the MAIN THREAD (local) to forward messages to JS callback.
     // We cannot use runtime().spawn() here because `callback` (js_sys::Function) is !Send.
     let turbo_tasks_for_receiver = turbo_tasks.clone();
-    let dev_persist = pack_project.cache_store.clone().map(|store| {
-        DevPersistHandle::spawn_active(
-            store,
-            turbo_tasks_for_receiver.clone(),
-            pack_project.cache_epoch,
-        )
-    });
+    let dev_persist = pack_project.dev_persist.clone();
     wasm_bindgen_futures::spawn_local(async move {
         while let Some((json_str, has_fatal_issue)) = rx.recv().await {
             // Mark dirty synchronously BEFORE invoking JS `onUpdate` so an immediate
@@ -1821,7 +1910,7 @@ pub async fn project_entrypoints_subscribe(
             }
         }
         if let Some(ref handle) = dev_persist {
-            clear_and_flush_dev_persist(handle).await;
+            handle.flush_and_stop().await;
         }
         drop(turbo_tasks_for_receiver); // Keep turbo_tasks alive until subscription ends
     });

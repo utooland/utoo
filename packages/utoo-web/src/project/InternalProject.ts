@@ -88,6 +88,14 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     if (options?.persistentCaching !== undefined) {
       buildOptions.persistentCaching = options.persistentCaching;
     }
+    if (options?.persistentCacheMaxRawBytes !== undefined) {
+      buildOptions.persistentCacheMaxRawBytes =
+        options.persistentCacheMaxRawBytes;
+    }
+    if (options?.persistentCacheMaxCompressedBytes !== undefined) {
+      buildOptions.persistentCacheMaxCompressedBytes =
+        options.persistentCacheMaxCompressedBytes;
+    }
     if (options?.config) {
       buildOptions.config = options.config;
     }
@@ -113,6 +121,8 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     watchOptions?: WatchOptionsConfig,
     persistentCaching?: boolean,
     ignorePersistentCache?: boolean,
+    persistentCacheMaxRawBytes?: number,
+    persistentCacheMaxCompressedBytes?: number,
   ): Promise<{ sessionId: number }> {
     await this.wasmInit!;
     const generation = this.devTasks.beginDev();
@@ -134,6 +144,8 @@ class InternalEndpoint implements RemoteProjectEndpoint {
       watchOptions?.ignored,
       persistentCaching,
       ignorePersistentCache,
+      persistentCacheMaxRawBytes,
+      persistentCacheMaxCompressedBytes,
     );
     const sessionId = this.devTasks.commitDev(generation, rootTask, onUpdate);
     return { sessionId };

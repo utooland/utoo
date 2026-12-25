@@ -1861,3 +1861,150 @@ test("@stress case 7: dirty/leftover/incomplete cache self-healing and crash-gua
     /CounterCard\.tsx|App\.tsx[\s\S]*export const broken = \(/,
   ]);
 });
+
+test("@stress case 8: dev session.close() concurrent with project.dispose() flushes snapshot and respects custom byte limits", async ({
+  page,
+}) => {
+  test.setTimeout(5 * 60 * 1000);
+  const consoleMessages = collectConsoleMessages(page);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  await setupFreshProject(page, {
+    "package.json": REACT_PKG_JSON,
+    "tsconfig.json": COMMON_TSCONFIG,
+    "src/index.tsx": INDEX_TSX,
+    "src/styles.css": "body { margin: 0; }\n",
+    "src/App.tsx": `export function App() { return <div>CLOSE_DISPOSE_V1</div>; }\n`,
+  });
+
+  // 8a. Tight custom limit opens budget circuit without failing the build; raising it commits.
+  const tightStart = consoleMessages.length;
+  const tightRes = await page.evaluate(async () => {
+    const project = (window as any).project;
+    return await project.build({
+      persistentCaching: true,
+      persistentCacheMaxRawBytes: 512 * 1024,
+      persistentCacheMaxCompressedBytes: 16 * 1024 * 1024,
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: { path: ".stress-limit-dist", publicPath: "/preview/.stress-limit-dist", clean: true },
+        nodePolyFill: true,
+      },
+    });
+  });
+  expect(
+    (tightRes.issues ?? []).filter((i: { severity?: string }) => i.severity === "error" || i.severity === "fatal"),
+  ).toEqual([]);
+  await waitForConsoleMatch(
+    consoleMessages,
+    /circuit opened \(budget exceeded\)/,
+    tightStart,
+    30 * 1000,
+  );
+
+  const raisedStart = consoleMessages.length;
+  const raisedRes = await page.evaluate(async () => {
+    const project = (window as any).project;
+    return await project.build({
+      persistentCaching: true,
+      persistentCacheMaxRawBytes: 32 * 1024 * 1024,
+      persistentCacheMaxCompressedBytes: 16 * 1024 * 1024,
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: { path: ".stress-limit-dist", publicPath: "/preview/.stress-limit-dist", clean: true },
+        nodePolyFill: true,
+      },
+    });
+  });
+  expect(
+    (raisedRes.issues ?? []).filter((i: { severity?: string }) => i.severity === "error" || i.severity === "fatal"),
+  ).toEqual([]);
+  const raisedSaved = await waitForConsoleMatch(
+    consoleMessages,
+    SAVED_LOG_PATTERN,
+    raisedStart,
+    30 * 1000,
+  );
+  expect(raisedSaved).toContain("skipped_write=false");
+
+  // 8b. Start dev() on a clean cache, fire session.close() and project.dispose() concurrently right
+  // after the first update, and verify the snapshot is flushed before disposal completes.
+  await page.reload();
+  await waitForProjectReady(page);
+  await page.evaluate(async () => {
+    try {
+      await (window as any).project.rm(".turbopack", { recursive: true });
+    } catch {
+      // ignore if missing
+    }
+  });
+  const raceStart = consoleMessages.length;
+  await page.evaluate(async () => {
+    const project = (window as any).project;
+    let sessionRef: { close: () => Promise<void> } | undefined;
+    const startPromise = project.dev({
+      persistentCaching: true,
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: { path: ".stress-dev-dist", publicPath: "/preview/.stress-dev-dist", clean: true },
+        nodePolyFill: true,
+      },
+      onUpdate: (res: { issues?: Array<{ severity?: string }> }) => {
+        const fatal = (res.issues ?? []).filter(
+          (i) => i.severity === "error" || i.severity === "fatal",
+        );
+        if (fatal.length > 0) {
+          (window as any).__case8Reject?.(new Error(JSON.stringify(fatal)));
+          return;
+        }
+        (window as any).__case8Resolve?.();
+      },
+    });
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("case 8 dev timed out")), 60_000);
+      (window as any).__case8Resolve = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      (window as any).__case8Reject = (err: Error) => {
+        clearTimeout(timer);
+        reject(err);
+      };
+      startPromise
+        .then((s: { close: () => Promise<void> }) => {
+          sessionRef = s;
+        })
+        .catch((err: unknown) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+    });
+    sessionRef ??= await startPromise;
+    await Promise.all([sessionRef.close(), project.dispose()]);
+  });
+  const raceSaved = await waitForConsoleMatch(
+    consoleMessages,
+    SAVED_LOG_PATTERN,
+    raceStart,
+    30 * 1000,
+  );
+  expect(raceSaved).toContain("skipped_write=false");
+
+  // Reload and confirm the flushed dev snapshot is hydrated cleanly on the next startup.
+  await page.reload();
+  await waitForProjectReady(page);
+  const reopenStart = consoleMessages.length;
+  const reopen = await runBuild(page, { persistentCaching: true });
+  expect(reopen.fatalIssues).toEqual([]);
+  const reopenOpen = await waitForConsoleMatch(
+    consoleMessages,
+    OPEN_LOG_PATTERN,
+    reopenStart,
+    30 * 1000,
+  );
+  expect(reopenOpen).toContain("hit=true");
+  expect(reopenOpen).toContain("state=cached");
+
+  assertNoUnexpectedErrors(consoleMessages, pageErrors);
+});

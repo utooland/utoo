@@ -481,6 +481,18 @@ export interface ConfigComplete {
    */
   persistentCaching?: boolean;
   /**
+   * Maximum uncompressed persistent cache snapshot size in bytes (browser `@utoo/web` only).
+   * Defaults to 128 MiB (`134217728`). Values above the hard safety ceiling of 384 MiB
+   * (`402653184`) are clamped to protect wasm32 linear memory and workers.
+   */
+  persistentCacheMaxRawBytes?: number;
+  /**
+   * Maximum compressed persistent cache blob size in bytes (browser `@utoo/web` only).
+   * Defaults to 64 MiB (`67108864`). Values above the hard safety ceiling of 192 MiB
+   * (`201326592`) are clamped to protect OPFS reads/writes and workers.
+   */
+  persistentCacheMaxCompressedBytes?: number;
+  /**
    * Directory for the persistent cache, lock file and traces.
    * Relative paths resolve from the project path. Defaults to `.turbopack`.
    */

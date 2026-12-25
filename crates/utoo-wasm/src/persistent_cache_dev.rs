@@ -1,9 +1,9 @@
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use pack_api::turbo_tasks::UtooTurboTasks;
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::persistent_cache::PersistentCacheStore;
+use crate::persistent_cache::{PersistentCacheLimits, PersistentCacheStore};
 
 const DEV_PERSIST_DEBOUNCE_MS: u32 = 1500;
 
@@ -17,14 +17,12 @@ pub(crate) struct DevPersistHandle {
     store: Arc<PersistentCacheStore>,
     turbo_tasks: UtooTurboTasks,
     cache_epoch: u64,
+    cache_limits: PersistentCacheLimits,
     state: parking_lot::Mutex<DevPersistState>,
     notify: tokio::sync::Notify,
     done_tx: tokio::sync::watch::Sender<bool>,
     done_rx: tokio::sync::watch::Receiver<bool>,
 }
-
-static ACTIVE_DEV_PERSIST: LazyLock<parking_lot::Mutex<Option<Arc<DevPersistHandle>>>> =
-    LazyLock::new(Default::default);
 
 struct ClearTimeoutGuard {
     global: js_sys::Object,
@@ -71,16 +69,18 @@ async fn sleep_ms_local(ms: u32) {
 }
 
 impl DevPersistHandle {
-    pub(crate) fn spawn_active(
+    pub(crate) fn spawn(
         store: Arc<PersistentCacheStore>,
         turbo_tasks: UtooTurboTasks,
         cache_epoch: u64,
+        cache_limits: PersistentCacheLimits,
     ) -> Arc<Self> {
         let (done_tx, done_rx) = tokio::sync::watch::channel(false);
         let handle = Arc::new(Self {
             store,
             turbo_tasks,
             cache_epoch,
+            cache_limits,
             state: parking_lot::Mutex::new(DevPersistState {
                 dirty: false,
                 stopped: false,
@@ -128,7 +128,7 @@ impl DevPersistHandle {
                 }
                 if let Err(err) = runner
                     .store
-                    .save_snapshot(&runner.turbo_tasks, runner.cache_epoch)
+                    .save_snapshot(&runner.turbo_tasks, runner.cache_epoch, runner.cache_limits)
                     .await
                 {
                     tracing::warn!("[persistent-cache] failed to save dev snapshot: {err:?}");
@@ -136,7 +136,6 @@ impl DevPersistHandle {
             }
             let _ = runner.done_tx.send(true);
         });
-        *ACTIVE_DEV_PERSIST.lock() = Some(handle.clone());
         handle
     }
 
@@ -164,21 +163,4 @@ impl DevPersistHandle {
             }
         }
     }
-}
-
-pub(crate) async fn flush_active_dev_persist() {
-    let handle = ACTIVE_DEV_PERSIST.lock().take();
-    if let Some(handle) = handle {
-        handle.flush_and_stop().await;
-    }
-}
-
-pub(crate) async fn clear_and_flush_dev_persist(target: &Arc<DevPersistHandle>) {
-    {
-        let mut active = ACTIVE_DEV_PERSIST.lock();
-        if active.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, target)) {
-            *active = None;
-        }
-    }
-    target.flush_and_stop().await;
 }

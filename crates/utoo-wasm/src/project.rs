@@ -130,6 +130,8 @@ impl Project {
         watch_ignored: Option<Vec<String>>,
         persistent_caching: Option<bool>,
         ignore_persistent_cache: Option<bool>,
+        persistent_cache_max_raw_bytes: Option<f64>,
+        persistent_cache_max_compressed_bytes: Option<f64>,
     ) -> Result<RootTask, JsError> {
         let config_str = if config.is_undefined() || config.is_null() {
             None
@@ -143,6 +145,8 @@ impl Project {
             watch_ignored,
             persistent_caching,
             ignore_persistent_cache,
+            persistent_cache_max_raw_bytes,
+            persistent_cache_max_compressed_bytes,
             callback,
         )
         .await
