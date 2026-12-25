@@ -13,7 +13,6 @@ use turbopack_core::{
     },
     code_builder::{Code, CodeBuilder},
     ident::AssetIdent,
-    module::Module,
     module_graph::ModuleGraph,
     output::{OutputAsset, OutputAssets, OutputAssetsReference, OutputAssetsWithReferenced},
     source_map::{GenerateSourceMap, SourceMapAsset, SourceMapType},
@@ -394,27 +393,12 @@ impl EcmascriptLibraryEvaluateChunk {
             "#,
         )?;
 
-        let runtime_type = this.chunking_context.await?.runtime_type();
-
-        // introduce async module detect in this commit https://github.com/vercel/next.js/commit/539efa8cad8608008dd2d55e1a9b2aeaf004b8e0
-        // TODO maybe refactor after sync a75ece16b52c6387e9866d552ebb694db7877351 from upstream
-        let has_async_modules = if matches!(runtime_type, RuntimeType::Production) {
-            let mut has_async_modules = !this.module_graph.async_module_info().await?.is_empty();
-
-            if !has_async_modules {
-                let evaluatable_assets = this.evaluatable_assets.await?;
-                for evaluatable_asset in &*evaluatable_assets {
-                    if *evaluatable_asset.is_self_async().await? {
-                        has_async_modules = true;
-                        break;
-                    }
-                }
-            }
-
-            has_async_modules
-        } else {
-            true
-        };
+        let context = this.chunking_context.await?;
+        let runtime_type = context.runtime_type();
+        let has_async_modules = *this
+            .chunking_context
+            .needs_async_runtime(*this.module_graph, *this.evaluatable_assets)
+            .await?;
 
         // Get runtime code based on runtime type
         match runtime_type {
@@ -430,7 +414,7 @@ impl EcmascriptLibraryEvaluateChunk {
                     this.chunking_context.runtime_root(),
                     this.chunking_context.runtime_export(),
                     Vc::<ModuleIds>::cell(runtime_module_ids.clone()),
-                    this.chunking_context.await?.is_node_platform(),
+                    context.is_node_platform(),
                 )
                 .await?;
 
@@ -481,17 +465,18 @@ impl EcmascriptLibraryEvaluateChunk {
         writeln!(code, "]);")?;
 
         let environment = this.chunking_context.environment();
-        let mut code = generate_library_code(
-            code.build(),
-            environment,
-            source_map_options,
-            CodegenStage::Lower,
-        )
-        .await?;
-
-        let mut license_comments = None;
         let emit_options =
             EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context)).await?;
+        let other_chunks = this.other_chunks.await?;
+        let stage = if context.can_prune_runtime(&emit_options, &other_chunks, has_async_modules) {
+            CodegenStage::LowerStandalone
+        } else {
+            CodegenStage::Lower
+        };
+        let mut code =
+            generate_library_code(code.build(), environment, source_map_options, stage).await?;
+
+        let mut license_comments = None;
         if let Some(minify_options) = &emit_options.swc_minify_options {
             let supports_arrow_functions = *environment
                 .runtime_versions()
