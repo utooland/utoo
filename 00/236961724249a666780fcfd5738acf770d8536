@@ -1,0 +1,19 @@
+.agents/skills/utoo-canary-sync/references/verification.md
+  s_565d2470affa5f::t_29208374e4fe50 35-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "00236961724249a666780fcfd5738acf770d8536",
+  "prompts": {},
+  "sessions": {
+    "s_565d2470affa5f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a7b1-12dd-7d51-9b97-e3ea42e53dee",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

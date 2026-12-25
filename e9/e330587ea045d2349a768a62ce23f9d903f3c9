@@ -1,0 +1,27 @@
+.github/workflows/pack-integration.yml
+  s_b28cb6bbe1b3ac::t_283426bcf4a891 94-98
+packages/pack/src/commands/dev.ts
+  s_b28cb6bbe1b3ac::t_05bcfbc86c39bc 103-106
+packages/pack/src/__test__/serveClientPaths.test.ts
+  s_b28cb6bbe1b3ac::t_fe85b13a542e8d 87
+packages/pack/src/__test__/serveClientPathsChild.ts
+  s_b28cb6bbe1b3ac::t_fe85b13a542e8d 1,21,35-36,38-45,50,64-85,126-129,131-139,141-154
+packages/pack/src/__test__/serveHistoryFallback.test.ts
+  s_b28cb6bbe1b3ac::t_d69bab406282cf 125-131,133-134,321,325,329,335
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e9e330587ea045d2349a768a62ce23f9d903f3c9",
+  "prompts": {},
+  "sessions": {
+    "s_b28cb6bbe1b3ac": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23a37-0011-7703-b289-13a9c60cfa88",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

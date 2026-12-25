@@ -1,0 +1,26 @@
+packages/pack/src/__test__/loaderCacheable.test.ts
+  s_876d054abaec02::t_c967d462a37152 25-27,31-38,40,44-45,67-73
+  s_876d054abaec02::t_d7fddc12b68a0f 17,21,23-24
+packages/pack/src/__test__/loaderCacheableChild.ts
+  s_876d054abaec02::t_c967d462a37152 26
+  s_876d054abaec02::t_9008bd64a076a6 25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d0326c4b28d2a954de5b157b3923992373b0a337",
+  "prompts": {},
+  "sessions": {
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_c967d462a37152": 41
+  }
+}

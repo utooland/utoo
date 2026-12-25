@@ -1,0 +1,101 @@
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/d.js
+  s_876d054abaec02::t_b19c1bc55caac8 1
+  s_876d054abaec02::t_c7c9cfc23842f6 4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/base.css
+  s_876d054abaec02::t_b19c1bc55caac8 1-3
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/assert.js
+  s_876d054abaec02::t_b19c1bc55caac8 35,74
+  s_876d054abaec02::t_d0946b1e87aeaa 36-38,45,49-57,79,81
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/e.js
+  s_876d054abaec02::t_b19c1bc55caac8 1
+  s_876d054abaec02::t_1bbca37692e8ef 4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/async.js
+  s_876d054abaec02::t_b19c1bc55caac8 1
+  s_876d054abaec02::t_9ce4f8e2433331 4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/a.js
+  s_876d054abaec02::t_b19c1bc55caac8 1
+  s_876d054abaec02::t_712a0d711b81cb 7
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/b.js
+  s_876d054abaec02::t_b19c1bc55caac8 1
+  s_876d054abaec02::t_6b85ef9ab82b1f 7
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/c.js
+  s_876d054abaec02::t_b19c1bc55caac8 1
+  s_876d054abaec02::t_06a5b7a7e827e4 6
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/late.css
+  s_876d054abaec02::t_63dcfedb5dfa52 1-3
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/input/only-e.css
+  s_876d054abaec02::t_025461f7fc3e41 1-2
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/01j3a8d2q4q8a.css
+  s_876d054abaec02::t_a6cc5bd901ee1d 4-8
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/09-2qwgl3oa27.js
+  s_876d054abaec02::t_7f66ef32ec9c98 4-5
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/0aus77a5g6k_2.js
+  s_876d054abaec02::t_760849cc8d92b4 4-5
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/0l7wos465keoj.js
+  s_876d054abaec02::t_a3998bb54b2bce 11,14-15
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/0sx5_5mdi279l.css
+  s_876d054abaec02::t_ce3d26027e8b0e 9-13
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/0zs_4y80vqx5o.js
+  s_876d054abaec02::t_5028c3cfb7f61c 9-10,18
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/18jpjzk1wvq4i.css
+  s_876d054abaec02::t_03a046edeae8de 1-4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/1h-tqgnbd3i_e.js
+  s_876d054abaec02::t_f580fd63d30102 1,8-9,17
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/1y0cf97wvik22.css
+  s_372defcf68a477::t_c871bf680e42c5 1-4
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/2c7hx321lgxx0.js
+  s_876d054abaec02::t_3c3a28eeed36f9 4-5
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/2eojwrfini9py.css
+  s_876d054abaec02::t_ac42aa18844370 19-23
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/3b9584kbxbj9i.css
+  s_876d054abaec02::t_d12e44a57451e0 14-18
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/3gy89dh3ma0tw.js
+  s_876d054abaec02::t_bb4a4a992ce252 9-10,18
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/3o8dp3p4qwnuk.css
+  s_876d054abaec02::t_5cfe838fac498b 1-14
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/42u7y0wegeszj.css
+  s_876d054abaec02::t_97528fc1aa98c4 1-6,10-14
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/a.js
+  s_876d054abaec02::t_9e414ff1f2e29b 3
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/b.js
+  s_876d054abaec02::t_34c04b9debbd72 3
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/c.js
+  s_876d054abaec02::t_321fd3787f3f06 3
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/d.js
+  s_876d054abaec02::t_d5c4e0e1b7dd26 3
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/e.js
+  s_876d054abaec02::t_608281f56e8b71 3
+crates/pack-tests/tests/snapshot/style/webpack_css_chunking/output/f.js
+  s_876d054abaec02::t_768180bb29d0c2 3
+next.js
+  s_876d054abaec02::t_2d3d3de69d4902 1
+packages/pack/README.md
+  s_876d054abaec02::t_76b4019b8e0ce0 283-286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a730f906024120b0315869a52fe01e5211e250e0",
+  "prompts": {},
+  "sessions": {
+    "s_372defcf68a477": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27353-a1d5-7053-bcc7-9f0881c02dd3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_876d054abaec02": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2647e-f3d7-7902-aaa4-4c4e23003741",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b19c1bc55caac8": 16
+  }
+}

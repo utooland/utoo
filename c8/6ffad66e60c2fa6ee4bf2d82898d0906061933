@@ -1,0 +1,76 @@
+crates/pack-core/src/library/contexts.rs
+  s_91ab1c1d31f850::t_b91333e5a593bb 110-111
+crates/pack-core/src/library/ecmascript/chunk.rs
+  s_91ab1c1d31f850::t_b91333e5a593bb 23,86,461
+crates/pack-api/src/webpack_stats.rs
+  s_91ab1c1d31f850::t_b91333e5a593bb 21,72
+crates/utoo-wasm/src/tokio_runtime.rs
+  s_91ab1c1d31f850::t_103a3ee70ff4a2 52
+crates/pack-core/src/library/ecmascript/target.rs
+  s_91ab1c1d31f850::t_011c41680c4324 186-193
+crates/pack-core/src/client/context.rs
+  s_91ab1c1d31f850::t_b91333e5a593bb 849-851
+crates/pack-core/src/server/contexts.rs
+  s_91ab1c1d31f850::t_b91333e5a593bb 536
+crates/pack-core/src/library/chunking_context.rs
+  s_91ab1c1d31f850::t_b91333e5a593bb 43,465
+crates/pack-core/src/util.rs
+  s_91ab1c1d31f850::t_b91333e5a593bb 21,36
+crates/pack-api/src/project.rs
+  s_91ab1c1d31f850::t_3238855cab6bc7 70-71,1198-1202,1205,1207
+  s_91ab1c1d31f850::t_a1808bfe969363 1324,1332
+crates/pack-tests/tests/snapshot/basic/alias/output/0b_neo_ro64f-.css
+  s_91ab1c1d31f850::t_9279a04bcb98c3 6
+crates/pack-tests/tests/snapshot/basic/alias/output/0b_neo_ro64f-.css.map
+  s_91ab1c1d31f850::t_e7d8373f98dc03 5
+crates/pack-tests/tests/snapshot/basic/alias/output/turbopack-0-fo9-p054rdc.js
+  s_91ab1c1d31f850::t_2ea113613224f5 3
+crates/pack-tests/tests/snapshot/library/inline_css_dual_import/output/index.morpho.min.css.map
+  s_91ab1c1d31f850::t_c06bf655a621bd 5
+crates/pack-tests/tests/snapshot/library/less_css_modules/output/input_index.less.css.map
+  s_91ab1c1d31f850::t_f54319ac9f4e35 5
+crates/pack-tests/tests/snapshot/library/less_css_modules/output/stats.json
+  s_91ab1c1d31f850::t_4ccb23f4bd855e 34
+crates/pack-tests/tests/snapshot/style/global_scoped/output/075g2047ohhl0.css
+  s_91ab1c1d31f850::t_95b1d03ee1f2b4 87
+crates/pack-tests/tests/snapshot/style/global_scoped/output/075g2047ohhl0.css.map
+  s_91ab1c1d31f850::t_582bb2f230e814 5-6
+crates/pack-tests/tests/snapshot/style/global_scoped/output/turbopack-1hwqa9895re29.js
+  s_91ab1c1d31f850::t_20adc3e53f672d 3
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/output/09bt8g-w7fc3e.css
+  s_91ab1c1d31f850::t_555dc1c0c7c625 34
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/output/09bt8g-w7fc3e.css.map
+  s_91ab1c1d31f850::t_121d2b578d2140 5
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/output/turbopack-07kj5vfgml4qr.js
+  s_91ab1c1d31f850::t_fe34cd08b8c7af 3
+crates/pack-tests/tests/snapshot/style/less/output/29wphibslt7d-.css
+  s_91ab1c1d31f850::t_71f42598b7baf0 18
+crates/pack-tests/tests/snapshot/style/less/output/29wphibslt7d-.css.map
+  s_91ab1c1d31f850::t_89befd36cccaeb 7
+crates/pack-tests/tests/snapshot/style/less/output/turbopack-11u7g7zbnp4ea.js
+  s_91ab1c1d31f850::t_eefc7665dc0b74 3
+crates/pack-tests/tests/snapshot/webpack-loaders/sass/output/0o_tsoy_7jire.css
+  s_91ab1c1d31f850::t_b36d5322a0ffe6 18
+crates/pack-tests/tests/snapshot/webpack-loaders/sass/output/0o_tsoy_7jire.css.map
+  s_91ab1c1d31f850::t_2231fde3e9f492 5
+crates/pack-tests/tests/snapshot/webpack-loaders/sass/output/turbopack-22_73zhh5a9l9.js
+  s_91ab1c1d31f850::t_4e9c7820074a29 3
+next.js
+  s_91ab1c1d31f850::t_a14d979ac64d9a 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c86ffad66e60c2fa6ee4bf2d82898d0906061933",
+  "prompts": {},
+  "sessions": {
+    "s_91ab1c1d31f850": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a239ce-21d8-7802-9d4b-ae1823b7d8cd",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

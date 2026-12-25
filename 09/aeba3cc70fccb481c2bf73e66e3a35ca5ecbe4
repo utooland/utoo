@@ -1,0 +1,27 @@
+packages/pack/src/__test__/serveHistoryFallback.test.ts
+  s_7fd6ebb35163fb::t_c3fb8814860820 168-181
+  s_7fd6ebb35163fb::t_7f7137e562dfe2 28-34,341,362
+packages/pack/src/commands/dev.ts
+  s_7fd6ebb35163fb::t_7f7137e562dfe2 12,103-110,119-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "09aeba3cc70fccb481c2bf73e66e3a35ca5ecbe4",
+  "prompts": {},
+  "sessions": {
+    "s_7fd6ebb35163fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2795c-c24a-7d52-9891-e4ea55d32350",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_27fd2d30e18cbc": 14,
+    "t_7f7137e562dfe2": 14,
+    "t_c3fb8814860820": 14
+  }
+}
