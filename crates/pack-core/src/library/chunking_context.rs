@@ -352,7 +352,9 @@ impl LibraryChunkingContext {
             return None;
         }
         Some(StandaloneOptimizations {
-            share_import_keys: minify.mangle.is_some(),
+            // Without scope hoisting many small factories repeat the same key
+            // declarations, which can increase the compressed transfer size.
+            share_import_keys: self.enable_module_merging && minify.mangle.is_some(),
         })
     }
 }
