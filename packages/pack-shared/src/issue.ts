@@ -132,8 +132,11 @@ function identicalLayers(items: readonly PlainTraceItem[]): boolean {
   if (firstPresentLayer === -1) {
     return true;
   }
-  const layer = items[firstPresentLayer].layer;
-  for (let i = firstPresentLayer + 1; i < items.length; i++) {
+  if (firstPresentLayer > 0) {
+    return false;
+  }
+  const layer = items[0].layer;
+  for (let i = 1; i < items.length; i++) {
     const itemLayer = items[i].layer;
     if (itemLayer == null || itemLayer === "" || itemLayer !== layer) {
       return false;
