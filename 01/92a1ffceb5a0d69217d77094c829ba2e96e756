@@ -1,0 +1,22 @@
+packages/utoo-web/src/project/ForkedProject.ts
+  h_d7a261a277bab8 3,5,35,39
+packages/utoo-web/src/project/InternalProject.ts
+  h_d7a261a277bab8 2,4,13,37-55,93,110-112,117-118,127-135,145,151,153-176
+packages/utoo-web/src/project/Project.ts
+  h_d7a261a277bab8 11,14-15,25,119-123,132,137-147,236-237,315,321-325,329-384,386-431,434-484
+packages/utoo-web/src/types.ts
+  h_d7a261a277bab8 2,123-154,158,160-164
+packages/utoo-web/tests/Project.test.ts
+  h_d7a261a277bab8 8-23,42-72,98-104,162-276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0192a1ffceb5a0d69217d77094c829ba2e96e756",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

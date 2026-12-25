@@ -1,0 +1,16 @@
+crates/utoo-wasm/src/pack.rs
+  h_d7a261a277bab8 61,191-220,223-227,231-235,452-464,815-820
+e2e/utoo-web/utooweb-demo.spec.ts
+  h_d7a261a277bab8 329-354,370,402
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "64358fa99041053d58f555161f730117bd38699f",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

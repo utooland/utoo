@@ -1,0 +1,72 @@
+crates/pack-tests/tests/snapshot/library/standalone_runtime/assert.js
+  s_f37c7275a14a7a::t_d84a004c297aeb 1-37
+crates/pack-tests/tests/snapshot/library/standalone_runtime/input/index.js
+  s_f37c7275a14a7a::t_d84a004c297aeb 1-7
+crates/pack-tests/tests/snapshot/library/standalone_runtime/input/counter.js
+  s_f37c7275a14a7a::t_d84a004c297aeb 1-4
+crates/pack-tests/tests/snapshot/library/standalone_runtime/input/items/value.js
+  s_f37c7275a14a7a::t_d84a004c297aeb 1-2
+crates/pack-core/src/library/ecmascript/runtime_helpers.rs
+  s_f37c7275a14a7a::t_394ff87d753e12 6-9,15-18,75-79,100-107,133-134,154-204
+  s_f37c7275a14a7a::t_3e9a320c9bb275 4,14,25,28,33,35,37-39,41,45-47,66-74,80-99,108-121,136,149
+  s_f37c7275a14a7a::t_835914dce8c85d 1-3,5,10-13,19-24,26-27,29-32,34,36,40,42-44,48-65,122-132,135,137-148,150-153,205-207
+crates/pack-tests/tests/snapshot/library/standalone_runtime/config.json
+  s_f37c7275a14a7a::t_d84a004c297aeb 1-17
+crates/pack-core/src/library/ecmascript/chunk.rs
+  s_f37c7275a14a7a::t_f782f7be853a20 396-401,417,470-471
+  s_f37c7275a14a7a::t_1b1cbc68a55948 472-477
+  s_f37c7275a14a7a::t_25ddab125d6130 478-479
+crates/pack-core/src/library/ecmascript/target.rs
+  s_f37c7275a14a7a::t_1b1cbc68a55948 42,65,111-112,115-116
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/assert.js
+  s_f37c7275a14a7a::t_d84a004c297aeb 31-44
+crates/pack-core/src/library/ecmascript/mod.rs
+  s_f37c7275a14a7a::t_1b1cbc68a55948 2
+crates/pack-core/src/library/chunking_context.rs
+  s_f37c7275a14a7a::t_f782f7be853a20 23,337-339,341-345,356-375,419,445,1012
+  s_f37c7275a14a7a::t_3374f7343633f6 340,446-447
+  s_f37c7275a14a7a::t_1b1cbc68a55948 336,346-351,444,448-449
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.21b83f7b.js
+  s_83cf0519121645::t_83863fbbae5c71 1-4
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.21b83f7b.js.map
+  s_83cf0519121645::t_17ac4bda9e102b 5
+crates/pack-tests/tests/snapshot/library/extract-comments/output/main.e14a4b24.js
+  s_83cf0519121645::t_1a5fdacb086286 1-2
+crates/pack-tests/tests/snapshot/library/inline_css_minified_no_maps/output/main.min.js
+  s_83cf0519121645::t_0f5d6ad222bc8b 1
+crates/pack-tests/tests/snapshot/library/standalone_runtime/output/main.js
+  s_83cf0519121645::t_7f6592ec1aad46 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "e600e3a6de1f1bb400a2608efcc607082a9f774a",
+  "prompts": {},
+  "sessions": {
+    "s_83cf0519121645": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29d9c-ddd1-7281-bcb2-1a5ecc305b16",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_f37c7275a14a7a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abd3-38a9-7352-bfbd-c0ef84fb45c1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1b1cbc68a55948": 3,
+    "t_3374f7343633f6": 3,
+    "t_394ff87d753e12": 3,
+    "t_3e9a320c9bb275": 3,
+    "t_835914dce8c85d": 3,
+    "t_d84a004c297aeb": 3,
+    "t_f782f7be853a20": 3
+  }
+}

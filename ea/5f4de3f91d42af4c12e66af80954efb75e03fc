@@ -1,0 +1,22 @@
+crates/utoo-wasm/src/pack.rs
+  h_d7a261a277bab8 9,645-646,649-653
+packages/utoo-web/API.md
+  h_d7a261a277bab8 367,393
+packages/utoo-web/API_zh-CN.md
+  h_d7a261a277bab8 367,393
+packages/utoo-web/src/project/Project.ts
+  h_d7a261a277bab8 132
+packages/utoo-web/tests/Project.test.ts
+  h_d7a261a277bab8 184,189,191-194,196-199,201-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ea5f4de3f91d42af4c12e66af80954efb75e03fc",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}
