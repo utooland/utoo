@@ -11,6 +11,8 @@ jobs:
   publish:
     if: startsWith(github.event.release.tag_name, 'utooweb-v')
     name: Publish
+    outputs:
+      version: ${{ steps.get_version.outputs.VERSION }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -48,13 +50,14 @@ jobs:
           version: '0.2.108'
       - name: Build
         run: npx turbo run build --filter=@utoo/web
-      - name: Get version from release or use alpha version
+      - name: Get version from release
         id: get_version
         shell: bash
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
-          TAG_NAME="${{ github.event.release.tag_name }}"
           VERSION=${TAG_NAME#utooweb-v}
-          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Update npm for trusted publishing
         run: npm install -g npm@11.6.2
       - name: NPM Publish
@@ -74,3 +77,12 @@ jobs:
           npm publish --workspace=@utoo/web --access public --tag "${TAG}"
         env:
           VERSION: ${{ steps.get_version.outputs.VERSION }}
+
+  ecosystem:
+    name: Web ecosystem CI
+    needs: publish
+    permissions:
+      contents: read
+    uses: utooland/utoo-ecosystem-ci/.github/workflows/web-ecosystem-ci.yml@main
+    with:
+      web_spec: ${{ needs.publish.outputs.version }}
