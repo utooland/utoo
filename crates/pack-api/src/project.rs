@@ -535,12 +535,19 @@ async fn configure_source_file_systems(
             &to_file_system_path(&cache_directory),
         )
     };
-    if let Some(cache_directory) = cache_directory
-        && !cache_directory.is_empty()
-    {
-        let cache_directory = RcStr::from(cache_directory);
-        if !denied_paths.contains(&cache_directory) {
-            denied_paths.push(cache_directory);
+    if let Some(cache_directory) = cache_directory {
+        let denied_cache = if cache_directory.is_empty() {
+            join_path(&unix_relative_project, ".cache/turbopack")
+        } else {
+            Some(cache_directory)
+        };
+        if let Some(denied_cache) = denied_cache
+            && !denied_cache.is_empty()
+        {
+            let denied_cache = RcStr::from(denied_cache);
+            if !denied_paths.contains(&denied_cache) {
+                denied_paths.push(denied_cache);
+            }
         }
     }
     let roots = if config.await?.additional_roots().is_empty() {

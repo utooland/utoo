@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     ops::Deref,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     str::FromStr,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -31,8 +31,12 @@ use turbo_tasks::{
     read_strongly_consistent_and_apply_effects, Completion, OperationVc, PrettyPrintError,
     ReadConsistency, ResolvedVc, TransientInstance, TurboTasks, Vc,
 };
-use turbo_tasks_backend::{noop_backing_storage, BackendOptions, EvictionMode, TurboTasksBackend};
+use turbo_tasks_backend::{
+    noop_backing_storage, wasm_backing_storage, BackendOptions, EvictionMode, StartupCacheState,
+    StorageMode, TurboTasksBackend,
+};
 use turbo_tasks_fs::{rebase, FileContent, FileSystem};
+use turbo_tasks_hash::hash_xxh3_hash64;
 use turbopack_core::{
     asset::{Asset, AssetContent},
     issue::{IssueSeverity, PlainIssue, PlainIssueSource, PlainSource},
@@ -45,7 +49,16 @@ use wasm_bindgen::{prelude::wasm_bindgen, JsValue};
 
 use crate::fs::{bump_fs_mutation_version, Fs};
 use crate::operations::OperationGuard;
+use crate::persistent_cache::{
+    format_invalidation_warning, startup_state_label, PersistentCacheLimits, PersistentCacheStore,
+    SnapshotIdentity,
+};
+use crate::persistent_cache_dev::DevPersistHandle;
 use crate::tokio_runtime::runtime;
+use crate::virtual_root::{
+    normalize_opfs_path, real_to_virtual_with_root, rewrite_config_paths_to_virtual,
+    virtual_to_real_with_root, VIRTUAL_PROJECT_ROOT,
+};
 
 // https://github.com/dtolnay/inventory/blob/f1be63af0ab00ce41c39f1dd190a624de949c684/src/lib.rs#L105-L148
 unsafe extern "C" {
@@ -81,6 +94,46 @@ static NEXT_RESERVATION_ID: AtomicU64 = AtomicU64::new(1);
 static IN_FLIGHT_OUTPUTS: RwLock<Vec<OutputReservation>> = RwLock::new(Vec::new());
 static NEXT_SHUTDOWN_ID: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_SHUTDOWNS: RwLock<Vec<(u64, ShutdownCompletion)>> = RwLock::new(Vec::new());
+static NEXT_CACHE_SAVE_ID: AtomicU64 = AtomicU64::new(1);
+static IN_FLIGHT_CACHE_SAVES: RwLock<Vec<(u64, tokio::sync::watch::Receiver<bool>)>> =
+    RwLock::new(Vec::new());
+
+struct InFlightCacheSaveGuard {
+    id: u64,
+    done_tx: tokio::sync::watch::Sender<bool>,
+}
+
+impl Drop for InFlightCacheSaveGuard {
+    fn drop(&mut self) {
+        IN_FLIGHT_CACHE_SAVES
+            .write()
+            .retain(|(id, _)| *id != self.id);
+        let _ = self.done_tx.send(true);
+    }
+}
+
+fn track_in_flight_cache_save() -> InFlightCacheSaveGuard {
+    let id = NEXT_CACHE_SAVE_ID.fetch_add(1, Ordering::Relaxed);
+    let (done_tx, done_rx) = tokio::sync::watch::channel(false);
+    IN_FLIGHT_CACHE_SAVES.write().push((id, done_rx));
+    InFlightCacheSaveGuard { id, done_tx }
+}
+
+async fn await_in_flight_cache_saves() {
+    loop {
+        let pending: Vec<tokio::sync::watch::Receiver<bool>> = IN_FLIGHT_CACHE_SAVES
+            .read()
+            .iter()
+            .map(|(_, rx)| rx.clone())
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        for mut rx in pending {
+            let _ = rx.wait_for(|&done| done).await;
+        }
+    }
+}
 
 static NEXT_CONTAINER_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -148,6 +201,12 @@ pub struct PackProject {
     pub output_paths: Vec<PathBuf>,
     pub config_json: String,
     pub watch_ignored: Vec<RcStr>,
+    pub persistent_caching: bool,
+    pub cache_dir: Option<PathBuf>,
+    pub cache_limits: PersistentCacheLimits,
+    pub cache_store: Option<Arc<PersistentCacheStore>>,
+    pub cache_epoch: u64,
+    pub dev_persist: Option<Arc<DevPersistHandle>>,
 }
 
 /// Options for the build operation, exposed to JS with auto-generated typings.
@@ -160,9 +219,23 @@ pub struct BuildOptions {
     /// Optional watcher ignore patterns (`watchOptions.ignored`).
     watch_ignored: Option<Vec<String>>,
     /// When true, drops the cached build compiler instance before building.
-    /// Does not clean output files; use `config.output.clean` for that.
+    /// Does not clean output files or persistent cache on disk; use `config.output.clean`
+    /// for output files and `ignorePersistentCache` to bypass persistent cache.
     #[wasm_bindgen]
     pub cleanup: bool,
+    /// Optional override for persistent caching. Takes precedence over `config.persistentCaching`.
+    /// Defaults to `false` in browser builds when omitted in both places.
+    persistent_caching: Option<bool>,
+    /// When true, bypasses the existing persistent cache and cached compiler instances for a fresh
+    /// cold build, then overwrites the persistent cache on success.
+    #[wasm_bindgen(js_name = ignorePersistentCache)]
+    pub ignore_persistent_cache: bool,
+    /// Optional override for the maximum uncompressed persistent snapshot size in bytes.
+    /// Defaults to 128 MiB and is clamped to 384 MiB.
+    persistent_cache_max_raw_bytes: Option<f64>,
+    /// Optional override for the maximum compressed persistent cache blob size in bytes.
+    /// Defaults to 64 MiB and is clamped to 192 MiB.
+    persistent_cache_max_compressed_bytes: Option<f64>,
 }
 
 #[wasm_bindgen]
@@ -195,6 +268,36 @@ impl BuildOptions {
     pub fn set_watch_ignored(&mut self, val: Option<Vec<String>>) {
         self.watch_ignored = val;
     }
+
+    #[wasm_bindgen(getter, js_name = persistentCaching)]
+    pub fn persistent_caching(&self) -> Option<bool> {
+        self.persistent_caching
+    }
+
+    #[wasm_bindgen(setter, js_name = persistentCaching)]
+    pub fn set_persistent_caching(&mut self, val: Option<bool>) {
+        self.persistent_caching = val;
+    }
+
+    #[wasm_bindgen(getter, js_name = persistentCacheMaxRawBytes)]
+    pub fn persistent_cache_max_raw_bytes(&self) -> Option<f64> {
+        self.persistent_cache_max_raw_bytes
+    }
+
+    #[wasm_bindgen(setter, js_name = persistentCacheMaxRawBytes)]
+    pub fn set_persistent_cache_max_raw_bytes(&mut self, val: Option<f64>) {
+        self.persistent_cache_max_raw_bytes = val;
+    }
+
+    #[wasm_bindgen(getter, js_name = persistentCacheMaxCompressedBytes)]
+    pub fn persistent_cache_max_compressed_bytes(&self) -> Option<f64> {
+        self.persistent_cache_max_compressed_bytes
+    }
+
+    #[wasm_bindgen(setter, js_name = persistentCacheMaxCompressedBytes)]
+    pub fn set_persistent_cache_max_compressed_bytes(&mut self, val: Option<f64>) {
+        self.persistent_cache_max_compressed_bytes = val;
+    }
 }
 
 impl BuildOptions {
@@ -208,6 +311,20 @@ impl BuildOptions {
     }
 }
 
+fn deterministic_container_name(dev: bool, output_path: &Path) -> RcStr {
+    let key = format!(
+        "{}:{}",
+        if dev { "dev" } else { "build" },
+        output_path.display()
+    );
+    let hash = hash_xxh3_hash64(key.as_bytes());
+    format!(
+        "utoopack-web-{}-{hash:016x}",
+        if dev { "dev" } else { "build" }
+    )
+    .into()
+}
+
 pub fn create_turbo_tasks(dependency_tracking: bool) -> Result<UtooTurboTasks> {
     Ok(TurboTasks::new(TurboTasksBackend::new(
         BackendOptions {
@@ -218,6 +335,39 @@ pub fn create_turbo_tasks(dependency_tracking: bool) -> Result<UtooTurboTasks> {
         },
         noop_backing_storage(),
     )))
+}
+
+fn create_persistent_turbo_tasks(
+    dependency_tracking: bool,
+    eviction_mode: EvictionMode,
+    gc: Option<bool>,
+    initial_snapshot: Option<&[u8]>,
+) -> Result<(UtooTurboTasks, bool)> {
+    let (backing_storage, cache_hit) = match initial_snapshot {
+        Some(bytes) => match wasm_backing_storage(Some(bytes)) {
+            Ok(storage) => (storage, true),
+            Err(err) => {
+                tracing::warn!(
+                    "[persistent-cache] failed to hydrate snapshot, falling back to cold start: {err:?}"
+                );
+                (wasm_backing_storage(None)?, false)
+            }
+        },
+        None => (wasm_backing_storage(None)?, false),
+    };
+    // Always use `ReadWriteOnShutdown` on wasm32 so Turbopack's automatic background snapshot job
+    // never drains modified flags into memory before `PersistentCacheStore::save_snapshot` runs.
+    let tt = TurboTasks::new(TurboTasksBackend::new(
+        BackendOptions {
+            storage_mode: Some(StorageMode::ReadWriteOnShutdown),
+            dependency_tracking,
+            eviction_mode,
+            gc: Some(gc.unwrap_or(true)),
+            ..Default::default()
+        },
+        backing_storage,
+    ));
+    Ok((tt, cache_hit))
 }
 
 struct ActiveShutdownGuard {
@@ -254,6 +404,9 @@ async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
     runtime().spawn(async move {
         let guard = ActiveShutdownGuard { id };
         let inner = tokio::spawn(async move {
+            if let Some(ref dev_persist) = project.dev_persist {
+                dev_persist.flush_and_stop().await;
+            }
             let container = project.container;
             let _ = project
                 .turbo_tasks
@@ -320,7 +473,8 @@ where
 }
 
 pub async fn stop_dev_project() -> Result<()> {
-    finish_retired_slots(retire_dev_slot()).await
+    finish_retired_slots(retire_dev_slot()).await?;
+    await_active_shutdowns().await
 }
 
 async fn stop_build_projects() -> Result<()> {
@@ -385,6 +539,7 @@ async fn await_active_shutdowns() -> Result<()> {
 }
 
 pub async fn dispose_pack_project() -> Result<()> {
+    await_in_flight_cache_saves().await;
     let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
         let mut dev_guard = GLOBAL_DEV_PROJECT.write();
@@ -529,32 +684,6 @@ pub fn worker_created(worker_id: u32) {
     turbopack_node::worker_pool::web_worker::worker_created(worker_id);
 }
 
-fn normalize_opfs_path(path: &Path) -> PathBuf {
-    let slash_normalized = path.to_string_lossy().replace('\\', "/");
-    let mut normalized = Vec::new();
-    for component in Path::new(&slash_normalized).components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => match normalized.last() {
-                Some(Component::RootDir) => {}
-                Some(Component::Normal(_)) => {
-                    normalized.pop();
-                }
-                None
-                | Some(Component::CurDir)
-                | Some(Component::ParentDir)
-                | Some(Component::Prefix(_)) => normalized.push(component),
-            },
-            comp => normalized.push(comp),
-        }
-    }
-    if normalized.is_empty() {
-        PathBuf::from("/")
-    } else {
-        normalized.iter().collect()
-    }
-}
-
 fn normalize_lexical_path(base: &Path, target: &str) -> PathBuf {
     let normalized_target = target.replace('\\', "/");
     let joined = if normalized_target.starts_with('/') {
@@ -692,9 +821,33 @@ async fn resolve_project_root() -> Result<String> {
 struct EffectivePackConfig {
     config_json: String,
     output_path: PathBuf,
+    virtual_output_path: PathBuf,
     output_paths: Vec<PathBuf>,
     output_clean: bool,
     watch_ignored: Vec<RcStr>,
+    persistent_caching: bool,
+    ignore_persistent_cache: bool,
+    cache_dir: Option<PathBuf>,
+    cache_limits: PersistentCacheLimits,
+    eviction_mode: EvictionMode,
+    turbopack_gc: Option<bool>,
+}
+
+fn parse_eviction_mode(value: Option<&Value>) -> EvictionMode {
+    match value {
+        None | Some(Value::Null) => EvictionMode::Auto,
+        Some(Value::Bool(false)) => EvictionMode::Off,
+        Some(Value::Bool(true)) => EvictionMode::Full,
+        Some(Value::String(s)) if s.eq_ignore_ascii_case("off") => EvictionMode::Off,
+        Some(Value::String(s)) if s.eq_ignore_ascii_case("full") => EvictionMode::Full,
+        Some(Value::String(s)) if s.eq_ignore_ascii_case("auto") => EvictionMode::Auto,
+        Some(other) => {
+            tracing::warn!(
+                "Invalid turbopackMemoryEviction value {other}; falling back to \"auto\""
+            );
+            EvictionMode::Auto
+        }
+    }
 }
 
 fn apply_default_mode_and_hmr(config: &mut Value, dev: bool) -> Result<()> {
@@ -767,11 +920,34 @@ fn extract_output_settings(config: &Value) -> Result<(String, bool, Option<Strin
     Ok((raw_output_path, output_clean, raw_server_output_path))
 }
 
+fn extract_optional_f64_field(obj: &mut serde_json::Map<String, Value>, key: &str) -> Option<f64> {
+    let value = obj.remove(key)?;
+    if value.is_null() {
+        return None;
+    }
+    match value.as_f64() {
+        Some(n) => Some(n),
+        None => {
+            tracing::warn!("Invalid `{key}` value {value}; expected a number, using default");
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct PersistentCacheOverrides {
+    persistent_caching: Option<bool>,
+    ignore_persistent_cache: bool,
+    max_raw_bytes: Option<f64>,
+    max_compressed_bytes: Option<f64>,
+}
+
 async fn load_effective_config(
     project_root: &str,
     config: Option<String>,
     dev: bool,
     extra_watch_ignored: Option<Vec<String>>,
+    cache_overrides: PersistentCacheOverrides,
 ) -> Result<EffectivePackConfig> {
     let mut config: Value = if let Some(cfg) = config {
         serde_json::from_str(&cfg).context("Invalid JSON configuration provided")?
@@ -788,9 +964,12 @@ async fn load_effective_config(
         }
     };
 
-    // Extract optional watchOptions before serializing to pack-core `Config`
+    // Extract optional JS-only fields before serializing to pack-core `Config`
     // (which enforces `deny_unknown_fields`).
     let mut config_ignored: Vec<String> = Vec::new();
+    let mut turbopack_gc: Option<bool> = None;
+    let mut config_max_raw_bytes: Option<f64> = None;
+    let mut config_max_compressed_bytes: Option<f64> = None;
     if let Some(obj) = config.as_object_mut() {
         if let Some(watch_opts) = obj.remove("watchOptions") {
             if let Some(ignored_arr) = watch_opts.get("ignored").and_then(|v| v.as_array()) {
@@ -801,6 +980,14 @@ async fn load_effective_config(
                 }
             }
         }
+        if let Some(gc_val) = obj.remove("turbopackGc") {
+            if let Some(gc_bool) = gc_val.as_bool() {
+                turbopack_gc = Some(gc_bool);
+            }
+        }
+        config_max_raw_bytes = extract_optional_f64_field(obj, "persistentCacheMaxRawBytes");
+        config_max_compressed_bytes =
+            extract_optional_f64_field(obj, "persistentCacheMaxCompressedBytes");
     }
 
     // Apply default mode and HMR settings only when omitted or null.
@@ -820,6 +1007,33 @@ async fn load_effective_config(
         vec![output_path.clone(), server_output_path.clone()]
     };
 
+    let config_persistent_caching = config.get("persistentCaching").and_then(Value::as_bool);
+    let persistent_caching = cache_overrides
+        .persistent_caching
+        .or(config_persistent_caching)
+        .unwrap_or(false);
+    if cache_overrides.ignore_persistent_cache && !persistent_caching {
+        tracing::warn!(
+            "ignorePersistentCache is true but persistentCaching is disabled; ignoring flag"
+        );
+    }
+    let ignore_persistent_cache = cache_overrides.ignore_persistent_cache && persistent_caching;
+    let eviction_mode = parse_eviction_mode(config.get("turbopackMemoryEviction"));
+    let raw_cache_dir = config
+        .get("cacheDirectory")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(pack_core::config::DEFAULT_CACHE_DIRECTORY)
+        .to_string();
+    let normalized_cache_dir = normalize_lexical_path(root_path, &raw_cache_dir);
+    let cache_dir = persistent_caching.then_some(normalized_cache_dir);
+    let cache_limits = PersistentCacheLimits::resolve(
+        cache_overrides.max_raw_bytes.or(config_max_raw_bytes),
+        cache_overrides
+            .max_compressed_bytes
+            .or(config_max_compressed_bytes),
+    );
+
     let mut seen = HashSet::<String>::new();
     let mut watch_ignored = Vec::<RcStr>::new();
     let mut push_ignored = |entry: &str| {
@@ -829,9 +1043,10 @@ async fn load_effective_config(
         }
     };
 
-    // `pack-api` already denies exact root-relative output directories via `denied_paths`,
-    // so output dir names must not be added to component-matched `watch_ignored` (which would
-    // hide unrelated source subdirectories like `src/build/foo.ts`).
+    // `pack-api` already denies exact root-relative output and cache directories via
+    // `denied_paths`, and the wasm watcher filters those exact paths. Do not add `cacheDirectory`
+    // to component-matched `watch_ignored`, which would hide unrelated source directories such as
+    // `src/cache/index.ts`.
     push_ignored("node_modules");
     push_ignored(".git");
     for entry in config_ignored {
@@ -843,15 +1058,24 @@ async fn load_effective_config(
         }
     }
 
+    let virtual_output_path = real_to_virtual_with_root(&output_path, root_path);
+    rewrite_config_paths_to_virtual(&mut config, root_path);
     let config_json = serde_json::to_string(&config)?;
     serde_json::from_str::<pack_core::config::Config>(&config_json)
         .with_context(|| format!("Invalid utoopack configuration: {config_json}"))?;
     Ok(EffectivePackConfig {
         config_json,
         output_path,
+        virtual_output_path,
         output_paths,
         output_clean,
         watch_ignored,
+        persistent_caching,
+        ignore_persistent_cache,
+        cache_dir,
+        cache_limits,
+        eviction_mode,
+        turbopack_gc,
     })
 }
 
@@ -907,17 +1131,16 @@ async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()>
 }
 
 fn build_project_options(
-    project_root: &str,
     effective: &EffectivePackConfig,
     dev: bool,
     watch_enable: bool,
 ) -> ProjectOptions {
-    let project_path: RcStr = project_root.into();
+    let virtual_root: RcStr = VIRTUAL_PROJECT_ROOT.into();
     ProjectOptions {
-        root_path: project_path.clone(),
-        project_path: project_path.clone(),
+        root_path: virtual_root.clone(),
+        project_path: virtual_root.clone(),
         config: effective.config_json.clone().into(),
-        build_id: project_path,
+        build_id: virtual_root,
         watch: WatchOptions {
             enable: watch_enable,
             ignored: effective.watch_ignored.clone(),
@@ -937,23 +1160,90 @@ async fn create_pack_project(
     start_watcher: bool,
     dependency_tracking: bool,
 ) -> Result<Arc<PackProject>> {
-    let options = build_project_options(&project_root, effective, dev, watch_enable);
-    let container_name: RcStr = format!(
-        "utoopack-web-{}-{}",
-        if dev { "dev" } else { "build" },
-        NEXT_CONTAINER_ID.fetch_add(1, Ordering::Relaxed)
-    )
-    .into();
+    let options = build_project_options(effective, dev, watch_enable);
+    let container_name: RcStr = if effective.persistent_caching {
+        deterministic_container_name(dev, &effective.virtual_output_path)
+    } else {
+        format!(
+            "utoopack-web-{}-{}",
+            if dev { "dev" } else { "build" },
+            NEXT_CONTAINER_ID.fetch_add(1, Ordering::Relaxed)
+        )
+        .into()
+    };
     let config_json = effective.config_json.clone();
     let watch_ignored = effective.watch_ignored.clone();
     let output_path = effective.output_path.clone();
     let output_paths = effective.output_paths.clone();
+    let persistent_caching = effective.persistent_caching;
+    let ignore_persistent_cache = effective.ignore_persistent_cache;
+    let cache_dir = effective.cache_dir.clone();
+    let cache_limits = effective.cache_limits;
+    let eviction_mode = effective.eviction_mode;
+    let turbopack_gc = effective.turbopack_gc;
+
+    let (cache_store, loaded_snapshot, startup_state, cache_epoch, read_decode_ms) =
+        if let Some(ref dir) = cache_dir {
+            let store = PersistentCacheStore::get_or_create(dir.clone());
+            let read_start = Instant::now();
+            let (snap, state, epoch) = store
+                .open_and_load(ignore_persistent_cache, cache_limits)
+                .await;
+            let elapsed = read_start.elapsed().as_secs_f64() * 1000.0;
+            if let StartupCacheState::Invalidated { ref reason_code } = state {
+                tracing::warn!("{}", format_invalidation_warning(reason_code.as_deref()));
+            }
+            (Some(store), snap, state, epoch, elapsed)
+        } else {
+            (None, None, StartupCacheState::NoCache, 0, 0.0)
+        };
 
     tracing::debug!("ProjectOptions: {:?}", options);
 
+    let cache_store_for_cleanup = cache_store.clone();
     let init_task = runtime().spawn(async move {
-        let turbo_tasks = create_turbo_tasks(dependency_tracking)?;
-        let container = turbo_tasks
+        let mut failed_snapshot: Option<SnapshotIdentity> = None;
+        let mut hydrated_snapshot: Option<SnapshotIdentity> = None;
+        let turbo_tasks = if persistent_caching {
+            let (raw_opt, compressed_len, loaded_identity) = match loaded_snapshot {
+                Some(snap) => {
+                    let id = snap.identity(cache_epoch);
+                    (Some(snap.raw), snap.compressed_len, Some(id))
+                }
+                None => (None, 0, None),
+            };
+            let (slot_label, generation) =
+                loaded_identity.map_or(("none", 0), |id| (id.slot.as_str(), id.generation));
+            let raw_len = raw_opt.as_ref().map_or(0, Vec::len);
+            let hydrate_start = Instant::now();
+            let (tt, hit) = create_persistent_turbo_tasks(
+                dependency_tracking,
+                eviction_mode,
+                turbopack_gc,
+                raw_opt.as_deref(),
+            )?;
+            if hit {
+                hydrated_snapshot = loaded_identity;
+            } else {
+                failed_snapshot = loaded_identity;
+            }
+            let hydrate_ms = hydrate_start.elapsed().as_secs_f64() * 1000.0;
+            tracing::info!(
+                "[persistent-cache] open: hit={}, state={}, slot={}, generation={}, compressed={}, raw={}, read_decode_ms={:.1}, hydrate_ms={:.1}",
+                hit,
+                startup_state_label(&startup_state),
+                slot_label,
+                generation,
+                compressed_len,
+                raw_len,
+                read_decode_ms,
+                hydrate_ms,
+            );
+            tt
+        } else {
+            create_turbo_tasks(dependency_tracking)?
+        };
+        let container_res = turbo_tasks
             .run(async move {
                 let container_op = ProjectContainer::new_operation(container_name, options.dev);
                 ProjectContainer::initialize_with_watcher(container_op, options, start_watcher)
@@ -961,23 +1251,72 @@ async fn create_pack_project(
 
                 container_op.resolve().strongly_consistent().await
             })
-            .await?;
+            .await;
 
-        Ok::<PackProject, anyhow::Error>(PackProject {
-            turbo_tasks,
-            container,
-            dev,
-            project_root,
-            output_path,
-            output_paths,
-            config_json,
-            watch_ignored,
-        })
+        let container = match container_res {
+            Ok(container) => container,
+            Err(err) => {
+                return Ok::<
+                    (
+                        Result<PackProject>,
+                        Option<SnapshotIdentity>,
+                        Option<SnapshotIdentity>,
+                    ),
+                    anyhow::Error,
+                >((Err(err.into()), failed_snapshot, None));
+            }
+        };
+
+        Ok((
+            Ok(PackProject {
+                turbo_tasks,
+                container,
+                dev,
+                project_root,
+                output_path,
+                output_paths,
+                config_json,
+                watch_ignored,
+                persistent_caching,
+                cache_dir,
+                cache_limits,
+                cache_store,
+                cache_epoch,
+                dev_persist: None,
+            }),
+            failed_snapshot,
+            hydrated_snapshot,
+        ))
     });
     let _operation = OperationGuard::track_tokio(&init_task);
-    let pack_context = init_task
+    let (pack_result, failed_snapshot, hydrated_snapshot) = init_task
         .await
         .context("fail to initialize pack project")??;
+    let mut updated_epoch = None;
+    if let Some(failed_id) = failed_snapshot {
+        if let Some(ref store) = cache_store_for_cleanup {
+            updated_epoch = store.handle_hydrate_failure(failed_id).await;
+        }
+    }
+    let mut pack_context = pack_result?;
+    if let Some(next_epoch) = updated_epoch {
+        pack_context.cache_epoch = next_epoch;
+    }
+    if let Some(hydrated_id) = hydrated_snapshot {
+        if let Some(ref store) = pack_context.cache_store {
+            store.cleanup_inactive_slot(hydrated_id).await;
+        }
+    }
+    if pack_context.dev {
+        if let Some(ref store) = pack_context.cache_store {
+            pack_context.dev_persist = Some(DevPersistHandle::spawn(
+                store.clone(),
+                pack_context.turbo_tasks.clone(),
+                pack_context.cache_epoch,
+                pack_context.cache_limits,
+            ));
+        }
+    }
 
     Ok(Arc::new(pack_context))
 }
@@ -1035,9 +1374,10 @@ async fn sync_expected_output_assets(
     expected_assets: &[(RcStr, ResolvedVc<Box<dyn OutputAsset>>)],
     sync_mode: OutputAssetSyncMode,
 ) -> Result<()> {
+    let real_root = Path::new(&pack_project.project_root);
     let mut targets: Vec<(PathBuf, ResolvedVc<Box<dyn OutputAsset>>)> = Vec::new();
     for (path_str, asset) in expected_assets {
-        let path = PathBuf::from(path_str.as_str());
+        let path = virtual_to_real_with_root(Path::new(path_str.as_str()), real_root);
         let should_write = match sync_mode {
             OutputAssetSyncMode::None => false,
             OutputAssetSyncMode::MissingOnly => tokio_fs_ext::metadata(&path).await.is_err(),
@@ -1087,7 +1427,7 @@ async fn sync_expected_output_assets(
 async fn run_entrypoints_build(
     pack_project: Arc<PackProject>,
     sync_mode: OutputAssetSyncMode,
-) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
+) -> std::result::Result<(JsValue, bool), wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
     let project_for_build = pack_project.clone();
@@ -1095,7 +1435,7 @@ async fn run_entrypoints_build(
         let start = Instant::now();
         let turbo_tasks = project_for_build.turbo_tasks.clone();
         let container = project_for_build.container;
-        let (issues, expected_assets) = turbo_tasks
+        let (issues, expected_assets, has_fatal_issue) = turbo_tasks
             .run(async move {
                 let entrypoints_with_issues_op =
                     get_all_written_entrypoints_with_issues_operation(container);
@@ -1122,7 +1462,7 @@ async fn run_entrypoints_build(
                     )
                 };
 
-                Ok::<_, anyhow::Error>((issues.clone(), expected))
+                Ok::<_, anyhow::Error>((issues.clone(), expected, has_fatal_issue))
             })
             .await?;
 
@@ -1133,13 +1473,17 @@ async fn run_entrypoints_build(
         };
         let json_str =
             serde_json::to_string(&result).map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        Ok::<(String, Option<turbo_tasks::ReadRef<ExpectedOutputAssets>>), anyhow::Error>((
-            json_str,
-            expected_assets,
-        ))
+        Ok::<
+            (
+                String,
+                Option<turbo_tasks::ReadRef<ExpectedOutputAssets>>,
+                bool,
+            ),
+            anyhow::Error,
+        >((json_str, expected_assets, has_fatal_issue))
     });
     let _operation = OperationGuard::track_tokio(&build_task);
-    let (json_str, expected_assets) = build_task
+    let (json_str, expected_assets, has_fatal_issue) = build_task
         .await
         .map_err(|error| {
             if error.is_cancelled() {
@@ -1156,8 +1500,9 @@ async fn run_entrypoints_build(
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
-    js_sys::JSON::parse(&json_str)
-        .map_err(|e| JsError::new(&format!("Failed to parse JSON: {:?}", e)))
+    let js_val = js_sys::JSON::parse(&json_str)
+        .map_err(|e| JsError::new(&format!("Failed to parse JSON: {:?}", e)))?;
+    Ok((js_val, has_fatal_issue))
 }
 
 fn watch_ignored_equivalent(a: &[RcStr], b: &[RcStr]) -> bool {
@@ -1168,12 +1513,18 @@ fn find_and_touch_matching_build_project(
     project_root: &str,
     config_json: &str,
     watch_ignored: &[RcStr],
+    persistent_caching: bool,
+    cache_dir: &Option<PathBuf>,
+    cache_limits: PersistentCacheLimits,
 ) -> Option<Arc<PackProject>> {
     let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
     let idx = build_guard.iter().position(|existing| {
         existing.project_root == project_root
             && existing.config_json == config_json
             && watch_ignored_equivalent(&existing.watch_ignored, watch_ignored)
+            && existing.persistent_caching == persistent_caching
+            && existing.cache_dir == *cache_dir
+            && existing.cache_limits == cache_limits
     })?;
     let matched = build_guard.remove(idx);
     build_guard.push(matched.clone());
@@ -1228,6 +1579,12 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         options.config_string(),
         false,
         options.watch_ignored.clone(),
+        PersistentCacheOverrides {
+            persistent_caching: options.persistent_caching,
+            ignore_persistent_cache: options.ignore_persistent_cache,
+            max_raw_bytes: options.persistent_cache_max_raw_bytes,
+            max_compressed_bytes: options.persistent_cache_max_compressed_bytes,
+        },
     )
     .await
     .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
@@ -1244,10 +1601,11 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
     let _reservation_guard = reservation.guard;
 
     if reservation.other_build_in_flight {
-        // Concurrent build mode: use an isolated ephemeral container without dependency tracking
-        // or filesystem watching so primary cached compilers and live dev sessions stay intact,
-        // while keeping `watch.enable = true` so `devServer.hot: true` preserves HMR/Refresh codegen
-        // (any ephemeral loader worker is closed on `shutdown_pack_project`).
+        // Concurrent build mode: use an isolated ephemeral container without dependency tracking,
+        // filesystem watching, or persistent cache access so primary cached compilers and live dev
+        // sessions stay intact, while keeping `watch.enable = true` so `devServer.hot: true`
+        // preserves HMR/Refresh codegen (any ephemeral loader worker is closed on
+        // `shutdown_pack_project`).
         stop_overlapping_build_projects(&effective.output_paths)
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
@@ -1256,65 +1614,123 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 .await
                 .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
         }
-        let ephemeral_project =
-            create_pack_project(project_root, &effective, false, true, false, false)
-                .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        let ephemeral_effective = EffectivePackConfig {
+            config_json: effective.config_json.clone(),
+            output_path: effective.output_path.clone(),
+            virtual_output_path: effective.virtual_output_path.clone(),
+            output_paths: effective.output_paths.clone(),
+            output_clean: effective.output_clean,
+            watch_ignored: effective.watch_ignored.clone(),
+            persistent_caching: false,
+            ignore_persistent_cache: false,
+            cache_dir: None,
+            cache_limits: effective.cache_limits,
+            eviction_mode: effective.eviction_mode,
+            turbopack_gc: effective.turbopack_gc,
+        };
+        let ephemeral_project = create_pack_project(
+            project_root,
+            &ephemeral_effective,
+            false,
+            true,
+            false,
+            false,
+        )
+        .await
+        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
         let build_res =
             run_entrypoints_build(ephemeral_project.clone(), OutputAssetSyncMode::None).await;
         if let Err(err) = shutdown_pack_project(ephemeral_project).await {
             tracing::warn!("Failed to shut down ephemeral build container: {:?}", err);
         }
-        return build_res;
+        return build_res.map(|(js_val, _)| js_val);
     }
 
-    if options.cleanup {
-        tracing::info!("cleanup: disposing cached build compiler instances");
+    if options.cleanup || effective.ignore_persistent_cache {
+        if effective.ignore_persistent_cache {
+            tracing::info!(
+                "ignorePersistentCache: disposing cached build compiler instances for cold rebuild"
+            );
+        } else {
+            tracing::info!("cleanup: disposing cached build compiler instances");
+        }
         stop_build_projects()
             .await
             .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
     }
 
-    let (pack_project, sync_mode) = match find_and_touch_matching_build_project(
-        &project_root,
-        &effective.config_json,
-        &effective.watch_ignored,
-    ) {
-        Some(existing) => {
-            if effective.output_clean {
-                clean_output_dir(Path::new(&project_root), &effective.output_path)
-                    .await
-                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-            }
-            (
-                existing,
-                if effective.output_clean {
-                    OutputAssetSyncMode::MissingOnly
-                } else {
-                    OutputAssetSyncMode::None
-                },
-            )
+    let (pack_project, sync_mode) = if effective.ignore_persistent_cache {
+        if effective.output_clean {
+            clean_output_dir(Path::new(&project_root), &effective.output_path)
+                .await
+                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
         }
-        None => {
-            stop_different_root_build_projects(&project_root)
-                .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-            stop_overlapping_build_projects(&effective.output_paths)
-                .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-            if effective.output_clean {
-                clean_output_dir(Path::new(&project_root), &effective.output_path)
+        let project = init_and_store_build_project(project_root, &effective)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        (project, OutputAssetSyncMode::None)
+    } else {
+        match find_and_touch_matching_build_project(
+            &project_root,
+            &effective.config_json,
+            &effective.watch_ignored,
+            effective.persistent_caching,
+            &effective.cache_dir,
+            effective.cache_limits,
+        ) {
+            Some(existing) => {
+                if effective.output_clean {
+                    clean_output_dir(Path::new(&project_root), &effective.output_path)
+                        .await
+                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                }
+                (
+                    existing,
+                    if effective.output_clean {
+                        OutputAssetSyncMode::MissingOnly
+                    } else {
+                        OutputAssetSyncMode::None
+                    },
+                )
+            }
+            None => {
+                stop_different_root_build_projects(&project_root)
                     .await
                     .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                stop_overlapping_build_projects(&effective.output_paths)
+                    .await
+                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                if effective.output_clean {
+                    clean_output_dir(Path::new(&project_root), &effective.output_path)
+                        .await
+                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                }
+                let project = init_and_store_build_project(project_root, &effective)
+                    .await
+                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                (project, OutputAssetSyncMode::None)
             }
-            let project = init_and_store_build_project(project_root, &effective)
-                .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-            (project, OutputAssetSyncMode::None)
         }
     };
 
-    run_entrypoints_build(pack_project, sync_mode).await
+    let (js_result, has_fatal_issue) =
+        run_entrypoints_build(pack_project.clone(), sync_mode).await?;
+    if !has_fatal_issue {
+        if let Some(ref cache_store) = pack_project.cache_store {
+            let _save_guard = track_in_flight_cache_save();
+            if let Err(err) = cache_store
+                .save_snapshot(
+                    &pack_project.turbo_tasks,
+                    pack_project.cache_epoch,
+                    pack_project.cache_limits,
+                )
+                .await
+            {
+                tracing::warn!("[persistent-cache] failed to save snapshot: {err:?}");
+            }
+        }
+    }
+    Ok(js_result)
 }
 
 /// Subscribe to entrypoints changes.
@@ -1324,6 +1740,10 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
 pub async fn project_entrypoints_subscribe(
     config: Option<String>,
     watch_ignored: Option<Vec<String>>,
+    persistent_caching: Option<bool>,
+    ignore_persistent_cache: Option<bool>,
+    persistent_cache_max_raw_bytes: Option<f64>,
+    persistent_cache_max_compressed_bytes: Option<f64>,
     callback: js_sys::Function,
 ) -> Result<RootTask, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
@@ -1331,9 +1751,20 @@ pub async fn project_entrypoints_subscribe(
     let project_root = resolve_project_root()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    let effective = load_effective_config(&project_root, config, true, watch_ignored)
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    let effective = load_effective_config(
+        &project_root,
+        config,
+        true,
+        watch_ignored,
+        PersistentCacheOverrides {
+            persistent_caching,
+            ignore_persistent_cache: ignore_persistent_cache.unwrap_or(false),
+            max_raw_bytes: persistent_cache_max_raw_bytes,
+            max_compressed_bytes: persistent_cache_max_compressed_bytes,
+        },
+    )
+    .await
+    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
 
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
@@ -1351,12 +1782,18 @@ pub async fn project_entrypoints_subscribe(
     stop_dev_project()
         .await
         .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    stop_different_root_build_projects(&project_root)
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
-    stop_overlapping_build_projects(&effective.output_paths)
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    if effective.ignore_persistent_cache {
+        stop_build_projects()
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    } else {
+        stop_different_root_build_projects(&project_root)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        stop_overlapping_build_projects(&effective.output_paths)
+            .await
+            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    }
 
     let dev_init_res: Result<Arc<PackProject>> = async {
         if effective.output_clean {
@@ -1376,7 +1813,7 @@ pub async fn project_entrypoints_subscribe(
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
 
-    let (tx, mut rx) = unbounded_channel::<String>();
+    let (tx, mut rx) = unbounded_channel::<(String, bool)>();
 
     let turbo_tasks_clone = turbo_tasks.clone();
     let task_id = match runtime()
@@ -1403,13 +1840,14 @@ pub async fn project_entrypoints_subscribe(
 
                     tracing::info!("dev build finished in {:?}", start.elapsed());
 
+                    let has_fatal_issue = issues.iter().any(|i| i.severity <= IssueSeverity::Error);
                     let turbopack_result = TurbopackResult {
                         issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
                     };
 
                     // Send result through channel
                     if let Ok(json_str) = serde_json::to_string(&turbopack_result) {
-                        if let Err(e) = tx.send(json_str) {
+                        if let Err(e) = tx.send((json_str, has_fatal_issue)) {
                             tracing::error!("entrypointsSubscribe failed to send: {:?}", e);
                         }
                     }
@@ -1438,11 +1876,24 @@ pub async fn project_entrypoints_subscribe(
     // Spawn a receiver loop on the MAIN THREAD (local) to forward messages to JS callback.
     // We cannot use runtime().spawn() here because `callback` (js_sys::Function) is !Send.
     let turbo_tasks_for_receiver = turbo_tasks.clone();
+    let dev_persist = pack_project.dev_persist.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        while let Some(json_str) = rx.recv().await {
+        while let Some((json_str, has_fatal_issue)) = rx.recv().await {
+            // Mark dirty synchronously BEFORE invoking JS `onUpdate` so an immediate
+            // `session.close()` inside or right after `onUpdate` still flushes this snapshot.
+            if !has_fatal_issue {
+                if let Some(ref handle) = dev_persist {
+                    handle.mark_dirty();
+                }
+            }
+            // Deliver updates to JS immediately; persistent cache writes run on a debounced
+            // background handle and are flushed on `stopDev()`/`dispose()`.
             if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
                 let _ = callback.call1(&wasm_bindgen::JsValue::NULL, &js_value);
             }
+        }
+        if let Some(ref handle) = dev_persist {
+            handle.flush_and_stop().await;
         }
         drop(turbo_tasks_for_receiver); // Keep turbo_tasks alive until subscription ends
     });
