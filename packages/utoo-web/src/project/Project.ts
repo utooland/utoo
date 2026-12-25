@@ -1,8 +1,4 @@
-import {
-  type ConfigComplete,
-  handleIssues,
-  type UpdateMessage,
-} from "@utoo/pack-shared";
+import { handleIssues, type UpdateMessage } from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import { HmrClient, HmrServer } from "../hmr";
 import { WorkerMessageType } from "../message";
@@ -20,9 +16,9 @@ import {
   ProjectOptions,
   RawDirent,
   RawStats,
+  RemoteProjectEndpoint,
   ServiceWorkerOptions,
   Stats,
-  WatchOptionsConfig,
 } from "../types";
 import { createWorkerFromDataUri } from "../workers/inline";
 import { checkCompatibility } from "./checkCompatibility";
@@ -34,6 +30,141 @@ let ProjectDisposal: Promise<void> | undefined;
 const ConnectedPorts = new Set<MessagePort>();
 const ActiveProjects = new Set<Project>();
 const RUST_DISPOSE_TIMEOUT_MS = 5_000;
+const INVALIDATION_MARKER = "__turbo_tasks_invalidated_db";
+const PANIC_INVALIDATION_REASON =
+  "turbo_tasks_backend::database::db_invalidation::invalidation_reasons::PANIC";
+
+function isWasmCrashError(error: unknown): boolean {
+  if (
+    typeof WebAssembly !== "undefined" &&
+    error instanceof WebAssembly.RuntimeError
+  ) {
+    return true;
+  }
+  const name =
+    error instanceof Error
+      ? error.name
+      : typeof error === "object" && error !== null && "name" in error
+        ? String((error as { name?: unknown }).name ?? "")
+        : "";
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : typeof error === "object" && error !== null && "message" in error
+          ? String((error as { message?: unknown }).message ?? "")
+          : "";
+  const combined = `${name}: ${message}`;
+  return /RuntimeError|unreachable|memory access out of bounds|recursive use of an object/i.test(
+    combined,
+  );
+}
+
+function resolveOpfsPathSegments(cwd: string, targetPath: string): string[] {
+  const normalizedCwd = cwd.replace(/\\/g, "/");
+  const normalizedTarget = targetPath.replace(/\\/g, "/");
+  const baseParts = normalizedTarget.startsWith("/")
+    ? []
+    : normalizedCwd.split("/");
+  const combined = [...baseParts, ...normalizedTarget.split("/")];
+  const normalized: string[] = [];
+  for (const part of combined) {
+    if (!part || part === ".") {
+      continue;
+    }
+    if (part === "..") {
+      normalized.pop();
+    } else {
+      normalized.push(part);
+    }
+  }
+  return normalized;
+}
+
+function resolveCacheRootSegments(
+  cwd: string,
+  cacheDirectory = ".turbopack",
+): string[] {
+  return [
+    ...resolveOpfsPathSegments(cwd, cacheDirectory),
+    ".cache",
+    "turbopack",
+  ];
+}
+
+async function readDiskPackConfigOpfs(
+  cwd: string,
+): Promise<{ persistentCaching?: boolean; cacheDirectory?: string } | null> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.storage ||
+    typeof navigator.storage.getDirectory !== "function"
+  ) {
+    return null;
+  }
+  const segments = resolveOpfsPathSegments(cwd, "utoopack.json");
+  if (segments.length === 0) {
+    return null;
+  }
+  try {
+    let dir = await navigator.storage.getDirectory();
+    for (const segment of segments.slice(0, -1)) {
+      dir = await dir.getDirectoryHandle(segment, { create: false });
+    }
+    const fileHandle = await dir.getFileHandle(segments[segments.length - 1], {
+      create: false,
+    });
+    const raw = await (await fileHandle.getFile()).text();
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    return {
+      persistentCaching:
+        typeof record.persistentCaching === "boolean"
+          ? record.persistentCaching
+          : undefined,
+      cacheDirectory:
+        typeof record.cacheDirectory === "string" &&
+        record.cacheDirectory.length > 0
+          ? record.cacheDirectory
+          : undefined,
+    };
+  } catch {
+    // Best-effort: never mask the original WASM crash error.
+    return null;
+  }
+}
+
+async function writeInvalidationMarkerOpfs(
+  cwd: string,
+  cacheDirectory: string,
+  reasonCode: string,
+): Promise<void> {
+  if (
+    typeof navigator === "undefined" ||
+    !navigator.storage ||
+    typeof navigator.storage.getDirectory !== "function"
+  ) {
+    return;
+  }
+  try {
+    let dir = await navigator.storage.getDirectory();
+    for (const segment of resolveCacheRootSegments(cwd, cacheDirectory)) {
+      dir = await dir.getDirectoryHandle(segment, { create: true });
+    }
+    const fileHandle = await dir.getFileHandle(INVALIDATION_MARKER, {
+      create: true,
+    });
+    const writable = await fileHandle.createWritable();
+    await writable.write(JSON.stringify({ reason_code: reasonCode }));
+    await writable.close();
+  } catch {
+    // Best-effort: never mask the original WASM crash error.
+  }
+}
 
 let listensForWindowMessages = false;
 let listensForServiceWorkerMessages = false;
@@ -121,6 +252,12 @@ export class Project implements ProjectEndpoint {
     close: () => Promise<void>;
   };
 
+  readonly #activePersistentCacheDirs = new Set<string>();
+
+  #configlessPersistentForce = false;
+
+  #configlessPersistentProbe = false;
+
   public readonly cwd: string;
 
   public readonly serviceWorkerOptions?: ServiceWorkerOptions;
@@ -128,20 +265,7 @@ export class Project implements ProjectEndpoint {
   /** HMR server for managing hot module replacement with preview iframes */
   private hmrServer?: HmrServer;
 
-  private remote: comlink.Remote<
-    Omit<ProjectEndpoint, "dev"> & {
-      mount: (
-        opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">,
-      ) => Promise<void>;
-      dispose: () => Promise<void>;
-      dev: (
-        config?: ConfigComplete,
-        onUpdate?: (result: BuildOutput) => void,
-        watchOptions?: WatchOptionsConfig,
-      ) => Promise<{ sessionId: number } | undefined>;
-      stopDev: (sessionId?: number) => Promise<void>;
-    }
-  >;
+  private remote: comlink.Remote<RemoteProjectEndpoint>;
 
   constructor(private options: ProjectOptions) {
     const {
@@ -172,6 +296,11 @@ export class Project implements ProjectEndpoint {
       ProjectWorker = workerUrl.startsWith("data:")
         ? createWorkerFromDataUri(workerUrl)
         : new Worker(workerUrl);
+      ProjectWorker.addEventListener("error", () => {
+        for (const project of ActiveProjects) {
+          void project.#invalidatePersistentCaches();
+        }
+      });
     }
     listenForWorkerConnections(Boolean(this.serviceWorkerOptions));
     ActiveProjects.add(this);
@@ -307,13 +436,70 @@ export class Project implements ProjectEndpoint {
     return await this.#call(() => this.remote.install(packageLock, options));
   }
 
+  #trackPersistentCache(
+    options?: Pick<BuildCallOptions, "persistentCaching" | "config">,
+  ) {
+    if (options?.persistentCaching === false) {
+      return;
+    }
+    if (options?.config != null) {
+      const enabled =
+        options.persistentCaching ?? options.config.persistentCaching ?? false;
+      if (enabled) {
+        this.#activePersistentCacheDirs.add(
+          options.config.cacheDirectory || ".turbopack",
+        );
+      }
+      return;
+    }
+    if (options?.persistentCaching === true) {
+      this.#configlessPersistentForce = true;
+    } else {
+      this.#configlessPersistentProbe = true;
+    }
+  }
+
+  async #invalidatePersistentCaches() {
+    const dirs = new Set(this.#activePersistentCacheDirs);
+    if (this.#configlessPersistentForce || this.#configlessPersistentProbe) {
+      const diskConfig = await readDiskPackConfigOpfs(this.cwd);
+      if (
+        this.#configlessPersistentForce ||
+        diskConfig?.persistentCaching === true
+      ) {
+        dirs.add(diskConfig?.cacheDirectory || ".turbopack");
+      }
+    }
+    if (dirs.size === 0) {
+      return;
+    }
+    await Promise.all(
+      Array.from(dirs, (cacheDir) =>
+        writeInvalidationMarkerOpfs(
+          this.cwd,
+          cacheDir,
+          PANIC_INVALIDATION_REASON,
+        ),
+      ),
+    );
+  }
+
   public async build(options?: BuildCallOptions): Promise<BuildOutput> {
-    const res = await this.#call(() => this.remote.build(options));
-    handleIssues(res.issues, false, false);
-    return res;
+    this.#trackPersistentCache(options);
+    try {
+      const res = await this.#call(() => this.remote.build(options));
+      handleIssues(res.issues, false, false);
+      return res;
+    } catch (error) {
+      if (isWasmCrashError(error)) {
+        await this.#invalidatePersistentCaches();
+      }
+      throw error;
+    }
   }
 
   public async dev(options?: DevOptions): Promise<DevSession> {
+    this.#trackPersistentCache(options);
     if (options?.signal?.aborted) {
       throw createAbortError();
     }
@@ -445,6 +631,10 @@ export class Project implements ProjectEndpoint {
           options?.config,
           onUpdateCallback,
           options?.watchOptions,
+          options?.persistentCaching,
+          options?.ignorePersistentCache,
+          options?.persistentCacheMaxRawBytes,
+          options?.persistentCacheMaxCompressedBytes,
         ),
       );
       const started = await startPromise;
@@ -455,6 +645,9 @@ export class Project implements ProjectEndpoint {
         throw createAbortError();
       }
     } catch (error) {
+      if (isWasmCrashError(error)) {
+        await this.#invalidatePersistentCaches();
+      }
       markClosedLocally();
       if (this.#activeDevSession === controller) {
         this.#activeDevSession = undefined;

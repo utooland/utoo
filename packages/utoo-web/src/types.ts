@@ -138,12 +138,56 @@ export interface DevOptions {
   onUpdate?: (result: BuildOutput) => void;
   watchOptions?: WatchOptionsConfig;
   signal?: AbortSignal;
+  /**
+   * Enable or disable persistent caching for this dev session.
+   * Overrides `config.persistentCaching`. Defaults to `false`.
+   */
+  persistentCaching?: boolean;
+  /**
+   * Ignore any existing persistent cache on startup, run a cold build,
+   * and overwrite the persistent cache on success.
+   */
+  ignorePersistentCache?: boolean;
+  /**
+   * Maximum uncompressed persistent cache snapshot size in bytes.
+   * Overrides `config.persistentCacheMaxRawBytes`. Defaults to 128 MiB and is clamped to 384 MiB.
+   */
+  persistentCacheMaxRawBytes?: number;
+  /**
+   * Maximum compressed persistent cache blob size in bytes.
+   * Overrides `config.persistentCacheMaxCompressedBytes`. Defaults to 64 MiB and is clamped to 192 MiB.
+   */
+  persistentCacheMaxCompressedBytes?: number;
 }
 
 export interface BuildCallOptions {
   config?: ConfigComplete;
+  /**
+   * Dispose cached in-memory build compiler instances before building.
+   * Does not delete output files or the persistent cache on disk.
+   */
   cleanup?: boolean;
   watchOptions?: WatchOptionsConfig;
+  /**
+   * Enable or disable persistent caching for this build.
+   * Overrides `config.persistentCaching`. Defaults to `false`.
+   */
+  persistentCaching?: boolean;
+  /**
+   * Ignore any existing persistent cache and cached in-memory compiler instances,
+   * run a cold build, and overwrite the persistent cache on success.
+   */
+  ignorePersistentCache?: boolean;
+  /**
+   * Maximum uncompressed persistent cache snapshot size in bytes.
+   * Overrides `config.persistentCacheMaxRawBytes`. Defaults to 128 MiB and is clamped to 384 MiB.
+   */
+  persistentCacheMaxRawBytes?: number;
+  /**
+   * Maximum compressed persistent cache blob size in bytes.
+   * Overrides `config.persistentCacheMaxCompressedBytes`. Defaults to 64 MiB and is clamped to 192 MiB.
+   */
+  persistentCacheMaxCompressedBytes?: number;
 }
 
 export interface DevSession {
@@ -197,6 +241,25 @@ export interface ProjectEndpoint {
   gzip: (files: PackFile[]) => Promise<Uint8Array>;
   sigMd5: (content: Uint8Array) => Promise<string>;
 }
+
+export type RemoteDevArgs = [
+  config?: ConfigComplete,
+  onUpdate?: (result: BuildOutput) => void,
+  watchOptions?: WatchOptionsConfig,
+  persistentCaching?: boolean,
+  ignorePersistentCache?: boolean,
+  persistentCacheMaxRawBytes?: number,
+  persistentCacheMaxCompressedBytes?: number,
+];
+
+export type RemoteProjectEndpoint = Omit<ProjectEndpoint, "dev"> & {
+  mount: (
+    opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">,
+  ) => Promise<void>;
+  dispose: () => Promise<void>;
+  dev: (...args: RemoteDevArgs) => Promise<{ sessionId: number } | undefined>;
+  stopDev: (sessionId?: number) => Promise<void>;
+};
 
 export interface ProjectOptions {
   cwd: string;
