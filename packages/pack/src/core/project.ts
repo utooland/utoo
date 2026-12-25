@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { resolve } from "path";
 import { isDeepStrictEqual } from "util";
 import type {
@@ -217,6 +218,10 @@ export async function serializeConfig(
   }
   const configSerializable = {
     ...config,
+    // Both child processes and worker threads run from the application's root.
+    schemaUtilsPath: createRequire(
+      resolve(getPackPath(), "binding.js"),
+    ).resolve("schema-utils"),
     styles: normalizeStyles(config.styles, isDev),
     optimization: normalizeOptimization(config.optimization),
   };

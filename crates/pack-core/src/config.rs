@@ -302,6 +302,8 @@ pub struct Config {
     swc_plugins: Option<Vec<(RcStr, serde_json::Value)>>,
     #[cfg(any(feature = "process_pool", feature = "worker_pool"))]
     plugin_runtime_strategy: Option<PluginRuntimeStrategy>,
+    // Resolved by the Node binding, even for projects outside its installation.
+    pub(crate) schema_utils_path: Option<RcStr>,
     persistent_caching: Option<bool>,
     cache_directory: Option<RcStr>,
     #[serde(default)]

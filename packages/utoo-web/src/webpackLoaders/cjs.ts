@@ -419,6 +419,11 @@ const loadModule = (
   try {
     const resolvedId = id.startsWith(".") ? path.join(context, id) : id;
 
+    // Keep the internal validator independent of loaders' own schema-utils versions.
+    if (id === "@utoo/pack/schema-utils") {
+      return resolveOnly ? id : require("schema-utils");
+    }
+
     // Fast-path Node built-ins without consulting workspace observations.
     if (id in nodePolyFills) {
       return resolveOnly ? id : (nodePolyFills as any)[id];
