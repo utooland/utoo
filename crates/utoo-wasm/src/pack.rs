@@ -50,7 +50,7 @@ use wasm_bindgen::{prelude::wasm_bindgen, JsValue};
 use crate::fs::{bump_fs_mutation_version, Fs};
 use crate::operations::OperationGuard;
 use crate::persistent_cache::{
-    format_invalidation_warning, startup_state_label, PersistentCacheLimits,
+    format_invalidation_warning, resolve_open_cache_state, PersistentCacheLimits,
     PersistentCacheOpenStats, PersistentCacheSaveStats, PersistentCacheStats, PersistentCacheStore,
     SnapshotIdentity,
 };
@@ -1237,15 +1237,8 @@ async fn create_pack_project(
                 failed_snapshot = loaded_identity;
             }
             let hydrate_ms = hydrate_start.elapsed().as_secs_f64() * 1000.0;
-            let state_label = if hydrate_failed {
-                "hydrate-failed"
-            } else {
-                startup_state_label(&startup_state)
-            };
-            let invalidation_reason = match &startup_state {
-                StartupCacheState::Invalidated { reason_code } => reason_code.clone(),
-                _ => None,
-            };
+            let (state_label, invalidation_reason) =
+                resolve_open_cache_state(&startup_state, ignore_persistent_cache, hydrate_failed);
             open_cache_stats = Some(PersistentCacheOpenStats {
                 enabled: true,
                 hit,
