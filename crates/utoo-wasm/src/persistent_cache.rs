@@ -172,6 +172,117 @@ enum SnapshotMatch {
     ManifestUnavailable,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersistentCacheOpenStats {
+    pub(crate) enabled: bool,
+    pub(crate) hit: bool,
+    pub(crate) state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) generation: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) read_decode_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) hydrate_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) loaded_raw_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) loaded_compressed_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) invalidation_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersistentCacheSaveStats {
+    pub(crate) save_status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) snapshot_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) compress_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) write_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) saved_raw_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) saved_compressed_bytes: Option<usize>,
+}
+
+impl PersistentCacheSaveStats {
+    pub(crate) fn status_only(status: impl Into<String>) -> Self {
+        Self {
+            save_status: status.into(),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersistentCacheStats {
+    pub(crate) enabled: bool,
+    pub(crate) hit: bool,
+    pub(crate) state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) generation: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) read_decode_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) hydrate_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) compile_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) loaded_raw_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) loaded_compressed_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) invalidation_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) save_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) snapshot_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) compress_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) write_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) saved_raw_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) saved_compressed_bytes: Option<usize>,
+}
+
+impl PersistentCacheStats {
+    pub(crate) fn from_parts(
+        open: &PersistentCacheOpenStats,
+        compile_ms: Option<f64>,
+        save: Option<&PersistentCacheSaveStats>,
+    ) -> Self {
+        Self {
+            enabled: open.enabled,
+            hit: open.hit,
+            state: open.state.clone(),
+            slot: open.slot.clone(),
+            generation: open.generation,
+            read_decode_ms: open.read_decode_ms,
+            hydrate_ms: open.hydrate_ms,
+            compile_ms,
+            loaded_raw_bytes: open.loaded_raw_bytes,
+            loaded_compressed_bytes: open.loaded_compressed_bytes,
+            invalidation_reason: open.invalidation_reason.clone(),
+            save_status: save.map(|s| s.save_status.clone()),
+            snapshot_ms: save.and_then(|s| s.snapshot_ms),
+            compress_ms: save.and_then(|s| s.compress_ms),
+            write_ms: save.and_then(|s| s.write_ms),
+            saved_raw_bytes: save.and_then(|s| s.saved_raw_bytes),
+            saved_compressed_bytes: save.and_then(|s| s.saved_compressed_bytes),
+        }
+    }
+}
+
 pub(crate) struct LoadedSnapshot {
     pub(crate) slot: CacheSlot,
     pub(crate) generation: u64,
@@ -865,31 +976,36 @@ impl PersistentCacheStore {
         turbo_tasks: &pack_api::turbo_tasks::UtooTurboTasks,
         expected_epoch: u64,
         limits: PersistentCacheLimits,
-    ) -> Result<()> {
+    ) -> Result<PersistentCacheSaveStats> {
         let guard = self.save_lock.lock().await;
 
         if expected_epoch < self.min_valid_epoch.load(Ordering::Acquire) {
             tracing::debug!(
                 "[persistent-cache] stale epoch ({expected_epoch}); skipping snapshot write"
             );
-            return Ok(());
+            return Ok(PersistentCacheSaveStats::status_only("skipped"));
         }
 
         if let Some(reason) = turbo_tasks.backend().wasm_invalidation_reason() {
             self.persist_invalidation(&reason).await;
-            return Ok(());
+            return Ok(PersistentCacheSaveStats::status_only("invalidated"));
         }
 
         if self.read_invalidation_marker().await.is_some() {
             tracing::warn!(
                 "[persistent-cache] invalidation marker present; skipping snapshot write"
             );
-            return Ok(());
+            return Ok(PersistentCacheSaveStats::status_only("invalidated"));
         }
 
-        if self.io_circuit_open.load(Ordering::Relaxed) || self.is_budget_circuit_open(limits) {
-            tracing::debug!("[persistent-cache] circuit open; skipping snapshot write");
-            return Ok(());
+        if self.io_circuit_open.load(Ordering::Relaxed) {
+            tracing::debug!("[persistent-cache] io circuit open; skipping snapshot write");
+            return Ok(PersistentCacheSaveStats::status_only("io-circuit-open"));
+        }
+
+        if self.is_budget_circuit_open(limits) {
+            tracing::debug!("[persistent-cache] budget circuit open; skipping snapshot write");
+            return Ok(PersistentCacheSaveStats::status_only("budget-exceeded"));
         }
 
         let prev_committed = *self.active_slot.lock();
@@ -973,10 +1089,10 @@ impl PersistentCacheStore {
 
         let outcome = persist_task.await??;
         match outcome {
-            PersistOutcome::None => Ok(()),
+            PersistOutcome::None => Ok(PersistentCacheSaveStats::status_only("skipped")),
             PersistOutcome::Invalidated { reason } => {
                 self.persist_invalidation(&reason).await;
-                Ok(())
+                Ok(PersistentCacheSaveStats::status_only("invalidated"))
             }
             PersistOutcome::Skipped { snapshot_ms } => {
                 tracing::info!(
@@ -984,7 +1100,11 @@ impl PersistentCacheStore {
                      snapshot_ms={:.1}",
                     snapshot_ms,
                 );
-                Ok(())
+                Ok(PersistentCacheSaveStats {
+                    save_status: "skipped".to_string(),
+                    snapshot_ms: Some(snapshot_ms),
+                    ..Default::default()
+                })
             }
             PersistOutcome::BudgetExceeded { reason } => {
                 *self.budget_circuit_limits.lock() = Some(limits);
@@ -992,7 +1112,7 @@ impl PersistentCacheStore {
                     "[persistent-cache] circuit opened (budget exceeded); skipping persist for \
                      equal or tighter limits: {reason}"
                 );
-                Ok(())
+                Ok(PersistentCacheSaveStats::status_only("budget-exceeded"))
             }
             PersistOutcome::Written {
                 had_new_data,
@@ -1015,7 +1135,17 @@ impl PersistentCacheStore {
                     )
                     .await?
                 else {
-                    return Ok(());
+                    let status = if self.io_circuit_open.load(Ordering::Relaxed) {
+                        "io-circuit-open"
+                    } else {
+                        "skipped"
+                    };
+                    return Ok(PersistentCacheSaveStats {
+                        save_status: status.to_string(),
+                        snapshot_ms: Some(snapshot_ms),
+                        compress_ms: Some(compress_ms),
+                        ..Default::default()
+                    });
                 };
 
                 tracing::info!(
@@ -1032,7 +1162,14 @@ impl PersistentCacheStore {
                     compress_ms,
                     write_ms,
                 );
-                Ok(())
+                Ok(PersistentCacheSaveStats {
+                    save_status: "written".to_string(),
+                    snapshot_ms: Some(snapshot_ms),
+                    compress_ms: Some(compress_ms),
+                    write_ms: Some(write_ms),
+                    saved_raw_bytes: Some(raw_len),
+                    saved_compressed_bytes: Some(compressed_len),
+                })
             }
         }
     }
@@ -1367,5 +1504,44 @@ mod tests {
         assert!(matches!(state, StartupCacheState::Invalidated { .. }));
         assert!(!store.slot_path(CacheSlot::B).exists());
         assert!(!store.invalidation_path().exists());
+    }
+
+    #[test]
+    fn serializes_persistent_cache_stats_with_camel_case_and_omits_none() {
+        let open = PersistentCacheOpenStats {
+            enabled: true,
+            hit: false,
+            state: "no-cache".to_string(),
+            read_decode_ms: Some(1.5),
+            hydrate_ms: Some(0.2),
+            ..Default::default()
+        };
+        let save = PersistentCacheSaveStats {
+            save_status: "written".to_string(),
+            snapshot_ms: Some(12.3),
+            compress_ms: Some(4.5),
+            write_ms: Some(6.7),
+            saved_raw_bytes: Some(1024),
+            saved_compressed_bytes: Some(512),
+        };
+        let stats = PersistentCacheStats::from_parts(&open, Some(88.0), Some(&save));
+        let json = serde_json::to_value(&stats).unwrap();
+        assert_eq!(json["enabled"], true);
+        assert_eq!(json["hit"], false);
+        assert_eq!(json["state"], "no-cache");
+        assert_eq!(json["readDecodeMs"], 1.5);
+        assert_eq!(json["hydrateMs"], 0.2);
+        assert_eq!(json["compileMs"], 88.0);
+        assert_eq!(json["saveStatus"], "written");
+        assert_eq!(json["snapshotMs"], 12.3);
+        assert_eq!(json["compressMs"], 4.5);
+        assert_eq!(json["writeMs"], 6.7);
+        assert_eq!(json["savedRawBytes"], 1024);
+        assert_eq!(json["savedCompressedBytes"], 512);
+        assert!(json.get("slot").is_none());
+        assert!(json.get("generation").is_none());
+        assert!(json.get("loadedRawBytes").is_none());
+        assert!(json.get("loadedCompressedBytes").is_none());
+        assert!(json.get("invalidationReason").is_none());
     }
 }

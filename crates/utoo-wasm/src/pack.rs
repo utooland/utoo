@@ -50,7 +50,8 @@ use wasm_bindgen::{prelude::wasm_bindgen, JsValue};
 use crate::fs::{bump_fs_mutation_version, Fs};
 use crate::operations::OperationGuard;
 use crate::persistent_cache::{
-    format_invalidation_warning, startup_state_label, PersistentCacheLimits, PersistentCacheStore,
+    format_invalidation_warning, startup_state_label, PersistentCacheLimits,
+    PersistentCacheOpenStats, PersistentCacheSaveStats, PersistentCacheStats, PersistentCacheStore,
     SnapshotIdentity,
 };
 use crate::persistent_cache_dev::DevPersistHandle;
@@ -206,6 +207,7 @@ pub struct PackProject {
     pub cache_limits: PersistentCacheLimits,
     pub cache_store: Option<Arc<PersistentCacheStore>>,
     pub cache_epoch: u64,
+    pub open_cache_stats: Option<PersistentCacheOpenStats>,
     pub dev_persist: Option<Arc<DevPersistHandle>>,
 }
 
@@ -668,6 +670,11 @@ impl From<SourcePosInner> for SourcePos {
 #[derive(Serialize, Deserialize)]
 pub struct TurbopackResult {
     pub issues: Vec<Issue>,
+    #[serde(
+        rename = "persistentCacheStats",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub persistent_cache_stats: Option<PersistentCacheStats>,
 }
 
 #[cfg(feature = "utoopack")]
@@ -1204,6 +1211,7 @@ async fn create_pack_project(
     let init_task = runtime().spawn(async move {
         let mut failed_snapshot: Option<SnapshotIdentity> = None;
         let mut hydrated_snapshot: Option<SnapshotIdentity> = None;
+        let mut open_cache_stats: Option<PersistentCacheOpenStats> = None;
         let turbo_tasks = if persistent_caching {
             let (raw_opt, compressed_len, loaded_identity) = match loaded_snapshot {
                 Some(snap) => {
@@ -1222,16 +1230,38 @@ async fn create_pack_project(
                 turbopack_gc,
                 raw_opt.as_deref(),
             )?;
+            let hydrate_failed = !hit && loaded_identity.is_some();
             if hit {
                 hydrated_snapshot = loaded_identity;
             } else {
                 failed_snapshot = loaded_identity;
             }
             let hydrate_ms = hydrate_start.elapsed().as_secs_f64() * 1000.0;
+            let state_label = if hydrate_failed {
+                "hydrate-failed"
+            } else {
+                startup_state_label(&startup_state)
+            };
+            let invalidation_reason = match &startup_state {
+                StartupCacheState::Invalidated { reason_code } => reason_code.clone(),
+                _ => None,
+            };
+            open_cache_stats = Some(PersistentCacheOpenStats {
+                enabled: true,
+                hit,
+                state: state_label.to_string(),
+                slot: loaded_identity.map(|id| id.slot.as_str().to_string()),
+                generation: loaded_identity.map(|id| id.generation),
+                read_decode_ms: Some(read_decode_ms),
+                hydrate_ms: Some(hydrate_ms),
+                loaded_raw_bytes: (raw_len > 0).then_some(raw_len),
+                loaded_compressed_bytes: (compressed_len > 0).then_some(compressed_len),
+                invalidation_reason,
+            });
             tracing::info!(
                 "[persistent-cache] open: hit={}, state={}, slot={}, generation={}, compressed={}, raw={}, read_decode_ms={:.1}, hydrate_ms={:.1}",
                 hit,
-                startup_state_label(&startup_state),
+                state_label,
                 slot_label,
                 generation,
                 compressed_len,
@@ -1282,6 +1312,7 @@ async fn create_pack_project(
                 cache_limits,
                 cache_store,
                 cache_epoch,
+                open_cache_stats,
                 dev_persist: None,
             }),
             failed_snapshot,
@@ -1427,7 +1458,7 @@ async fn sync_expected_output_assets(
 async fn run_entrypoints_build(
     pack_project: Arc<PackProject>,
     sync_mode: OutputAssetSyncMode,
-) -> std::result::Result<(JsValue, bool), wasm_bindgen::JsError> {
+) -> std::result::Result<(JsValue, bool, f64), wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
     let project_for_build = pack_project.clone();
@@ -1466,10 +1497,12 @@ async fn run_entrypoints_build(
             })
             .await?;
 
-        tracing::info!("build finished in {:?}", start.elapsed());
+        let compile_ms = start.elapsed().as_secs_f64() * 1000.0;
+        tracing::info!("build finished in {:.1}ms", compile_ms);
 
         let result = TurbopackResult {
             issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+            persistent_cache_stats: None,
         };
         let json_str =
             serde_json::to_string(&result).map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -1478,12 +1511,13 @@ async fn run_entrypoints_build(
                 String,
                 Option<turbo_tasks::ReadRef<ExpectedOutputAssets>>,
                 bool,
+                f64,
             ),
             anyhow::Error,
-        >((json_str, expected_assets, has_fatal_issue))
+        >((json_str, expected_assets, has_fatal_issue, compile_ms))
     });
     let _operation = OperationGuard::track_tokio(&build_task);
-    let (json_str, expected_assets, has_fatal_issue) = build_task
+    let (json_str, expected_assets, has_fatal_issue, compile_ms) = build_task
         .await
         .map_err(|error| {
             if error.is_cancelled() {
@@ -1502,7 +1536,7 @@ async fn run_entrypoints_build(
 
     let js_val = js_sys::JSON::parse(&json_str)
         .map_err(|e| JsError::new(&format!("Failed to parse JSON: {:?}", e)))?;
-    Ok((js_val, has_fatal_issue))
+    Ok((js_val, has_fatal_issue, compile_ms))
 }
 
 fn watch_ignored_equivalent(a: &[RcStr], b: &[RcStr]) -> bool {
@@ -1643,7 +1677,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         if let Err(err) = shutdown_pack_project(ephemeral_project).await {
             tracing::warn!("Failed to shut down ephemeral build container: {:?}", err);
         }
-        return build_res.map(|(js_val, _)| js_val);
+        return build_res.map(|(js_val, _, _)| js_val);
     }
 
     if options.cleanup || effective.ignore_persistent_cache {
@@ -1713,12 +1747,13 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         }
     };
 
-    let (js_result, has_fatal_issue) =
+    let (js_result, has_fatal_issue, compile_ms) =
         run_entrypoints_build(pack_project.clone(), sync_mode).await?;
+    let mut save_stats: Option<PersistentCacheSaveStats> = None;
     if !has_fatal_issue {
         if let Some(ref cache_store) = pack_project.cache_store {
             let _save_guard = track_in_flight_cache_save();
-            if let Err(err) = cache_store
+            match cache_store
                 .save_snapshot(
                     &pack_project.turbo_tasks,
                     pack_project.cache_epoch,
@@ -1726,7 +1761,26 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 )
                 .await
             {
-                tracing::warn!("[persistent-cache] failed to save snapshot: {err:?}");
+                Ok(stats) => save_stats = Some(stats),
+                Err(err) => {
+                    tracing::warn!("[persistent-cache] failed to save snapshot: {err:?}");
+                    save_stats = Some(PersistentCacheSaveStats::status_only("failed"));
+                }
+            }
+        }
+    } else if pack_project.open_cache_stats.is_some() {
+        save_stats = Some(PersistentCacheSaveStats::status_only("skipped"));
+    }
+    if let Some(ref open_stats) = pack_project.open_cache_stats {
+        let stats =
+            PersistentCacheStats::from_parts(open_stats, Some(compile_ms), save_stats.as_ref());
+        if let Ok(stats_json) = serde_json::to_string(&stats) {
+            if let Ok(stats_val) = js_sys::JSON::parse(&stats_json) {
+                let _ = js_sys::Reflect::set(
+                    &js_result,
+                    &JsValue::from_str("persistentCacheStats"),
+                    &stats_val,
+                );
             }
         }
     }
@@ -1813,7 +1867,7 @@ pub async fn project_entrypoints_subscribe(
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
 
-    let (tx, mut rx) = unbounded_channel::<(String, bool)>();
+    let (tx, mut rx) = unbounded_channel::<(String, bool, f64)>();
 
     let turbo_tasks_clone = turbo_tasks.clone();
     let task_id = match runtime()
@@ -1838,16 +1892,18 @@ pub async fn project_entrypoints_subscribe(
                         effects: _,
                     } = &*entrypoints_with_issues;
 
-                    tracing::info!("dev build finished in {:?}", start.elapsed());
+                    let compile_ms = start.elapsed().as_secs_f64() * 1000.0;
+                    tracing::info!("dev build finished in {:.1}ms", compile_ms);
 
                     let has_fatal_issue = issues.iter().any(|i| i.severity <= IssueSeverity::Error);
                     let turbopack_result = TurbopackResult {
                         issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+                        persistent_cache_stats: None,
                     };
 
                     // Send result through channel
                     if let Ok(json_str) = serde_json::to_string(&turbopack_result) {
-                        if let Err(e) = tx.send((json_str, has_fatal_issue)) {
+                        if let Err(e) = tx.send((json_str, has_fatal_issue, compile_ms)) {
                             tracing::error!("entrypointsSubscribe failed to send: {:?}", e);
                         }
                     }
@@ -1877,8 +1933,9 @@ pub async fn project_entrypoints_subscribe(
     // We cannot use runtime().spawn() here because `callback` (js_sys::Function) is !Send.
     let turbo_tasks_for_receiver = turbo_tasks.clone();
     let dev_persist = pack_project.dev_persist.clone();
+    let open_cache_stats = pack_project.open_cache_stats.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        while let Some((json_str, has_fatal_issue)) = rx.recv().await {
+        while let Some((json_str, has_fatal_issue, compile_ms)) = rx.recv().await {
             // Mark dirty synchronously BEFORE invoking JS `onUpdate` so an immediate
             // `session.close()` inside or right after `onUpdate` still flushes this snapshot.
             if !has_fatal_issue {
@@ -1889,6 +1946,32 @@ pub async fn project_entrypoints_subscribe(
             // Deliver updates to JS immediately; persistent cache writes run on a debounced
             // background handle and are flushed on `stopDev()`/`dispose()`.
             if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
+                if let Some(ref open_stats) = open_cache_stats {
+                    let save_stats = if has_fatal_issue {
+                        PersistentCacheSaveStats::status_only("skipped")
+                    } else {
+                        dev_persist
+                            .as_ref()
+                            .and_then(|handle| handle.latest_save_stats())
+                            .unwrap_or_else(|| {
+                                PersistentCacheSaveStats::status_only("pending-async")
+                            })
+                    };
+                    let stats = PersistentCacheStats::from_parts(
+                        open_stats,
+                        Some(compile_ms),
+                        Some(&save_stats),
+                    );
+                    if let Ok(stats_json) = serde_json::to_string(&stats) {
+                        if let Ok(stats_val) = js_sys::JSON::parse(&stats_json) {
+                            let _ = js_sys::Reflect::set(
+                                &js_value,
+                                &JsValue::from_str("persistentCacheStats"),
+                                &stats_val,
+                            );
+                        }
+                    }
+                }
                 let _ = callback.call1(&wasm_bindgen::JsValue::NULL, &js_value);
             }
         }
@@ -1959,6 +2042,7 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
             Ok(issues) => {
                 let turbopack_result = TurbopackResult {
                     issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+                    persistent_cache_stats: None,
                 };
 
                 if let Ok(json_str) = serde_json::to_string(&turbopack_result) {
