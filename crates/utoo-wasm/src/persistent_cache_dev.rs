@@ -3,7 +3,9 @@ use std::sync::Arc;
 use pack_api::turbo_tasks::UtooTurboTasks;
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::persistent_cache::{PersistentCacheLimits, PersistentCacheStore};
+use crate::persistent_cache::{
+    PersistentCacheLimits, PersistentCacheSaveStats, PersistentCacheStore,
+};
 
 const DEV_PERSIST_DEBOUNCE_MS: u32 = 1500;
 
@@ -19,6 +21,7 @@ pub(crate) struct DevPersistHandle {
     cache_epoch: u64,
     cache_limits: PersistentCacheLimits,
     state: parking_lot::Mutex<DevPersistState>,
+    latest_save_stats: parking_lot::Mutex<Option<PersistentCacheSaveStats>>,
     notify: tokio::sync::Notify,
     done_tx: tokio::sync::watch::Sender<bool>,
     done_rx: tokio::sync::watch::Receiver<bool>,
@@ -86,6 +89,7 @@ impl DevPersistHandle {
                 stopped: false,
                 revision: 0,
             }),
+            latest_save_stats: parking_lot::Mutex::new(None),
             notify: tokio::sync::Notify::new(),
             done_tx,
             done_rx,
@@ -126,17 +130,28 @@ impl DevPersistHandle {
                     let mut st = runner.state.lock();
                     st.dirty = false;
                 }
-                if let Err(err) = runner
+                match runner
                     .store
                     .save_snapshot(&runner.turbo_tasks, runner.cache_epoch, runner.cache_limits)
                     .await
                 {
-                    tracing::warn!("[persistent-cache] failed to save dev snapshot: {err:?}");
+                    Ok(stats) => {
+                        *runner.latest_save_stats.lock() = Some(stats);
+                    }
+                    Err(err) => {
+                        tracing::warn!("[persistent-cache] failed to save dev snapshot: {err:?}");
+                        *runner.latest_save_stats.lock() =
+                            Some(PersistentCacheSaveStats::status_only("failed"));
+                    }
                 }
             }
             let _ = runner.done_tx.send(true);
         });
         handle
+    }
+
+    pub(crate) fn latest_save_stats(&self) -> Option<PersistentCacheSaveStats> {
+        self.latest_save_stats.lock().clone()
     }
 
     pub(crate) fn mark_dirty(&self) {
