@@ -1940,15 +1940,10 @@ pub async fn project_entrypoints_subscribe(
             // background handle and are flushed on `stopDev()`/`dispose()`.
             if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
                 if let Some(ref open_stats) = open_cache_stats {
-                    let save_stats = if has_fatal_issue {
+                    let save_stats = if has_fatal_issue || dev_persist.is_none() {
                         PersistentCacheSaveStats::status_only("skipped")
                     } else {
-                        dev_persist
-                            .as_ref()
-                            .and_then(|handle| handle.latest_save_stats())
-                            .unwrap_or_else(|| {
-                                PersistentCacheSaveStats::status_only("pending-async")
-                            })
+                        PersistentCacheSaveStats::status_only("pending-async")
                     };
                     let stats = PersistentCacheStats::from_parts(
                         open_stats,
