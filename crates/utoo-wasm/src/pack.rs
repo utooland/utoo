@@ -50,9 +50,9 @@ use wasm_bindgen::{prelude::wasm_bindgen, JsValue};
 use crate::fs::{bump_fs_mutation_version, Fs};
 use crate::operations::OperationGuard;
 use crate::persistent_cache::{
-    format_invalidation_warning, resolve_open_cache_state, PersistentCacheLimits,
-    PersistentCacheOpenStats, PersistentCacheSaveStats, PersistentCacheStats, PersistentCacheStore,
-    SnapshotIdentity,
+    format_invalidation_warning, resolve_open_cache_state, startup_state_label,
+    PersistentCacheLimits, PersistentCacheOpenStats, PersistentCacheSaveStats,
+    PersistentCacheStats, PersistentCacheStore, SnapshotIdentity,
 };
 use crate::persistent_cache_dev::DevPersistHandle;
 use crate::tokio_runtime::runtime;
@@ -1254,7 +1254,7 @@ async fn create_pack_project(
             tracing::info!(
                 "[persistent-cache] open: hit={}, state={}, slot={}, generation={}, compressed={}, raw={}, read_decode_ms={:.1}, hydrate_ms={:.1}",
                 hit,
-                state_label,
+                startup_state_label(&startup_state),
                 slot_label,
                 generation,
                 compressed_len,

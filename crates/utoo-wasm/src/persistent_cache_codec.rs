@@ -361,7 +361,7 @@ pub(crate) fn format_invalidation_warning(reason_code: Option<&str>) -> String {
 
 pub(crate) fn startup_state_label(state: &StartupCacheState) -> &'static str {
     match state {
-        StartupCacheState::NoCache => "no-cache",
+        StartupCacheState::NoCache => "no_cache",
         StartupCacheState::Cached => "cached",
         StartupCacheState::Invalidated { .. } => "invalidated",
     }
@@ -385,11 +385,11 @@ pub(crate) fn resolve_open_cache_state(
     {
         return ("ignored", None);
     }
-    let invalidation_reason = match startup_state {
-        StartupCacheState::Invalidated { reason_code } => reason_code.clone(),
-        _ => None,
-    };
-    (startup_state_label(startup_state), invalidation_reason)
+    match startup_state {
+        StartupCacheState::NoCache => ("no-cache", None),
+        StartupCacheState::Cached => ("cached", None),
+        StartupCacheState::Invalidated { reason_code } => ("invalidated", reason_code.clone()),
+    }
 }
 
 /// Serde adapter storing `u64` checksums as fixed-width 16-char lowercase hex strings so JS tools
@@ -681,5 +681,6 @@ mod tests {
             resolve_open_cache_state(&StartupCacheState::Cached, false, true),
             ("hydrate-failed", None)
         );
+        assert_eq!(startup_state_label(&StartupCacheState::NoCache), "no_cache");
     }
 }
