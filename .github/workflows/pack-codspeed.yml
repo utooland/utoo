@@ -1,0 +1,195 @@
+name: utoopack-codspeed
+
+on:
+  push:
+    branches: [next]
+    paths: &pack-paths
+      - .github/workflows/pack-codspeed.yml
+      - bench/pack/**
+      - crates/pack*/**
+      - packages/pack*/**
+      - examples/with-react/**
+      - examples/with-antd/**
+      - scripts/add-esm-extensions.cjs
+      - next.js
+      - .gitmodules
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - package.json
+      - turbo.json
+      - "!**/*.md"
+  pull_request:
+    branches: [next]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths: *pack-paths
+  workflow_dispatch:
+
+permissions: {}
+
+# Only PR updates supersede earlier runs. Keep every next baseline independent.
+concurrency:
+  # Unrelated label events must not cancel a PR benchmark.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{
+      (github.event.action != 'labeled' ||
+       (vars.PACK_CODSPEED_MODE == 'pilot' && github.event.label.name == 'codspeed'))
+      && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    # Off unless explicitly enabled. Pilot keeps the baseline fresh and
+    # measures only same-repo PRs selected by a maintainer.
+    if: &enabled >-
+      github.repository == 'utooland/utoo' &&
+      (vars.PACK_CODSPEED_MODE == 'auto' || vars.PACK_CODSPEED_MODE == 'pilot' ||
+       (vars.PACK_CODSPEED_MODE == 'manual' && github.event_name == 'workflow_dispatch')) &&
+      (
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/next') ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/next' && !github.event.deleted) ||
+        (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         ((vars.PACK_CODSPEED_MODE == 'auto' && github.event.action != 'labeled') ||
+          (vars.PACK_CODSPEED_MODE == 'pilot' &&
+           contains(github.event.pull_request.labels.*.name, 'codspeed') &&
+           (github.event.action != 'labeled' || github.event.label.name == 'codspeed'))))
+      )
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.bundle.outputs.commit }}
+      sha256: ${{ steps.bundle.outputs.sha256 }}
+      artifact: ${{ steps.bundle.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Free disk space for the native build
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/share/swift
+          sudo docker image prune --all --force
+
+      - &setup-node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.14.0
+          package-manager-cache: false
+
+      - name: Check benchmark fixtures before compiling
+        run: node --test bench/pack/cases.test.mjs
+
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: nightly-2026-11-13
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: pack-napi-release-local-${{ runner.arch }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/next' }}
+
+      - uses: utooland/setup-utoo@e7aa4d726a17f79f68aed736476ea5bd68f8ba52 # v1
+        with:
+          utoo-version: 1.1.7
+          cache-utoo: false
+
+      - name: Install dependencies and build Pack
+        run: |
+          utoo install
+          npm run build --workspace @utoo/pack-shared
+          npm run build:local --workspace @utoo/pack
+          npm run build --workspace @utoo/pack-cli
+
+      - name: Bundle the runtime and record its source and digest
+        id: bundle
+        run: |
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$GITHUB_SHA"
+          node bench/pack/bundle.mjs "$RUNNER_TEMP/pack.tar.gz"
+          digest=$(sha256sum "$RUNNER_TEMP/pack.tar.gz")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+          echo "artifact=pack-$commit-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.bundle.outputs.artifact }}
+          path: ${{ runner.temp }}/pack.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  measure:
+    needs: build
+    if: *enabled
+    runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    env:
+      NODE_ENV: production
+      TRACING_CHROME: ""
+      TURBOPACK_TRACING: ""
+      XCODE_PROFILE: ""
+      ANALYZE: ""
+      NAPI_RS_NATIVE_LIBRARY_PATH: ""
+      NAPI_RS_FORCE_WASI: ""
+      NAPI_RS_WASI_FLAVOR: ""
+      # Let each fixture choose its own persistent cache policy.
+      DISABLE_PERSISTENT_CACHE: ""
+    steps:
+      # CodSpeed's GitHub provider reads HEAD with libgit2. Keep the Git
+      # metadata, but get all benchmark inputs from the same build artifact.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: /.github/workflows/pack-codspeed.yml
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}
+
+      - name: Verify and extract the runtime
+        env:
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+          BUILD_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          test "$BUILD_COMMIT" = "$GITHUB_SHA"
+          test "$BUILD_COMMIT" = "$(git rev-parse HEAD)"
+          digest=$(sha256sum "$RUNNER_TEMP/pack.tar.gz")
+          test "${digest%% *}" = "$BUILD_SHA256"
+          for path in packages examples node_modules bench; do
+            if [[ -e "$path" || -L "$path" ]]; then
+              echo "::error::Unexpected checkout contents at $path"
+              exit 1
+            fi
+          done
+          tar -xzf "$RUNNER_TEMP/pack.tar.gz" -C "$GITHUB_WORKSPACE"
+
+      - *setup-node
+
+      - name: Prepare and verify benchmark fixtures
+        run: |
+          # Rust treats even empty values as overrides for these options.
+          for flag in RUST_LOG TURBOPACK_TRACE_SERVER TURBOPACK_TASK_STATISTICS \
+            TURBO_ENGINE_READ_ONLY TURBO_ENGINE_VERSION TURBO_ENGINE_DISABLE_VERSIONING; do
+            if printenv "$flag" >/dev/null; then
+              echo "::error::Unexpected $flag on benchmark runner"
+              exit 1
+            fi
+          done
+          node bench/pack/prepare.mjs
+          node bench/pack/verify.mjs
+
+      - uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5
+        with:
+          mode: walltime
+          config: bench/pack/codspeed.yml
+          allow-empty: false
