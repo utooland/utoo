@@ -2245,6 +2245,172 @@ export function App() {
   expect(devResult.updateCount).toBeGreaterThanOrEqual(2);
   expect(devResult.devBundle).toContain("RELOC_MARKER_V3");
 
+  // 6. Verify development source maps do not leak file:// or virtual project root.
+  const devMapResult = await page.evaluate(async () => {
+    const project = (window as any).project;
+    const outDir = ".stress-dev-sourcemap-dist";
+    const res = await project.build({
+      persistentCaching: false,
+      config: {
+        mode: "development",
+        sourceMaps: true,
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: {
+          path: outDir,
+          publicPath: `/preview/${outDir}`,
+          clean: true,
+        },
+        nodePolyFill: true,
+      },
+    });
+    const fatalIssues = (Array.isArray(res?.issues) ? res.issues : []).filter(
+      (i: { severity?: string }) =>
+        i.severity === "error" || i.severity === "fatal" || i.severity === "bug",
+    );
+
+    const mapFiles: string[] = [];
+    const allSources: string[] = [];
+    const walkMaps = async (dir: string): Promise<void> => {
+      let entries: Array<{ name: string; isDirectory: () => boolean }> = [];
+      try {
+        entries = await project.readdir(dir);
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const full = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) {
+          await walkMaps(full);
+        } else if (entry.name.endsWith(".map")) {
+          mapFiles.push(full);
+          const parsed = JSON.parse(await project.readFile(full, "utf8"));
+          if (Array.isArray(parsed?.sources)) {
+            for (const src of parsed.sources) {
+              if (typeof src === "string") {
+                allSources.push(src);
+              }
+            }
+          }
+        }
+      }
+    };
+    await walkMaps(outDir);
+    return { fatalIssues, mapFiles, allSources };
+  });
+
+  expect(devMapResult.fatalIssues).toEqual([]);
+  expect(devMapResult.mapFiles.length).toBeGreaterThan(0);
+  expect(devMapResult.allSources.length).toBeGreaterThan(0);
+  expect(
+    devMapResult.allSources.some(
+      (s) => s.includes("src/App.tsx") || s.includes("src/index.tsx"),
+    ),
+  ).toBe(true);
+  expect(
+    devMapResult.allSources.filter(
+      (s) => s.includes("__utoo_project__") || s.startsWith("file://"),
+    ),
+  ).toEqual([]);
+
+  // 7. Verify outbound issues and JsError do not leak virtual project root while
+  //    leaving literal occurrences in source.content verbatim.
+  const virtualRootLiteral = "/__utoo_project__/literal-in-source";
+  await writeFiles(page, {
+    "src/App.tsx": `import { Missing } from "./missing/DoesNotExist";
+export const SENTINEL = "${virtualRootLiteral}";
+export function App() {
+  return <Missing data-s={SENTINEL} />;
+}
+`,
+  });
+
+  const issueCheck = await page.evaluate(async () => {
+    const project = (window as any).project;
+    let issues: any[] = [];
+    let errorMessage = "";
+    try {
+      const res = await project.build({
+        persistentCaching: false,
+        config: {
+          mode: "development",
+          entry: [{ import: "./src/index.tsx", name: "index" }],
+          output: {
+            path: ".stress-err-dist",
+            publicPath: "/preview/.stress-err-dist",
+            clean: true,
+          },
+          nodePolyFill: true,
+        },
+      });
+      issues = Array.isArray(res?.issues) ? res.issues : [];
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    return { issues, errorMessage };
+  });
+
+  expect(issueCheck.errorMessage).not.toContain("/__utoo_project__");
+  const fatalDiagIssues = issueCheck.issues.filter(
+    (i) => i?.severity === "error" || i?.severity === "fatal",
+  );
+  expect(fatalDiagIssues.length).toBeGreaterThan(0);
+  const serializedDiagnostics = issueCheck.issues.map((issue) => {
+    const clone = structuredClone(issue);
+    if (clone?.source?.source) {
+      delete clone.source.source.content;
+    }
+    delete clone?.documentationLink;
+    return JSON.stringify(clone);
+  });
+  for (const serialized of serializedDiagnostics) {
+    expect(serialized).not.toContain("/__utoo_project__");
+  }
+  expect(
+    issueCheck.issues.some((issue) =>
+      typeof issue?.source?.source?.content === "string"
+        ? issue.source.source.content.includes(virtualRootLiteral)
+        : false,
+    ),
+  ).toBe(true);
+
+  const absEntryCheck = await page.evaluate(async (missingEntry) => {
+    const project = (window as any).project;
+    let issues: any[] = [];
+    let errorMessage = "";
+    try {
+      const res = await project.build({
+        persistentCaching: false,
+        config: {
+          mode: "development",
+          entry: [{ import: missingEntry, name: "index" }],
+          output: {
+            path: ".stress-err-entry-dist",
+            publicPath: "/preview/.stress-err-entry-dist",
+            clean: true,
+          },
+          nodePolyFill: true,
+        },
+      });
+      issues = Array.isArray(res?.issues) ? res.issues : [];
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : String(err);
+    }
+    return { issues, errorMessage };
+  }, `${dirB}/src/missing-entry-sentinel.tsx`);
+
+  expect(
+    absEntryCheck.issues.length > 0 || absEntryCheck.errorMessage.length > 0,
+  ).toBe(true);
+  expect(absEntryCheck.errorMessage).not.toContain("/__utoo_project__");
+  for (const issue of absEntryCheck.issues) {
+    const clone = structuredClone(issue);
+    if (clone?.source?.source) {
+      delete clone.source.source.content;
+    }
+    delete clone?.documentationLink;
+    expect(JSON.stringify(clone)).not.toContain("/__utoo_project__");
+  }
+
   // Clean up relocated directory.
   await page.evaluate(async (name) => {
     const opfsRoot = await navigator.storage.getDirectory();
