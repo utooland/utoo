@@ -162,7 +162,20 @@ fn is_boundary_punctuation(c: char) -> bool {
     c.is_whitespace()
         || matches!(
             c,
-            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | ':' | '='
+            '"' | '\''
+                | '`'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '<'
+                | '>'
+                | ','
+                | ';'
+                | ':'
+                | '='
         )
 }
 
@@ -171,7 +184,11 @@ fn is_valid_left_boundary(prefix: &str) -> bool {
         .strip_suffix("file://localhost")
         .or_else(|| prefix.strip_suffix("file://"))
         .unwrap_or(prefix);
-    candidate.is_empty() || candidate.chars().next_back().is_some_and(is_boundary_punctuation)
+    candidate.is_empty()
+        || candidate
+            .chars()
+            .next_back()
+            .is_some_and(is_boundary_punctuation)
 }
 
 fn is_right_delimiter(c: char) -> bool {
@@ -180,6 +197,17 @@ fn is_right_delimiter(c: char) -> bool {
             c,
             '"' | '\'' | '`' | ')' | ']' | '}' | '>' | ',' | ';' | ':'
         )
+}
+
+fn is_cur_dir_segment(segment: &str) -> bool {
+    segment == "." || segment.eq_ignore_ascii_case("%2e")
+}
+
+fn is_parent_dir_segment(segment: &str) -> bool {
+    segment == ".."
+        || segment.eq_ignore_ascii_case("%2e%2e")
+        || segment.eq_ignore_ascii_case("%2e.")
+        || segment.eq_ignore_ascii_case(".%2e")
 }
 
 fn is_valid_right_boundary(rest: &str) -> Option<bool> {
@@ -194,10 +222,10 @@ fn is_valid_right_boundary(rest: &str) -> Option<bool> {
             .map_or(rest.len(), |(idx, _)| idx);
         let mut depth: isize = 0;
         for segment in rest[..token_end].split(['/', '\\']) {
-            if segment.is_empty() || segment == "." {
+            if segment.is_empty() || is_cur_dir_segment(segment) {
                 continue;
             }
-            if segment == ".." {
+            if is_parent_dir_segment(segment) {
                 depth -= 1;
                 if depth < 0 {
                     return None;
@@ -502,6 +530,9 @@ mod tests {
             "escape_dot=/__utoo_project__/./../outside.ts",
             "escape_double_sep=/__utoo_project__//../outside.ts",
             "escape_multi=/__utoo_project__/src/../../outside.ts",
+            "escape_encoded=file:///__utoo_project__/%2e%2e/outside.ts",
+            "escape_encoded_upper=file:///__utoo_project__/%2E./outside.ts",
+            "escape_encoded_dot=file:///__utoo_project__/%2e/%2e%2e/outside.ts",
             "bad_scheme=xfile:///__utoo_project__/src/App.tsx",
             "bad_localhost=profile://localhost/__utoo_project__/src/App.tsx",
             "safe_nested_dot=/__utoo_project__/src/../index.ts",
@@ -526,6 +557,9 @@ mod tests {
                 "escape_dot=/__utoo_project__/./../outside.ts",
                 "escape_double_sep=/__utoo_project__//../outside.ts",
                 "escape_multi=/__utoo_project__/src/../../outside.ts",
+                "escape_encoded=file:///__utoo_project__/%2e%2e/outside.ts",
+                "escape_encoded_upper=file:///__utoo_project__/%2E./outside.ts",
+                "escape_encoded_dot=file:///__utoo_project__/%2e/%2e%2e/outside.ts",
                 "bad_scheme=xfile:///__utoo_project__/src/App.tsx",
                 "bad_localhost=profile://localhost/__utoo_project__/src/App.tsx",
                 "safe_nested_dot=/workspaces/app-a/src/../index.ts",

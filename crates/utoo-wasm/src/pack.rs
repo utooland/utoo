@@ -597,8 +597,11 @@ impl Issue {
             .map(|s| IssueSource::from_plain_with_root(s, real_root));
 
         if let Some(root) = real_root {
-            file_path = crate::virtual_root::rewrite_virtual_paths_in_text(&file_path, root)
-                .into_owned();
+            if let std::borrow::Cow::Owned(mapped) =
+                crate::virtual_root::rewrite_virtual_paths_in_text(&file_path, root)
+            {
+                file_path = mapped;
+            }
             crate::virtual_root::rewrite_styled_string_json_to_real(&mut title, root);
             if let Some(ref mut desc) = description {
                 crate::virtual_root::rewrite_styled_string_json_to_real(desc, root);
@@ -620,13 +623,6 @@ impl Issue {
             title,
             import_traces,
         }
-    }
-}
-
-impl From<&PlainIssue> for Issue {
-    fn from(issue: &PlainIssue) -> Self {
-        let real_root = crate::virtual_root::current_real_root();
-        Self::from_plain_with_root(issue, real_root.as_deref())
     }
 }
 
@@ -659,13 +655,14 @@ pub struct Source {
 
 impl Source {
     fn from_plain_with_root(source: &PlainSource, real_root: Option<&Path>) -> Self {
-        let ident = source.ident.to_string();
-        let ident = match real_root {
-            Some(root) => {
-                crate::virtual_root::rewrite_virtual_paths_in_text(&ident, root).into_owned()
+        let mut ident = source.ident.to_string();
+        if let Some(root) = real_root {
+            if let std::borrow::Cow::Owned(mapped) =
+                crate::virtual_root::rewrite_virtual_paths_in_text(&ident, root)
+            {
+                ident = mapped;
             }
-            None => ident,
-        };
+        }
         Self {
             ident,
             // Preserve original user source content verbatim.
@@ -1514,7 +1511,8 @@ async fn run_entrypoints_build(
         tracing::info!("build finished in {:?}", start.elapsed());
 
         let result = {
-            let real_root = crate::virtual_root::absolute_opfs_root(&project_for_build.project_root);
+            let real_root =
+                crate::virtual_root::absolute_opfs_root(&project_for_build.project_root);
             TurbopackResult {
                 issues: issues
                     .iter()
@@ -1830,9 +1828,7 @@ pub async fn project_entrypoints_subscribe(
             .map_err(|e| to_pack_js_error(&e))?
             .guard;
 
-    stop_dev_project()
-        .await
-        .map_err(|e| to_pack_js_error(&e))?;
+    stop_dev_project().await.map_err(|e| to_pack_js_error(&e))?;
     if effective.ignore_persistent_cache {
         stop_build_projects()
             .await
@@ -1920,9 +1916,11 @@ pub async fn project_entrypoints_subscribe(
         Ok(task_id) => task_id,
         Err(e) => {
             let _ = shutdown_pack_project(pack_project).await;
-            return Err(JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(
-                &format!("Failed to spawn root task: {e:?}"),
-            )));
+            return Err(JsError::new(
+                &crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+                    "Failed to spawn root task: {e:?}"
+                )),
+            ));
         }
     };
 
