@@ -47,9 +47,15 @@ where
         };
 
         if !prefix.is_empty() {
-            return JsError::new(&format!("{}: {}", prefix, io_err));
+            return JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+                "{}: {}",
+                prefix, io_err
+            )));
         }
     }
 
-    JsError::new(&format!("{:#?}", err))
+    JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+        "{:#?}",
+        err
+    )))
 }

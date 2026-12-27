@@ -558,6 +558,12 @@ pub async fn dispose_pack_project() -> Result<()> {
     }
 }
 
+fn to_pack_js_error(error: &anyhow::Error) -> wasm_bindgen::JsError {
+    wasm_bindgen::JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(
+        &PrettyPrintError(error).to_string(),
+    ))
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Issue {
@@ -572,25 +578,55 @@ pub struct Issue {
     pub import_traces: serde_json::Value,
 }
 
-impl From<&PlainIssue> for Issue {
-    fn from(issue: &PlainIssue) -> Self {
+impl Issue {
+    fn from_plain_with_root(issue: &PlainIssue, real_root: Option<&Path>) -> Self {
+        let mut title = serde_json::to_value(StyledStringSerialize::from(&issue.title)).unwrap();
+        let mut description = issue
+            .description
+            .as_ref()
+            .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap());
+        let mut detail = issue
+            .detail
+            .as_ref()
+            .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap());
+        let mut import_traces = serde_json::to_value(&issue.import_traces).unwrap();
+        let mut file_path = issue.file_path.to_string();
+        let source = issue
+            .source
+            .as_ref()
+            .map(|s| IssueSource::from_plain_with_root(s, real_root));
+
+        if let Some(root) = real_root {
+            file_path = crate::virtual_root::rewrite_virtual_paths_in_text(&file_path, root)
+                .into_owned();
+            crate::virtual_root::rewrite_styled_string_json_to_real(&mut title, root);
+            if let Some(ref mut desc) = description {
+                crate::virtual_root::rewrite_styled_string_json_to_real(desc, root);
+            }
+            if let Some(ref mut det) = detail {
+                crate::virtual_root::rewrite_styled_string_json_to_real(det, root);
+            }
+            crate::virtual_root::rewrite_import_traces_json_to_real(&mut import_traces, root);
+        }
+
         Self {
-            description: issue
-                .description
-                .as_ref()
-                .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap()),
+            description,
             stage: issue.stage.to_string(),
-            file_path: issue.file_path.to_string(),
-            detail: issue
-                .detail
-                .as_ref()
-                .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap()),
+            file_path,
+            detail,
             documentation_link: issue.documentation_link.to_string(),
             severity: issue.severity.as_str().to_string(),
-            source: issue.source.as_ref().map(|source| source.into()),
-            title: serde_json::to_value(StyledStringSerialize::from(&issue.title)).unwrap(),
-            import_traces: serde_json::to_value(&issue.import_traces).unwrap(),
+            source,
+            title,
+            import_traces,
         }
+    }
+}
+
+impl From<&PlainIssue> for Issue {
+    fn from(issue: &PlainIssue) -> Self {
+        let real_root = crate::virtual_root::current_real_root();
+        Self::from_plain_with_root(issue, real_root.as_deref())
     }
 }
 
@@ -600,15 +636,16 @@ pub struct IssueSource {
     pub range: Option<IssueSourceRange>,
 }
 
-impl From<&PlainIssueSource> for IssueSource {
-    fn from(
+impl IssueSource {
+    fn from_plain_with_root(
         PlainIssueSource {
             asset: source,
             range,
         }: &PlainIssueSource,
+        real_root: Option<&Path>,
     ) -> Self {
         Self {
-            source: (&**source).into(),
+            source: Source::from_plain_with_root(&**source, real_root),
             range: range.as_ref().map(|range| range.into()),
         }
     }
@@ -620,10 +657,18 @@ pub struct Source {
     pub content: Option<String>,
 }
 
-impl From<&PlainSource> for Source {
-    fn from(source: &PlainSource) -> Self {
+impl Source {
+    fn from_plain_with_root(source: &PlainSource, real_root: Option<&Path>) -> Self {
+        let ident = source.ident.to_string();
+        let ident = match real_root {
+            Some(root) => {
+                crate::virtual_root::rewrite_virtual_paths_in_text(&ident, root).into_owned()
+            }
+            None => ident,
+        };
         Self {
-            ident: source.ident.to_string(),
+            ident,
+            // Preserve original user source content verbatim.
             content: match &*source.content {
                 FileContent::Content(content) => match content.content().to_str() {
                     std::result::Result::Ok(str) => Some(str.into_owned()),
@@ -1468,8 +1513,14 @@ async fn run_entrypoints_build(
 
         tracing::info!("build finished in {:?}", start.elapsed());
 
-        let result = TurbopackResult {
-            issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+        let result = {
+            let real_root = crate::virtual_root::absolute_opfs_root(&project_for_build.project_root);
+            TurbopackResult {
+                issues: issues
+                    .iter()
+                    .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                    .collect(),
+            }
         };
         let json_str =
             serde_json::to_string(&result).map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -1489,15 +1540,17 @@ async fn run_entrypoints_build(
             if error.is_cancelled() {
                 JsError::new("AbortError: build was disposed")
             } else {
-                JsError::new(&format!("Failed to run build task: {error:?}"))
+                JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+                    "Failed to run build task: {error:?}"
+                )))
             }
         })?
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
 
     if let Some(expected_assets) = expected_assets {
         sync_expected_output_assets(&pack_project, &expected_assets, sync_mode)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let js_val = js_sys::JSON::parse(&json_str)
@@ -1568,12 +1621,10 @@ async fn init_and_store_build_project(
 
 /// Build operation.
 pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
-    use wasm_bindgen::JsError;
-
     bump_fs_mutation_version();
     let project_root = resolve_project_root()
         .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
     let effective = load_effective_config(
         &project_root,
         options.config_string(),
@@ -1587,17 +1638,17 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         },
     )
     .await
-    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    .map_err(|e| to_pack_js_error(&e))?;
 
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let reservation =
         reserve_output_paths_waiting(ReservationKind::Build, &effective.output_paths, true)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     let _reservation_guard = reservation.guard;
 
     if reservation.other_build_in_flight {
@@ -1608,11 +1659,11 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         // `shutdown_pack_project`).
         stop_overlapping_build_projects(&effective.output_paths)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path)
                 .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                .map_err(|e| to_pack_js_error(&e))?;
         }
         let ephemeral_effective = EffectivePackConfig {
             config_json: effective.config_json.clone(),
@@ -1637,7 +1688,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             false,
         )
         .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
         let build_res =
             run_entrypoints_build(ephemeral_project.clone(), OutputAssetSyncMode::None).await;
         if let Err(err) = shutdown_pack_project(ephemeral_project).await {
@@ -1656,18 +1707,18 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         }
         stop_build_projects()
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let (pack_project, sync_mode) = if effective.ignore_persistent_cache {
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path)
                 .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                .map_err(|e| to_pack_js_error(&e))?;
         }
         let project = init_and_store_build_project(project_root, &effective)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
         (project, OutputAssetSyncMode::None)
     } else {
         match find_and_touch_matching_build_project(
@@ -1682,7 +1733,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 if effective.output_clean {
                     clean_output_dir(Path::new(&project_root), &effective.output_path)
                         .await
-                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                        .map_err(|e| to_pack_js_error(&e))?;
                 }
                 (
                     existing,
@@ -1696,18 +1747,18 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             None => {
                 stop_different_root_build_projects(&project_root)
                     .await
-                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                    .map_err(|e| to_pack_js_error(&e))?;
                 stop_overlapping_build_projects(&effective.output_paths)
                     .await
-                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                    .map_err(|e| to_pack_js_error(&e))?;
                 if effective.output_clean {
                     clean_output_dir(Path::new(&project_root), &effective.output_path)
                         .await
-                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                        .map_err(|e| to_pack_js_error(&e))?;
                 }
                 let project = init_and_store_build_project(project_root, &effective)
                     .await
-                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                    .map_err(|e| to_pack_js_error(&e))?;
                 (project, OutputAssetSyncMode::None)
             }
         }
@@ -1750,7 +1801,7 @@ pub async fn project_entrypoints_subscribe(
 
     let project_root = resolve_project_root()
         .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
     let effective = load_effective_config(
         &project_root,
         config,
@@ -1764,11 +1815,11 @@ pub async fn project_entrypoints_subscribe(
         },
     )
     .await
-    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    .map_err(|e| to_pack_js_error(&e))?;
 
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     // Reserve target outputs before stopping any active session so an overlapping in-flight
@@ -1776,23 +1827,23 @@ pub async fn project_entrypoints_subscribe(
     let dev_reservation =
         reserve_output_paths_waiting(ReservationKind::DevStarting, &effective.output_paths, false)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?
+            .map_err(|e| to_pack_js_error(&e))?
             .guard;
 
     stop_dev_project()
         .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
     if effective.ignore_persistent_cache {
         stop_build_projects()
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     } else {
         stop_different_root_build_projects(&project_root)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
         stop_overlapping_build_projects(&effective.output_paths)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let dev_init_res: Result<Arc<PackProject>> = async {
@@ -1806,12 +1857,13 @@ pub async fn project_entrypoints_subscribe(
     let pack_project = match dev_init_res {
         Ok(project) => project,
         Err(err) => {
-            return Err(JsError::new(&PrettyPrintError(&err).to_string()));
+            return Err(to_pack_js_error(&err));
         }
     };
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
+    let project_root_for_issues = pack_project.project_root.clone();
 
     let (tx, mut rx) = unbounded_channel::<(String, bool)>();
 
@@ -1820,6 +1872,7 @@ pub async fn project_entrypoints_subscribe(
         .spawn(async move {
             turbo_tasks_clone.spawn_root_task(move || {
                 let tx = tx.clone();
+                let project_root_for_issues = project_root_for_issues.clone();
                 async move {
                     let start = Instant::now();
                     tracing::info!("dev build started...");
@@ -1841,8 +1894,13 @@ pub async fn project_entrypoints_subscribe(
                     tracing::info!("dev build finished in {:?}", start.elapsed());
 
                     let has_fatal_issue = issues.iter().any(|i| i.severity <= IssueSeverity::Error);
+                    let real_root =
+                        crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
                     let turbopack_result = TurbopackResult {
-                        issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+                        issues: issues
+                            .iter()
+                            .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                            .collect(),
                     };
 
                     // Send result through channel
@@ -1862,7 +1920,9 @@ pub async fn project_entrypoints_subscribe(
         Ok(task_id) => task_id,
         Err(e) => {
             let _ = shutdown_pack_project(pack_project).await;
-            return Err(JsError::new(&format!("Failed to spawn root task: {e:?}")));
+            return Err(JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(
+                &format!("Failed to spawn root task: {e:?}"),
+            )));
         }
     };
 
@@ -1922,6 +1982,7 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
 
         let turbo_tasks = pack_project.turbo_tasks.clone();
         let container = pack_project.container;
+        let project_root_for_issues = pack_project.project_root.clone();
 
         let result = runtime()
             .spawn(async move {
@@ -1957,8 +2018,12 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
 
         match result {
             Ok(issues) => {
+                let real_root = crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
                 let turbopack_result = TurbopackResult {
-                    issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+                    issues: issues
+                        .iter()
+                        .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                        .collect(),
                 };
 
                 if let Ok(json_str) = serde_json::to_string(&turbopack_result) {
@@ -1990,6 +2055,7 @@ pub async fn project_hmr_events(
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
+    let project_root_for_issues = pack_project.project_root.clone();
     let session = TransientInstance::new(None);
 
     // Create channel for communication between root task and JS callback
@@ -2001,11 +2067,13 @@ pub async fn project_hmr_events(
         .spawn({
             let identifier = identifier.clone();
             let session = session.clone();
+            let project_root_for_issues = project_root_for_issues.clone();
             async move {
                 turbo_tasks_clone.spawn_root_task(move || {
                     let identifier = identifier.clone();
                     let session = session.clone();
                     let tx = tx.clone();
+                    let project_root_for_issues = project_root_for_issues.clone();
                     async move {
                         tracing::debug!("hmrSubscribe root task executing for {}", identifier);
 
@@ -2038,8 +2106,14 @@ pub async fn project_hmr_events(
                         }
 
                         // Convert issues to JSON (matching NAPI's NapiIssue format)
-                        let issues_json: Vec<_> =
-                            issues.iter().map(|issue| Issue::from(&**issue)).collect();
+                        let real_root =
+                            crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
+                        let issues_json: Vec<_> = issues
+                            .iter()
+                            .map(|issue| {
+                                Issue::from_plain_with_root(&**issue, real_root.as_deref())
+                            })
+                            .collect();
 
                         let result_json = match &**update {
                             Update::Missing => serde_json::json!({
@@ -2078,7 +2152,12 @@ pub async fn project_hmr_events(
             }
         })
         .await
-        .map_err(|e| JsError::new(&format!("Failed to spawn root task: {:?}", e)))?;
+        .map_err(|e| {
+            JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+                "Failed to spawn root task: {:?}",
+                e
+            )))
+        })?;
 
     // Spawn receiver loop on main thread to forward messages to JS callback
     let turbo_tasks_for_receiver = turbo_tasks.clone();
