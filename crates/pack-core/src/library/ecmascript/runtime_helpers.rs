@@ -21,7 +21,7 @@ use turbopack_ecmascript::runtime_functions::{
 /// A standalone library contains every factory that can read the runtime context. Remove
 /// only the unused, factory-facing registrations and let SWC eliminate their implementations.
 /// Runtime-internal dependencies (e.g. the module cache on `this.c`) must stay intact.
-pub(super) fn prune_unused_helpers(program: &mut Program) -> bool {
+pub(super) fn optimize_standalone(program: &mut Program, share_import_keys: bool) -> bool {
     let Some((runtime, table)) = library_parts(program) else {
         return false;
     };
@@ -62,12 +62,13 @@ pub(super) fn prune_unused_helpers(program: &mut Program) -> bool {
         }
         true
     });
-    runtime.stmts.len() != before
+    let shared_keys = share_import_keys && super::import_keys::share_import_keys(table);
+    runtime.stmts.len() != before || shared_keys
 }
 
 /// Match the two registrations emitted by EcmascriptLibraryEvaluateChunk. A different
 /// layout could contain more factories, so leave unrecognized output alone.
-fn library_parts(program: &mut Program) -> Option<(&mut FunctionBody, &ArrayLit)> {
+fn library_parts(program: &mut Program) -> Option<(&mut FunctionBody, &mut ArrayLit)> {
     let [Stmt::Expr(statement)] = &mut program.as_mut_script()?.body[..] else {
         return None;
     };
@@ -77,17 +78,20 @@ fn library_parts(program: &mut Program) -> Option<(&mut FunctionBody, &ArrayLit)
         .as_mut_expr()?
         .unwrap_parens_mut()
         .as_mut_arrow()?;
-    let [arg] = &call.args[..] else {
+    let [arg] = &mut call.args[..] else {
         return None;
     };
-    let [Some(table), Some(bootstrap)] = &arg.expr.as_array()?.elems[..] else {
+    let [Some(table), Some(bootstrap)] = &mut arg.expr.as_mut_array()?.elems[..] else {
         return None;
     };
     let [_, Some(params)] = &bootstrap.expr.as_array()?.elems[..] else {
         return None;
     };
     params.expr.as_object()?;
-    Some((wrapper.body.as_mut_function_body()?, table.expr.as_array()?))
+    Some((
+        wrapper.body.as_mut_function_body()?,
+        table.expr.as_mut_array()?,
+    ))
 }
 
 fn used_helpers(table: &ArrayLit) -> Option<FxHashSet<Atom>> {
@@ -166,7 +170,7 @@ mod tests {
         },
     };
 
-    fn pruned(factories: &str) -> bool {
+    fn optimized(factories: &str, share_import_keys: bool) -> bool {
         let source = format!(
             r#"((chunks) => {{
                 contextPrototype.c = moduleCache;
@@ -179,15 +183,19 @@ mod tests {
                 .parse_program()
                 .unwrap();
             program.mutate(resolver(Mark::new(), Mark::new(), false));
-            prune_unused_helpers(&mut program)
+            optimize_standalone(&mut program, share_import_keys)
         })
     }
 
     #[test]
     fn checks_all_factories_and_respects_shadowing() {
-        assert!(pruned("c => { function nested(c) { c.f() } c.s([]) }"));
-        assert!(!pruned(
-            "c => {}, 2, 3, function(c) { return () => c.f([]) }"
+        assert!(optimized(
+            "c => { function nested(c) { c.f() } c.s([]) }",
+            false
+        ));
+        assert!(!optimized(
+            "c => {}, 2, 3, function(c) { return () => c.f([]) }",
+            false
         ));
     }
 
@@ -201,7 +209,32 @@ mod tests {
             "function(c) { return arguments[0] }",
             "unknownFactory",
         ] {
-            assert!(!pruned(factory), "{factory}");
+            assert!(!optimized(factory, true), "{factory}");
         }
+    }
+
+    #[test]
+    fn only_shares_frequent_static_import_keys_when_mangling() {
+        // Use the only optional helper in the test runtime so that a change
+        // here can only be due to sharing import keys.
+        let factory = |reads: &str| {
+            format!(r#"c => {{ "use strict"; c.f([]); var ns = c.i(42), alias = ns; {reads} }}"#)
+        };
+        let reads = "consume(alias['default']);".repeat(8);
+        assert!(optimized(&factory(&reads), true));
+        assert!(!optimized(&factory(&reads), false));
+        assert!(!optimized(&factory(&format!("eval('x'); {reads}")), true));
+        assert!(!optimized(
+            &factory(&format!("function nested(alias) {{ {reads} }}")),
+            true
+        ));
+        for usage in [
+            "consume(ns[key]);",
+            "consume(ns['a']);",
+            "consume(other['default']);",
+        ] {
+            assert!(!optimized(&factory(&usage.repeat(8)), true), "{usage}");
+        }
+        assert!(!optimized(&factory("consume(alias['default']);"), true));
     }
 }
