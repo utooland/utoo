@@ -1,3 +1,4 @@
+# The controlled delay was removed. The comparison uses the original runtime.
 name: codspeed-verify-3544
 
 on:
@@ -80,12 +81,6 @@ jobs:
           done
           node bench/pack/prepare.mjs
           node bench/pack/verify.mjs
-
-      - name: Controlled regression for this isolated branch only (React +500 ms)
-        run: |
-          printf '%s\n' 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500)' > delay.cjs
-          sed -i '/react-no-cache/s@node packages/@node --require ./delay.cjs packages/@' bench/pack/codspeed.yml
-          test "$(grep -c delay.cjs bench/pack/codspeed.yml)" = 1
 
       - uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5
         with:
