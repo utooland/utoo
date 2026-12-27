@@ -1,6 +1,7 @@
 //! Maps a project's real OPFS root to a stable virtual absolute path (`/__utoo_project__`)
 //! so Turbopack task graphs and persistent snapshots stay independent of the physical directory.
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -157,20 +158,183 @@ pub(crate) fn rewrite_config_paths_to_virtual(config: &mut Value, real_root: &Pa
     }
 }
 
+fn is_boundary_punctuation(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | ':' | '='
+        )
+}
+
+fn is_valid_left_boundary(prefix: &str) -> bool {
+    let candidate = prefix
+        .strip_suffix("file://localhost")
+        .or_else(|| prefix.strip_suffix("file://"))
+        .unwrap_or(prefix);
+    candidate.is_empty() || candidate.chars().next_back().is_some_and(is_boundary_punctuation)
+}
+
+fn is_right_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '"' | '\'' | '`' | ')' | ']' | '}' | '>' | ',' | ';' | ':'
+        )
+}
+
+fn is_valid_right_boundary(rest: &str) -> Option<bool> {
+    let Some(first) = rest.chars().next() else {
+        return Some(false);
+    };
+    if first == '/' || first == '\\' {
+        // Walk the path token up to the next delimiter to reject any traversal escaping the root.
+        let token_end = rest
+            .char_indices()
+            .find(|(_, c)| is_right_delimiter(*c))
+            .map_or(rest.len(), |(idx, _)| idx);
+        let mut depth: isize = 0;
+        for segment in rest[..token_end].split(['/', '\\']) {
+            if segment.is_empty() || segment == "." {
+                continue;
+            }
+            if segment == ".." {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            } else {
+                depth += 1;
+            }
+        }
+        // Only treat an immediately following POSIX `/` as already supplying the root slash.
+        return Some(first == '/');
+    }
+    if is_right_delimiter(first) {
+        return Some(false);
+    }
+    None
+}
+
+/// Normalizes a project root string into an absolute OPFS path starting with `/`.
+#[cfg(any(
+    all(target_family = "wasm", target_os = "unknown"),
+    feature = "utoopack",
+    test
+))]
+pub(crate) fn absolute_opfs_root(root: &str) -> Option<PathBuf> {
+    if root.is_empty() {
+        return None;
+    }
+    let abs = if root.starts_with('/') {
+        PathBuf::from(root)
+    } else {
+        PathBuf::from("/").join(root)
+    };
+    Some(normalize_opfs_path(&abs))
+}
+
+/// Rewrites `VIRTUAL_PROJECT_ROOT` occurrences in diagnostic/error text back to `real_root`,
+/// guarding both token boundaries and multi-segment `..` traversal without allocating on misses.
+pub(crate) fn rewrite_virtual_paths_in_text<'a>(text: &'a str, real_root: &Path) -> Cow<'a, str> {
+    if !text.contains(VIRTUAL_PROJECT_ROOT) {
+        return Cow::Borrowed(text);
+    }
+
+    let norm_root = normalize_opfs_path(real_root);
+    let root_cow = norm_root.to_string_lossy();
+    let is_fs_root = root_cow == "/";
+    let clean_root = root_cow.trim_end_matches('/');
+
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    let mut changed = false;
+
+    while let Some(rel_idx) = text[cursor..].find(VIRTUAL_PROJECT_ROOT) {
+        let start = cursor + rel_idx;
+        let end = start + VIRTUAL_PROJECT_ROOT.len();
+        out.push_str(&text[cursor..start]);
+
+        let prefix = &text[..start];
+        let rest = &text[end..];
+        if is_valid_left_boundary(prefix) {
+            if let Some(has_posix_sep) = is_valid_right_boundary(rest) {
+                if is_fs_root {
+                    if !has_posix_sep {
+                        out.push('/');
+                    }
+                } else {
+                    out.push_str(clean_root);
+                }
+                changed = true;
+                cursor = end;
+                continue;
+            }
+        }
+
+        out.push_str(VIRTUAL_PROJECT_ROOT);
+        cursor = end;
+    }
+
+    if !changed {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[cursor..]);
+    Cow::Owned(out)
+}
+
+/// Rewrites string leaf values inside `StyledStringSerialize` JSON payloads (`text`/`code`/`strong`)
+/// and recurses through `line`/`stack` arrays without mutating unrelated fields.
+#[cfg(any(feature = "utoopack", test))]
+pub(crate) fn rewrite_styled_string_json_to_real(value: &mut Value, real_root: &Path) {
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    let kind = obj.get("type").and_then(Value::as_str);
+    match kind {
+        Some("text" | "code" | "strong") => {
+            if let Some(Value::String(text)) = obj.get_mut("value") {
+                if let Cow::Owned(mapped) = rewrite_virtual_paths_in_text(text, real_root) {
+                    *text = mapped;
+                }
+            }
+        }
+        Some("line" | "stack") => {
+            if let Some(Value::Array(items)) = obj.get_mut("value") {
+                for item in items {
+                    rewrite_styled_string_json_to_real(item, real_root);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rewrites `path` entries inside serialized `import_traces` arrays back to `real_root`.
+#[cfg(any(feature = "utoopack", test))]
+pub(crate) fn rewrite_import_traces_json_to_real(value: &mut Value, real_root: &Path) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                rewrite_import_traces_json_to_real(item, real_root);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(Value::String(path)) = map.get_mut("path") {
+                if let Cow::Owned(mapped) = rewrite_virtual_paths_in_text(path, real_root) {
+                    *path = mapped;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 pub(crate) fn current_real_root() -> Option<PathBuf> {
     let guard = crate::pm::OPFS_PROJECT.read();
     let project = guard.as_ref()?;
     let cwd = project.cwd().to_string_lossy().to_string();
-    if cwd.is_empty() {
-        return None;
-    }
-    let abs = if cwd.starts_with('/') {
-        PathBuf::from(cwd)
-    } else {
-        PathBuf::from("/").join(cwd)
-    };
-    Some(normalize_opfs_path(&abs))
+    absolute_opfs_root(&cwd)
 }
 
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
@@ -182,6 +346,14 @@ pub(crate) fn resolve_virtual_path(path: impl AsRef<Path>) -> PathBuf {
     match current_real_root() {
         Some(real_root) => virtual_to_real_with_root(path, &real_root),
         None => path.to_path_buf(),
+    }
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub(crate) fn unmap_virtual_paths_in_text(text: &str) -> String {
+    match current_real_root() {
+        Some(real_root) => rewrite_virtual_paths_in_text(text, &real_root).into_owned(),
+        None => text.to_string(),
     }
 }
 
@@ -310,5 +482,124 @@ mod tests {
         assert_eq!(config["resolve"]["alias"]["@multi"][1], "./fallback");
         assert_eq!(config["resolve"]["alias"]["@ext"], "/shared/pkg");
         assert_eq!(config["define"]["__APP_ROOT__"], "\"/workspaces/app-a\"");
+    }
+
+    #[test]
+    fn rewrites_virtual_paths_in_diagnostic_text_with_boundaries() {
+        let root = Path::new("/workspaces/app-a");
+        let text = [
+            "CssSyntaxError: /__utoo_project__/src/index.css:92:15: Unknown class.",
+            "    [at Input.error (/__utoo_project__/node_modules/postcss/lib/input.js:135:16)]",
+            "uri=file:///__utoo_project__/src/App.tsx:10:2",
+            "localhost=file://localhost/__utoo_project__/src/Main.tsx",
+            "bare=/__utoo_project__",
+            "ellipsis=/__utoo_project__/...",
+            "collision=/__utoo_project__2/src/App.tsx",
+            "nested=/other/__utoo_project__/src/App.tsx",
+            "relprefix=foo/__utoo_project__/src/App.tsx",
+            "escape=/__utoo_project__/../outside/secret.ts",
+            "escape_end=/__utoo_project__/..",
+            "escape_dot=/__utoo_project__/./../outside.ts",
+            "escape_double_sep=/__utoo_project__//../outside.ts",
+            "escape_multi=/__utoo_project__/src/../../outside.ts",
+            "bad_scheme=xfile:///__utoo_project__/src/App.tsx",
+            "bad_localhost=profile://localhost/__utoo_project__/src/App.tsx",
+            "safe_nested_dot=/__utoo_project__/src/../index.ts",
+        ]
+        .join("\n");
+
+        let rewritten = rewrite_virtual_paths_in_text(&text, root);
+        assert_eq!(
+            rewritten,
+            [
+                "CssSyntaxError: /workspaces/app-a/src/index.css:92:15: Unknown class.",
+                "    [at Input.error (/workspaces/app-a/node_modules/postcss/lib/input.js:135:16)]",
+                "uri=file:///workspaces/app-a/src/App.tsx:10:2",
+                "localhost=file://localhost/workspaces/app-a/src/Main.tsx",
+                "bare=/workspaces/app-a",
+                "ellipsis=/workspaces/app-a/...",
+                "collision=/__utoo_project__2/src/App.tsx",
+                "nested=/other/__utoo_project__/src/App.tsx",
+                "relprefix=foo/__utoo_project__/src/App.tsx",
+                "escape=/__utoo_project__/../outside/secret.ts",
+                "escape_end=/__utoo_project__/..",
+                "escape_dot=/__utoo_project__/./../outside.ts",
+                "escape_double_sep=/__utoo_project__//../outside.ts",
+                "escape_multi=/__utoo_project__/src/../../outside.ts",
+                "bad_scheme=xfile:///__utoo_project__/src/App.tsx",
+                "bad_localhost=profile://localhost/__utoo_project__/src/App.tsx",
+                "safe_nested_dot=/workspaces/app-a/src/../index.ts",
+            ]
+            .join("\n")
+        );
+    }
+
+    #[test]
+    fn rewrites_virtual_paths_for_fs_root_without_double_slash() {
+        let root = Path::new("/");
+        assert_eq!(
+            rewrite_virtual_paths_in_text("at /__utoo_project__/src/index.css:1:1", root),
+            "at /src/index.css:1:1"
+        );
+        assert_eq!(
+            rewrite_virtual_paths_in_text("file:///__utoo_project__/src/App.tsx", root),
+            "file:///src/App.tsx"
+        );
+        assert_eq!(
+            rewrite_virtual_paths_in_text("root=/__utoo_project__", root),
+            "root=/"
+        );
+        assert_eq!(
+            rewrite_virtual_paths_in_text("file:///__utoo_project__", root),
+            "file:///"
+        );
+        assert_eq!(
+            rewrite_virtual_paths_in_text(r"win=/__utoo_project__\src\a.ts", root),
+            r"win=/\src\a.ts"
+        );
+        assert!(matches!(
+            rewrite_virtual_paths_in_text("no virtual root here", root),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn rewrites_styled_string_and_import_traces_json() {
+        let root = Path::new("/muse-tech");
+        let mut styled = json!({
+            "type": "stack",
+            "value": [
+                {
+                    "type": "line",
+                    "value": [
+                        { "type": "text", "value": "CssSyntaxError: /__utoo_project__/src/index.css:1:1" },
+                        { "type": "code", "value": "at /__utoo_project__/node_modules/postcss/lib/input.js" }
+                    ]
+                },
+                { "type": "strong", "value": "/__utoo_project__/src/App.tsx" },
+                { "type": "other", "value": "/__utoo_project__/untouched" }
+            ]
+        });
+        rewrite_styled_string_json_to_real(&mut styled, root);
+        assert_eq!(
+            styled["value"][0]["value"][0]["value"],
+            "CssSyntaxError: /muse-tech/src/index.css:1:1"
+        );
+        assert_eq!(
+            styled["value"][0]["value"][1]["value"],
+            "at /muse-tech/node_modules/postcss/lib/input.js"
+        );
+        assert_eq!(styled["value"][1]["value"], "/muse-tech/src/App.tsx");
+        assert_eq!(styled["value"][2]["value"], "/__utoo_project__/untouched");
+
+        let mut traces = json!([[
+            { "fsName": "project", "path": "/__utoo_project__/src/App.tsx" },
+            { "fsName": "project", "path": "/__utoo_project__2/src/Other.tsx" },
+            { "fsName": "project", "path": "src/main.tsx" }
+        ]]);
+        rewrite_import_traces_json_to_real(&mut traces, root);
+        assert_eq!(traces[0][0]["path"], "/muse-tech/src/App.tsx");
+        assert_eq!(traces[0][1]["path"], "/__utoo_project__2/src/Other.tsx");
+        assert_eq!(traces[0][2]["path"], "src/main.tsx");
     }
 }
