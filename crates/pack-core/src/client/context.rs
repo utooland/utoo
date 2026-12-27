@@ -811,8 +811,10 @@ pub async fn get_client_chunking_context(
     if mode.is_development() {
         builder = builder
             .hot_module_replacement()
-            .source_map_source_type(SourceMapSourceType::AbsoluteFileUri)
             .dynamic_chunk_content_loading(true);
+        if !cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            builder = builder.source_map_source_type(SourceMapSourceType::AbsoluteFileUri);
+        }
 
         let dev_server = config.dev_server().await?;
         let lazy = dev_server.lazy_dynamic_imports.unwrap_or_default();
