@@ -8,12 +8,13 @@ options:
   max-rounds: 5
   max-time: 60s
 
+# Macro Runners export RUST_LOG. Match the clean Pack process used in preflight.
 benchmarks:
   - name: build/with-react/no-cache
-    exec: node packages/pack-cli/bin/run.js build --project bench/pack/.work/react-no-cache --root . --no-tracing
+    exec: env -u RUST_LOG node packages/pack-cli/bin/run.js build --project bench/pack/.work/react-no-cache --root . --no-tracing
   - name: build/with-antd/no-cache
-    exec: node packages/pack-cli/bin/run.js build --project bench/pack/.work/antd-no-cache --root . --no-tracing
+    exec: env -u RUST_LOG node packages/pack-cli/bin/run.js build --project bench/pack/.work/antd-no-cache --root . --no-tracing
   - name: build/with-antd/minify-no-cache
-    exec: node packages/pack-cli/bin/run.js build --project bench/pack/.work/antd-minify --root . --no-tracing
+    exec: env -u RUST_LOG node packages/pack-cli/bin/run.js build --project bench/pack/.work/antd-minify --root . --no-tracing
   - name: build/with-antd/warm-cache
-    exec: node packages/pack-cli/bin/run.js build --project bench/pack/.work/antd-warm --root . --no-tracing
+    exec: env -u RUST_LOG node packages/pack-cli/bin/run.js build --project bench/pack/.work/antd-warm --root . --no-tracing

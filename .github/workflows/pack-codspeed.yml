@@ -178,7 +178,8 @@ jobs:
       - name: Prepare and verify benchmark fixtures
         run: |
           # Rust treats even empty values as overrides for these options.
-          for flag in RUST_LOG TURBOPACK_TRACE_SERVER TURBOPACK_TASK_STATISTICS \
+          # The runner sets RUST_LOG. Both verify.mjs and the timed commands unset it.
+          for flag in TURBOPACK_TRACE_SERVER TURBOPACK_TASK_STATISTICS \
             TURBO_ENGINE_READ_ONLY TURBO_ENGINE_VERSION TURBO_ENGINE_DISABLE_VERSIONING; do
             if printenv "$flag" >/dev/null; then
               echo "::error::Unexpected $flag on benchmark runner"

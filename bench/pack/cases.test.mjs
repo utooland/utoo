@@ -144,7 +144,7 @@ function mockCli(write) {
     const fs = require("node:fs");
     const project = process.argv[4];
     assert.deepEqual(process.argv.slice(2), ["build", "--project", project, "--root", ".", "--no-tracing"]);
-    for (const key of ["TRACING_CHROME", "TURBOPACK_TRACING", "NAPI_RS_NATIVE_LIBRARY_PATH", "DISABLE_PERSISTENT_CACHE"]) {
+    for (const key of ["RUST_LOG", "TRACING_CHROME", "TURBOPACK_TRACING", "NAPI_RS_NATIVE_LIBRARY_PATH", "DISABLE_PERSISTENT_CACHE"]) {
       assert.equal(process.env[key], undefined);
     }
     const failure = process.env.TEST_FAILURE;
@@ -170,6 +170,7 @@ test("verify runs each CLI with a clean environment and leaves a warm cache", (t
   mockCli(write);
   run("prepare");
   const log = run("verify", {
+    RUST_LOG: "debug",
     TRACING_CHROME: "1",
     TURBOPACK_TRACING: "pack",
     NAPI_RS_NATIVE_LIBRARY_PATH: "/wrong",
