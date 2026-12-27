@@ -544,7 +544,9 @@ pub async fn get_server_chunking_context(
     .shared_runtime_chunk(*shared_runtime_chunk.await?);
 
     if mode.is_development() {
-        builder = builder.source_map_source_type(SourceMapSourceType::AbsoluteFileUri);
+        if !cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            builder = builder.source_map_source_type(SourceMapSourceType::AbsoluteFileUri);
+        }
     } else {
         let style_groups_algorithm = config.css_chunking_algorithm().owned().await?;
 

@@ -156,7 +156,9 @@ pub async fn get_library_chunking_context(
     }
 
     if mode.is_development() {
-        builder = builder.source_map_source_type(SourceMapSourceType::AbsoluteFileUri);
+        if !cfg!(all(target_family = "wasm", target_os = "unknown")) {
+            builder = builder.source_map_source_type(SourceMapSourceType::AbsoluteFileUri);
+        }
     } else {
         builder = builder
             .source_map_source_type(SourceMapSourceType::RelativeUri)
