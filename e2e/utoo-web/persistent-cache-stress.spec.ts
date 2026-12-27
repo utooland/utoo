@@ -2284,13 +2284,22 @@ export function App() {
         } else if (entry.name.endsWith(".map")) {
           mapFiles.push(full);
           const parsed = JSON.parse(await project.readFile(full, "utf8"));
-          if (Array.isArray(parsed?.sources)) {
-            for (const src of parsed.sources) {
-              if (typeof src === "string") {
-                allSources.push(src);
+          const collectSources = (map: any): void => {
+            if (!map || typeof map !== "object") return;
+            if (Array.isArray(map.sources)) {
+              for (const src of map.sources) {
+                if (typeof src === "string") {
+                  allSources.push(src);
+                }
               }
             }
-          }
+            if (Array.isArray(map.sections)) {
+              for (const section of map.sections) {
+                collectSources(section?.map);
+              }
+            }
+          };
+          collectSources(parsed);
         }
       }
     };
