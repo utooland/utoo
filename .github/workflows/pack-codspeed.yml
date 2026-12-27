@@ -192,5 +192,7 @@ jobs:
       - uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5
         with:
           mode: walltime
+          # Walltime on the Macro Runner installs no extra instruments.
+          cache-instruments: false
           config: bench/pack/codspeed.yml
           allow-empty: false

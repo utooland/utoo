@@ -30,10 +30,12 @@ The repository Actions variable `PACK_CODSPEED_MODE` controls both jobs.
 
 1. Start with `manual` after the workflow lands on `next`. Dispatch
    `utoopack-codspeed` on `next`. Check all four names, the SHA, actual
-   rounds, billed minutes and runner label. Keep the check informational
+   rounds, billed minutes and runner label. A successful upload can report
+   four new benchmarks without any comparison. Keep the check informational
    and out of required checks.
 2. Use `pilot` for a baseline on the next relevant push and one same-repo
-   test PR. Add the `codspeed` label to start the comparison. Push a
+   test PR. Check that the [baseline](https://codspeed.io/docs/features/understanding-the-metrics#baseline-report-selection)
+   is available before adding the `codspeed` label to start the comparison. Push a
    temporary slowdown to a single case, then revert it. Confirm that the PR
    report updates in place and compares the merge commit with a measured
    `next` commit. Close the test PR without merging the slowdown.
@@ -59,11 +61,13 @@ No paid plan or open-source grant is assumed.
 | `build/with-antd/minify-no-cache` | with-antd | Disabled | On |
 | `build/with-antd/warm-cache` | with-antd | Populated by preflight | Off |
 
-Each sample launches Node, loads the local NAPI binding, builds the project,
-writes output and exits. It includes CLI startup and disk I/O. No-cache runs
-disable persistent caching and its dependency tracking. They do not model a
-first build with caching enabled. The warm case keeps its own database across
-processes in a single job. No Pack cache crosses revisions.
+The runner exports `RUST_LOG`. Preflight and timed commands both remove it
+from the Pack process. Each sample launches Node, loads the local NAPI
+binding, builds the project, writes output and exits. Timings include CLI
+startup and disk I/O. No-cache runs disable persistent caching and its
+dependency tracking. They do not model a first build with caching enabled.
+The warm case keeps its own database across processes in a single job.
+No Pack cache crosses revisions.
 
 The hosted build uses the repository's `release-local` profile. Compare
 only like profiles and runner labels. Review changes to example sources,
