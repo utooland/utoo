@@ -1,0 +1,89 @@
+name: codspeed-verify-3544
+
+on:
+  push:
+    branches: [ci/codspeed-3544-base]
+  pull_request:
+    branches: [ci/codspeed-3544-base]
+    types: [opened, synchronize]
+
+permissions: {}
+
+jobs:
+  measure:
+    if: >-
+      github.repository == 'utooland/utoo' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/ci/codspeed-3544-base' && !github.event.deleted) ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'ci/codspeed-3544-check' && github.base_ref == 'ci/codspeed-3544-base'))
+    runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 5
+    env:
+      NODE_ENV: production
+      TRACING_CHROME: ""
+      TURBOPACK_TRACING: ""
+      XCODE_PROFILE: ""
+      ANALYZE: ""
+      NAPI_RS_NATIVE_LIBRARY_PATH: ""
+      NAPI_RS_FORCE_WASI: ""
+      NAPI_RS_WASI_FLAVOR: ""
+      # Let each fixture choose its own persistent cache policy.
+      DISABLE_PERSISTENT_CACHE: ""
+    steps:
+      # CodSpeed's GitHub provider reads HEAD with libgit2. Keep the Git
+      # metadata, but get all benchmark inputs from the same build artifact.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: /.github/workflows/pack-codspeed-verify-3544.yml
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          # Reuse the original next Pack runtime, identified by its immutable artifact ID.
+          github-token: ${{ github.token }}
+          run-id: 52090257679
+          artifact-ids: 17968662918
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}
+
+      - name: Extract the verified runtime
+        run: |
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          for path in packages examples node_modules bench; do
+            if [[ -e "$path" || -L "$path" ]]; then
+              echo "::error::Unexpected checkout contents at $path"
+              exit 1
+            fi
+          done
+          tar -xzf "$RUNNER_TEMP/pack.tar.gz" -C "$GITHUB_WORKSPACE"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.14.0
+          package-manager-cache: false
+
+      - name: Prepare and verify benchmark fixtures
+        run: |
+          # Rust treats even empty values as overrides for these options.
+          # The runner sets RUST_LOG. Both verify.mjs and the timed commands unset it.
+          for flag in TURBOPACK_TRACE_SERVER TURBOPACK_TASK_STATISTICS \
+            TURBO_ENGINE_READ_ONLY TURBO_ENGINE_VERSION TURBO_ENGINE_DISABLE_VERSIONING; do
+            if printenv "$flag" >/dev/null; then
+              echo "::error::Unexpected $flag on benchmark runner"
+              exit 1
+            fi
+          done
+          node bench/pack/prepare.mjs
+          node bench/pack/verify.mjs
+
+      - uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5
+        with:
+          mode: walltime
+          cache-instruments: false
+          config: bench/pack/codspeed.yml
+          allow-empty: false
