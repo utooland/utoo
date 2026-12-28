@@ -20,7 +20,7 @@ use std::{
     str::FromStr,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, LazyLock,
     },
     time::Duration,
 };
@@ -74,6 +74,44 @@ unsafe extern "C" {
 const MAX_CACHED_BUILD_PROJECTS: usize = 2;
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 static GLOBAL_BUILD_PROJECTS: RwLock<Vec<Arc<PackProject>>> = RwLock::new(Vec::new());
+
+#[derive(Clone)]
+enum UpdateInfoTarget {
+    Idle,
+    Active(UtooTurboTasks),
+    Disposed,
+}
+
+static UPDATE_INFO_TARGET: LazyLock<(
+    tokio::sync::watch::Sender<UpdateInfoTarget>,
+    tokio::sync::watch::Receiver<UpdateInfoTarget>,
+)> = LazyLock::new(|| tokio::sync::watch::channel(UpdateInfoTarget::Idle));
+
+fn current_active_turbo_tasks() -> Option<UtooTurboTasks> {
+    if let Some(dev) = GLOBAL_DEV_PROJECT.read().as_ref() {
+        return Some(dev.turbo_tasks.clone());
+    }
+    GLOBAL_BUILD_PROJECTS
+        .read()
+        .last()
+        .map(|project| project.turbo_tasks.clone())
+}
+
+fn refresh_update_info_target() {
+    let next = match current_active_turbo_tasks() {
+        Some(turbo_tasks) => UpdateInfoTarget::Active(turbo_tasks),
+        None => UpdateInfoTarget::Idle,
+    };
+    let _ = UPDATE_INFO_TARGET.0.send(next);
+}
+
+pub(crate) fn reset_update_info_target() {
+    let _ = UPDATE_INFO_TARGET.0.send(UpdateInfoTarget::Idle);
+}
+
+fn mark_update_info_disposed() {
+    let _ = UPDATE_INFO_TARGET.0.send(UpdateInfoTarget::Disposed);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReservationKind {
@@ -189,6 +227,7 @@ pub struct RootTask {
 impl Drop for RootTask {
     fn drop(&mut self) {
         tracing::debug!("RootTask dropped, disposing subscription");
+        let _guard = runtime().enter();
         self.turbo_tasks.dispose_root_task(self.task_id);
     }
 }
@@ -443,12 +482,16 @@ async fn finish_retired_slots(
 
 fn retire_dev_slot() -> Vec<(Arc<PackProject>, OutputReservationGuard)> {
     // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS.
-    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
-    let mut dev_guard = GLOBAL_DEV_PROJECT.write();
-    let Some(project) = dev_guard.take() else {
-        return Vec::new();
+    let retired = {
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        let mut dev_guard = GLOBAL_DEV_PROJECT.write();
+        let Some(project) = dev_guard.take() else {
+            return Vec::new();
+        };
+        push_draining_reservations_locked(&mut in_flight, [project])
     };
-    push_draining_reservations_locked(&mut in_flight, [project])
+    refresh_update_info_target();
+    retired
 }
 
 fn retire_build_slots<F>(mut predicate: F) -> Vec<(Arc<PackProject>, OutputReservationGuard)>
@@ -456,22 +499,26 @@ where
     F: FnMut(&PackProject) -> bool,
 {
     // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS.
-    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
-    let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
-    let mut removed = Vec::new();
-    let mut remaining = Vec::with_capacity(build_guard.len());
-    for project in build_guard.drain(..) {
-        if predicate(&project) {
-            removed.push(project);
-        } else {
-            remaining.push(project);
+    let retired = {
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
+        let mut removed = Vec::new();
+        let mut remaining = Vec::with_capacity(build_guard.len());
+        for project in build_guard.drain(..) {
+            if predicate(&project) {
+                removed.push(project);
+            } else {
+                remaining.push(project);
+            }
         }
-    }
-    *build_guard = remaining;
-    if removed.is_empty() {
-        return Vec::new();
-    }
-    push_draining_reservations_locked(&mut in_flight, removed)
+        *build_guard = remaining;
+        if removed.is_empty() {
+            return Vec::new();
+        }
+        push_draining_reservations_locked(&mut in_flight, removed)
+    };
+    refresh_update_info_target();
+    retired
 }
 
 pub async fn stop_dev_project() -> Result<()> {
@@ -549,6 +596,7 @@ pub async fn dispose_pack_project() -> Result<()> {
         let candidates = dev_guard.take().into_iter().chain(build_guard.drain(..));
         push_draining_reservations_locked(&mut in_flight, candidates)
     };
+    mark_update_info_disposed();
 
     let mut first_err = finish_retired_slots(draining).await.err();
     if let Err(err) = await_active_shutdowns().await {
@@ -1595,17 +1643,21 @@ fn find_and_touch_matching_build_project(
     cache_dir: &Option<PathBuf>,
     cache_limits: PersistentCacheLimits,
 ) -> Option<Arc<PackProject>> {
-    let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
-    let idx = build_guard.iter().position(|existing| {
-        existing.project_root == project_root
-            && existing.config_json == config_json
-            && watch_ignored_equivalent(&existing.watch_ignored, watch_ignored)
-            && existing.persistent_caching == persistent_caching
-            && existing.cache_dir == *cache_dir
-            && existing.cache_limits == cache_limits
-    })?;
-    let matched = build_guard.remove(idx);
-    build_guard.push(matched.clone());
+    let matched = {
+        let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
+        let idx = build_guard.iter().position(|existing| {
+            existing.project_root == project_root
+                && existing.config_json == config_json
+                && watch_ignored_equivalent(&existing.watch_ignored, watch_ignored)
+                && existing.persistent_caching == persistent_caching
+                && existing.cache_dir == *cache_dir
+                && existing.cache_limits == cache_limits
+        })?;
+        let matched = build_guard.remove(idx);
+        build_guard.push(matched.clone());
+        matched
+    };
+    refresh_update_info_target();
     Some(matched)
 }
 
@@ -1637,6 +1689,7 @@ async fn init_and_store_build_project(
 
         push_draining_reservations_locked(&mut in_flight, removed)
     };
+    refresh_update_info_target();
 
     if let Err(err) = finish_retired_slots(evicted).await {
         tracing::warn!("Failed to shut down evicted build container: {:?}", err);
@@ -1979,6 +2032,7 @@ pub async fn project_entrypoints_subscribe(
         *dev_guard = Some(pack_project.clone());
         in_flight.retain(|r| r.id != dev_reservation.id);
     }
+    refresh_update_info_target();
 
     // Spawn a receiver loop on the MAIN THREAD (local) to forward messages to JS callback.
     // We cannot use runtime().spawn() here because `callback` (js_sys::Function) is !Send.
@@ -2251,76 +2305,84 @@ pub async fn project_hmr_events(
 /// The callback receives { updateType: "start" | "end", value?: { duration: number, tasks: number } }
 pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) {
     wasm_bindgen_futures::spawn_local(async move {
-        let pack_project = match GLOBAL_DEV_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .or_else(|| GLOBAL_BUILD_PROJECTS.read().last().cloned())
-        {
-            Some(p) => p,
-            None => {
-                tracing::warn!("updateInfoSubscribe: pack project not initialized");
-                return;
+        let mut target_rx = UPDATE_INFO_TARGET.0.subscribe();
+
+        let emit_message = |payload: &serde_json::Value| {
+            if let Ok(json_str) = serde_json::to_string(payload) {
+                if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
+                    let _ = callback.call1(&JsValue::NULL, &js_value);
+                }
             }
         };
 
-        let turbo_tasks = pack_project.turbo_tasks.clone();
-
         loop {
-            let still_active = GLOBAL_DEV_PROJECT
-                .read()
-                .as_ref()
-                .is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks))
-                || GLOBAL_BUILD_PROJECTS
-                    .read()
-                    .iter()
-                    .any(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks));
-            if !still_active {
-                break;
-            }
+            let turbo_tasks = {
+                let current = target_rx.borrow_and_update().clone();
+                match current {
+                    UpdateInfoTarget::Active(tt) => tt,
+                    UpdateInfoTarget::Idle => {
+                        if target_rx.changed().await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    UpdateInfoTarget::Disposed => break,
+                }
+            };
 
-            // Wait for update info
-            let turbo_tasks_clone = turbo_tasks.clone();
-            let update_info = match runtime()
-                .spawn(async move {
-                    turbo_tasks_clone
-                        .aggregated_update_info(Duration::ZERO, Duration::ZERO)
-                        .await
-                })
-                .await
-            {
-                Ok(info) => info,
+            let tt_for_start = turbo_tasks.clone();
+            let mut cancel_rx = target_rx.clone();
+            let start_wait = runtime().spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = cancel_rx.wait_for(|target| {
+                        !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_start))
+                    }) => None,
+                    info = tt_for_start.aggregated_update_info(Duration::ZERO, Duration::ZERO) => Some(info),
+                }
+            });
+
+            let update_info = match start_wait.await {
+                Ok(Some(info)) => info,
+                Ok(None) => continue,
                 Err(_) => break,
             };
 
-            // Emit start event
-            let start_json = serde_json::json!({
+            emit_message(&serde_json::json!({
                 "updateType": "start",
                 "value": null
-            });
-            if let Ok(js_value) =
-                js_sys::JSON::parse(&serde_json::to_string(&start_json).unwrap_or_default())
-            {
-                let _ = callback.call1(&JsValue::NULL, &js_value);
-            }
+            }));
 
-            // Get or wait for update info
             let update_info = match update_info {
                 Some(info) => info,
                 None => {
-                    let turbo_tasks_clone = turbo_tasks.clone();
-                    let aggregation_ms = aggregation_ms;
-                    match runtime()
-                        .spawn(async move {
-                            turbo_tasks_clone
-                                .get_or_wait_aggregated_update_info(Duration::from_millis(
-                                    aggregation_ms.into(),
-                                ))
-                                .await
-                        })
-                        .await
-                    {
-                        Ok(info) => info,
+                    let tt_for_end = turbo_tasks;
+                    let mut cancel_rx = target_rx.clone();
+                    let end_wait = runtime().spawn(async move {
+                        tokio::select! {
+                            biased;
+                            _ = cancel_rx.wait_for(|target| {
+                                !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_end))
+                            }) => None,
+                            info = tt_for_end.get_or_wait_aggregated_update_info(Duration::from_millis(
+                                aggregation_ms.into(),
+                            )) => Some(info),
+                        }
+                    });
+                    match end_wait.await {
+                        Ok(Some(info)) => info,
+                        Ok(None) => {
+                            if !matches!(*target_rx.borrow(), UpdateInfoTarget::Disposed) {
+                                emit_message(&serde_json::json!({
+                                    "updateType": "end",
+                                    "value": {
+                                        "duration": 0,
+                                        "tasks": 0
+                                    }
+                                }));
+                            }
+                            continue;
+                        }
                         Err(e) => {
                             tracing::error!("updateInfoSubscribe wait error: {:?}", e);
                             break;
@@ -2329,19 +2391,13 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
                 }
             };
 
-            // Emit end event with duration and tasks
-            let end_json = serde_json::json!({
+            emit_message(&serde_json::json!({
                 "updateType": "end",
                 "value": {
                     "duration": update_info.duration.as_millis() as u32,
                     "tasks": update_info.tasks as u32
                 }
-            });
-            if let Ok(js_value) =
-                js_sys::JSON::parse(&serde_json::to_string(&end_json).unwrap_or_default())
-            {
-                let _ = callback.call1(&JsValue::NULL, &js_value);
-            }
+            }));
         }
     });
 }
