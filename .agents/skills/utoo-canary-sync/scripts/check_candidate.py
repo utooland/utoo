@@ -30,10 +30,13 @@ def series(repo, base, head, upstream=None):
     return result
 
 
-def check_merge(repo, base, target, merge):
-    """Flag edits hidden inside a merge even though the file merged cleanly."""
+def merge_tree(repo, base, target):
+    """Return the trial tree and raw paths. Only exit 1 means a merge conflict."""
+    # Read the commits directly. Shared object stores can give merge-tree
+    # invalid commit-graph positions when it descends into next.js.
     proc = subprocess.run(
-        ["git", "--no-replace-objects", "-C", str(repo), "merge-tree", "--write-tree",
+        ["git", "--no-replace-objects", "-C", str(repo), "-c", "core.commitGraph=false",
+         "merge-tree", "--write-tree",
          "--name-only", "--no-messages", "-z", base, target],
         stdout=subprocess.PIPE,
     )
@@ -42,7 +45,13 @@ def check_merge(repo, base, target, merge):
     tree, *conflicts = proc.stdout.rstrip(b"\0").split(b"\0")
     if not tree or bool(conflicts) != bool(proc.returncode):
         raise ValueError("Unexpected merge-tree output")
-    edited = git(repo, "diff", "--name-only", "--no-renames", "-z", tree.decode(), merge)
+    return tree.decode(), conflicts
+
+
+def check_merge(repo, base, target, merge):
+    """Flag edits hidden inside a merge even though the file merged cleanly."""
+    tree, conflicts = merge_tree(repo, base, target)
+    edited = git(repo, "diff", "--name-only", "--no-renames", "-z", tree, merge)
     extra = set(edited.split(b"\0")) - {b""} - set(conflicts)
     if extra:
         raise ValueError(f"Move edits in cleanly merged files to separate commits: {sorted(extra)}")
