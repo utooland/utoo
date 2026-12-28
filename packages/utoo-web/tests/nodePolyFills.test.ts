@@ -225,6 +225,48 @@ describe("webpackLoaders/polyfills/nodePolyFills", () => {
     );
     expect(sanitizedStack).toContain("/project/tailwind.config.js:1:");
 
+    const spacedPathStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext("void __missing_spaced__;", {
+        filename: "/dir with space/tailwind.config.js",
+      }),
+    );
+    expect(spacedPathStack).toContain(
+      "/dir%20with%20space/tailwind.config.js:1:",
+    );
+
+    const tabbedPathStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext("void __missing_tabbed__;", {
+        filename: "/dir\twith\ttab/config.js",
+      }),
+    );
+    expect(tabbedPathStack).toContain("/dir%09with%09tab/config.js:1:");
+
+    const blankFilenameStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext("void __missing_blank__;", {
+        filename: "   \t  ",
+      }),
+    );
+    expect(blankFilenameStack).not.toContain("sourceURL");
+    expect(blankFilenameStack).not.toContain("%20");
+
+    const blockSuffixStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext(
+        "void __missing_block_suffix__;/*\n//# sourceURL=/fake.js*/",
+        { filename: "/project/real-block-suffix.js" },
+      ),
+    );
+    expect(blockSuffixStack).toContain("/project/real-block-suffix.js:1:");
+    expect(blockSuffixStack).not.toContain("/fake.js");
+
+    const blockNextlineStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext(
+        "void __missing_block_nextline__;/*\n//# sourceURL=/fake.js\n// close */",
+        { filename: "/project/real-block-nextline.js" },
+      ),
+    );
+    expect(blockNextlineStack).toContain("/project/real-block-nextline.js:1:");
+    expect(blockNextlineStack).not.toContain("/fake.js");
+
     const unnamedStack = captureStack(() =>
       nodePolyFills.vm.runInThisContext("void __missing_unnamed__;"),
     );
