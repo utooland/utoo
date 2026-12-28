@@ -53,7 +53,8 @@ mod wasm_entry {
             unsafe {
                 crate::pack::__wasm_call_ctors();
             }
-            wasm_bindgen_futures::spawn_local(turbo_tasks_fs::wasm_fs_offload::server(
+            wasm_bindgen_futures::spawn_local(turbo_tasks_fs::wasm_fs_offload::server_with_watcher(
+                crate::opfs_offload::OpfsOffload,
                 crate::opfs_offload::OpfsOffload,
             ))
         }

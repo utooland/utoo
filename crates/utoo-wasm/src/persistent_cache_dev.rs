@@ -45,7 +45,7 @@ impl Drop for ClearTimeoutGuard {
     }
 }
 
-async fn sleep_ms_local(ms: u32) {
+pub(crate) async fn sleep_ms_local(ms: u32) {
     let global = js_sys::global();
     let Ok(set_timeout) = js_sys::Reflect::get(&global, &JsValue::from_str("setTimeout")) else {
         return;
