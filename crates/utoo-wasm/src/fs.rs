@@ -13,7 +13,7 @@ use utoo_ruborist::service::Glob;
 use wasm_bindgen::prelude::*;
 
 use crate::errors::to_js_error;
-use crate::pm::{self, OPFS_PROJECT};
+use crate::pm;
 use crate::tokio_runtime::runtime;
 use crate::virtual_root::resolve_virtual_path;
 
@@ -116,11 +116,7 @@ impl Fs {
 
     #[wasm_bindgen]
     pub async fn read(path: &str) -> Result<js_sys::Uint8Array, JsError> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("not initialised"))?;
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         let bytes = project
             .read(real_path)
@@ -132,11 +128,7 @@ impl Fs {
 
     #[wasm_bindgen(js_name = readToString)]
     pub async fn read_to_string(path: &str) -> Result<String, JsError> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("not initialised"))?;
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         let buf = project
             .read(real_path)
@@ -175,11 +167,7 @@ impl Fs {
 
     #[wasm_bindgen(js_name = readDir)]
     pub async fn read_dir(path: &str) -> Result<Vec<DirEntry>, JsError> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("not initialised"))?;
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         let read_dir = project
             .read_dir(real_path)
@@ -274,11 +262,7 @@ impl Fs {
 
     #[wasm_bindgen(js_name = metadata)]
     pub async fn metadata(path: &str) -> Result<Metadata, JsError> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("not initialised"))?;
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         project
             .metadata(real_path)

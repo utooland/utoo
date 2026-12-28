@@ -22,9 +22,11 @@ disallowed-methods = [
   { path = "tokio_fs_ext::symlink", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
   { path = "tokio_fs_ext::current_dir", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
   { path = "tokio_fs_ext::set_current_dir", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::DirEntry::metadata", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
 ]
 disallowed-types   = [
   { path = "tokio_fs_ext::File", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
   { path = "tokio_fs_ext::OpenOptions", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
   { path = "tokio_fs_ext::DirBuilder", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::offload::FsOffloadDefault", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
 ]

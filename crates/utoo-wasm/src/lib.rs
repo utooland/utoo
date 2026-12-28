@@ -165,36 +165,141 @@ mod opfs_boundary_tests {
         "watch",
     ];
 
-    /// Strip `//` line comments and truncate at `#[cfg(test)]` so boundary checks
-    /// inspect production code without being confused by comments or unit tests.
+    /// Strip line/block comments and string/char literals, and truncate at `#[cfg(test)]`
+    /// so boundary checks inspect production code without being confused by `"src/*"`,
+    /// `"https://..."`, comments, or unit tests.
     fn production_code(source: &str) -> String {
-        let mut out = String::with_capacity(source.len());
-        let mut in_block_comment = false;
-        for line in source.lines() {
-            let trimmed = line.trim();
-            if trimmed == "#[cfg(test)]" {
-                break;
+        let truncated = source
+            .lines()
+            .take_while(|line| line.trim() != "#[cfg(test)]")
+            .collect::<Vec<_>>()
+            .join("\n");
+        let bytes = truncated.as_bytes();
+        let mut out = String::with_capacity(truncated.len());
+        let mut i = 0usize;
+        let mut block_depth = 0usize;
+
+        while i < bytes.len() {
+            if block_depth > 0 {
+                if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                    block_depth += 1;
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    block_depth -= 1;
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+                continue;
             }
-            let mut chars = line.chars().peekable();
-            while let Some(c) = chars.next() {
-                if in_block_comment {
-                    if c == '*' && chars.peek() == Some(&'/') {
-                        chars.next();
-                        in_block_comment = false;
+
+            // Line comment `// ...`
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+
+            // Block comment `/* ... */` (supports Rust nesting)
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                block_depth = 1;
+                i += 2;
+                continue;
+            }
+
+            // Raw string literal: `r"..."`, `r#"..."#`, `br#"..."#`, `cr#"..."#`
+            let raw_start = if bytes[i] == b'r' {
+                Some(i + 1)
+            } else if matches!(bytes[i], b'b' | b'c') && i + 1 < bytes.len() && bytes[i + 1] == b'r'
+            {
+                Some(i + 2)
+            } else {
+                None
+            };
+            if let Some(mut j) = raw_start {
+                let prev_is_ident =
+                    i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                if !prev_is_ident {
+                    let mut hashes = 0usize;
+                    while j < bytes.len() && bytes[j] == b'#' {
+                        hashes += 1;
+                        j += 1;
                     }
-                    continue;
+                    if j < bytes.len() && bytes[j] == b'"' {
+                        j += 1;
+                        while j < bytes.len() {
+                            if bytes[j] == b'"'
+                                && j + hashes < bytes.len()
+                                && bytes[j + 1..j + 1 + hashes].iter().all(|&b| b == b'#')
+                            {
+                                j += 1 + hashes;
+                                break;
+                            }
+                            if bytes[j] == b'\n' {
+                                out.push('\n');
+                            }
+                            j += 1;
+                        }
+                        out.push(' ');
+                        i = j;
+                        continue;
+                    }
                 }
-                if c == '/' && chars.peek() == Some(&'/') {
-                    break;
-                }
-                if c == '/' && chars.peek() == Some(&'*') {
-                    chars.next();
-                    in_block_comment = true;
-                    continue;
-                }
-                out.push(c);
             }
-            out.push('\n');
+
+            // Normal / byte string literal: `"..."` / `b"..."`
+            if bytes[i] == b'"' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2.min(bytes.len() - i);
+                        continue;
+                    }
+                    if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    }
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+                out.push(' ');
+                continue;
+            }
+
+            // Character literal (avoid treating lifetimes like `'a` as char literals)
+            if bytes[i] == b'\'' && i + 1 < bytes.len() {
+                if bytes[i + 1] == b'\\' {
+                    let mut j = i + 2;
+                    while j < bytes.len() && j < i + 12 {
+                        if bytes[j] == b'\'' {
+                            i = j + 1;
+                            out.push(' ');
+                            break;
+                        }
+                        j += 1;
+                    }
+                    if j == i + 1 {
+                        continue;
+                    }
+                } else if i + 2 < bytes.len() && bytes[i + 2] == b'\'' {
+                    i += 3;
+                    out.push(' ');
+                    continue;
+                }
+            }
+
+            // Copy one UTF-8 character verbatim
+            let ch = truncated[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
         }
         out
     }
@@ -289,7 +394,7 @@ mod opfs_boundary_tests {
                     .expect("strip prefix")
                     .to_string_lossy()
                     .replace('\\', "/");
-                if rel == "lib.rs" || ALLOWLISTED_FILES.contains(&rel.as_str()) {
+                if ALLOWLISTED_FILES.contains(&rel.as_str()) {
                     continue;
                 }
                 let source = fs::read_to_string(&path).expect("read rs file");
@@ -318,6 +423,15 @@ mod opfs_boundary_tests {
                 "clippy.toml is missing disallowed entry {expected}"
             );
         }
+        for extra in [
+            "\"tokio_fs_ext::DirEntry::metadata\"",
+            "\"tokio_fs_ext::offload::FsOffloadDefault\"",
+        ] {
+            assert!(
+                clippy_toml.contains(extra),
+                "clippy.toml is missing disallowed entry {extra}"
+            );
+        }
     }
 
     #[test]
@@ -336,5 +450,16 @@ mod opfs_boundary_tests {
 
         let commented = "// tokio_fs_ext::write(\"a\", b\"\")\n#[cfg(test)]\nmod t { fn x() { tokio_fs_ext::read(\"a\"); } }";
         assert!(find_violations(commented).is_empty());
+
+        let strings_and_glob = r##"
+            fn f<'a>() {
+                let g = "src/*";
+                let u = "https://example.com";
+                let msg = "tokio_fs_ext::read(\"ignored\")";
+                let raw = r#"/* tokio_fs_ext::write("ignored") */"#;
+                tokio_fs_ext::read("real");
+            }
+        "##;
+        assert_eq!(find_violations(strings_and_glob).len(), 1);
     }
 }

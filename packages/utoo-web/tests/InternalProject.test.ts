@@ -209,21 +209,26 @@ describe("DevTaskTracker lifecycle", () => {
 describe("InternalEndpoint.install", () => {
   it("forwards maxConcurrentDownloads and omit options to wasm Project.install", async () => {
     installSpy.mockClear();
+    const prevWasmInit = internalEndpoint.wasmInit;
     internalEndpoint.wasmInit = Promise.resolve({} as never);
 
-    await internalEndpoint.install("{}", {
-      maxConcurrentDownloads: 6,
-      omit: ["dev"],
-    });
-    expect(installSpy).toHaveBeenCalledWith("{}", 6, ["dev"]);
+    try {
+      await internalEndpoint.install("{}", {
+        maxConcurrentDownloads: 6,
+        omit: ["dev"],
+      });
+      expect(installSpy).toHaveBeenCalledWith("{}", 6, ["dev"]);
 
-    await internalEndpoint.install("{}", { omit: ["dev", "optional"] });
-    expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, [
-      "dev",
-      "optional",
-    ]);
+      await internalEndpoint.install("{}", { omit: ["dev", "optional"] });
+      expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, [
+        "dev",
+        "optional",
+      ]);
 
-    await internalEndpoint.install("{}");
-    expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, undefined);
+      await internalEndpoint.install("{}");
+      expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, undefined);
+    } finally {
+      internalEndpoint.wasmInit = prevWasmInit;
+    }
   });
 });

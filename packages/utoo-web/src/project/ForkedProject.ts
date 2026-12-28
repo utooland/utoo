@@ -30,6 +30,7 @@ export class ForkedProject implements ProjectEndpoint {
   public async install(packageLock: string, options?: InstallOptions) {
     return await this.endpoint.install(packageLock, {
       maxConcurrentDownloads: options?.maxConcurrentDownloads,
+      omit: options?.omit,
     });
   }
 

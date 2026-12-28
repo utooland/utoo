@@ -489,6 +489,7 @@ export async function startLocalPmTestServer(
   const pathToKey = new Map<string, string>();
   const counts = new Map<string, number>();
   const redirectTargetCounts = new Map<string, number>();
+  let monotonicTotalRequests = 0;
   const stalledSockets = new Set<NonNullable<http.IncomingMessage["socket"]>>();
 
   const wrongIntegrityPayload = createTgzBuffer([
@@ -570,6 +571,7 @@ export async function startLocalPmTestServer(
       }
       const nextCount = (counts.get(key) || 0) + 1;
       counts.set(key, nextCount);
+      monotonicTotalRequests += 1;
       const entry = packages.get(key)!;
       const mode = entry.mode;
 
@@ -685,9 +687,7 @@ export async function startLocalPmTestServer(
       return redirectTargetCounts.get(key) || 0;
     },
     getTotalRequests() {
-      let total = 0;
-      for (const value of counts.values()) total += value;
-      return total;
+      return monotonicTotalRequests;
     },
     resetCounts() {
       for (const key of counts.keys()) counts.set(key, 0);

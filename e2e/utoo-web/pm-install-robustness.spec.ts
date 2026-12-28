@@ -139,6 +139,7 @@ async function withTimedBrowser<T>(
     const tClose = Date.now();
     await context.close();
     timings.closeMs += Date.now() - tClose;
+    expect(pageErrors).toEqual([]);
   }
 }
 
@@ -1619,6 +1620,30 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
             expect(r2.ok).toBe(true);
             const stores = await walkOpfsStores(p1);
             expect(stores.filter((f) => f.path.includes(".tmp"))).toHaveLength(0);
+            const [tab1File, tab2File] = await Promise.all([
+              p1.evaluate(async () => {
+                const proj = (
+                  window as unknown as {
+                    __pmProject: {
+                      readFile: (p: string, e: string) => Promise<string>;
+                    };
+                  }
+                ).__pmProject;
+                return await proj.readFile("node_modules/ct-0/mod-0.js", "utf8");
+              }),
+              p2.evaluate(async () => {
+                const proj = (
+                  window as unknown as {
+                    __pmProject: {
+                      readFile: (p: string, e: string) => Promise<string>;
+                    };
+                  }
+                ).__pmProject;
+                return await proj.readFile("node_modules/ct-0/mod-0.js", "utf8");
+              }),
+            ]);
+            expect(tab1File.length).toBeGreaterThan(0);
+            expect(tab2File).toBe(tab1File);
             await disposeProject(p1, timings);
             await disposeProject(p2, timings);
           });

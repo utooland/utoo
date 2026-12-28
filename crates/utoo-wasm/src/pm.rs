@@ -120,11 +120,7 @@ pub async fn install(
         omit: omit_types,
     };
 
-    let project = OPFS_PROJECT
-        .read()
-        .as_ref()
-        .cloned()
-        .ok_or_else(|| anyhow!("OpfsProject not initialised"))?;
+    let project = project().map_err(|e| anyhow!("{}", e))?;
 
     project
         .install(&lock, &opts)
