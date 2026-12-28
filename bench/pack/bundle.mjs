@@ -78,6 +78,7 @@ try {
       "cases.mjs",
       "prepare.mjs",
       "verify.mjs",
+      "summary.mjs",
       "codspeed.yml",
     ]) {
       copy(`bench/pack/${file}`);
