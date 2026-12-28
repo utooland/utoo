@@ -97,7 +97,7 @@ pub async fn deps(
         .map_err(|e| anyhow!("Failed to serialize package lock: {}", e))
 }
 
-/// Install dependencies from `package-lock.json` into immutable `.pack` V3 archives.
+/// Install dependencies from `package-lock.json` into immutable `.pack` archives.
 pub async fn install(
     package_lock_json: &str,
     max_concurrent_downloads: Option<usize>,
