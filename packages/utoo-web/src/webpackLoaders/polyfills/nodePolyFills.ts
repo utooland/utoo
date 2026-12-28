@@ -100,6 +100,16 @@ function getVmPolyfill() {
   const baseVm = require("vm");
   const BaseScript = baseVm.Script;
 
+  const runInThisContext = (code: string, options?: unknown) =>
+    baseVm.runInThisContext(withVmSourceUrl(code, options), options);
+  const runInContext = (code: string, context: unknown, options?: unknown) =>
+    baseVm.runInContext(withVmSourceUrl(code, options), context, options);
+  const runInNewContext = (
+    code: string,
+    context?: unknown,
+    options?: unknown,
+  ) => baseVm.runInNewContext(withVmSourceUrl(code, options), context, options);
+
   function ScriptWithSourceUrl(this: any, code: string, options?: unknown) {
     const instrumented = withVmSourceUrl(code, options);
     if (!(this instanceof ScriptWithSourceUrl)) {
@@ -108,6 +118,12 @@ function getVmPolyfill() {
     return new BaseScript(instrumented, options);
   }
   ScriptWithSourceUrl.prototype = BaseScript.prototype;
+  Object.setPrototypeOf(ScriptWithSourceUrl, BaseScript);
+  Object.assign(ScriptWithSourceUrl, {
+    runInThisContext,
+    runInContext,
+    runInNewContext,
+  });
 
   cachedVmPolyfill = {
     ...baseVm,
@@ -115,23 +131,9 @@ function getVmPolyfill() {
     createScript(code: string, options?: unknown) {
       return new BaseScript(withVmSourceUrl(code, options), options);
     },
-    runInThisContext(code: string, options?: unknown) {
-      return baseVm.runInThisContext(withVmSourceUrl(code, options), options);
-    },
-    runInContext(code: string, context: unknown, options?: unknown) {
-      return baseVm.runInContext(
-        withVmSourceUrl(code, options),
-        context,
-        options,
-      );
-    },
-    runInNewContext(code: string, context?: unknown, options?: unknown) {
-      return baseVm.runInNewContext(
-        withVmSourceUrl(code, options),
-        context,
-        options,
-      );
-    },
+    runInThisContext,
+    runInContext,
+    runInNewContext,
   };
   return cachedVmPolyfill;
 }

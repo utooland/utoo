@@ -38,13 +38,23 @@ vi.spyOn(
     BaseScript.prototype.runInThisContext = function (this: { code: string }) {
       return (0, eval)(this.code);
     };
+    const createContext = (ctx: Record<string, unknown> = {}) => ({ ...ctx });
+    const runInThisContext = (code: string) => (0, eval)(code);
+    const runInContext = (code: string) => (0, eval)(code);
+    const runInNewContext = (code: string) => (0, eval)(code);
+    Object.assign(BaseScript, {
+      createContext,
+      runInThisContext,
+      runInContext,
+      runInNewContext,
+    });
     return {
       Script: BaseScript,
       createScript: (code: string) => new (BaseScript as any)(code),
-      runInThisContext: (code: string) => (0, eval)(code),
-      runInContext: (code: string) => (0, eval)(code),
-      runInNewContext: (code: string) => (0, eval)(code),
-      createContext: (ctx: Record<string, unknown> = {}) => ({ ...ctx }),
+      runInThisContext,
+      runInContext,
+      runInNewContext,
+      createContext,
       isContext: () => false,
     };
   }
@@ -149,6 +159,17 @@ describe("webpackLoaders/polyfills/nodePolyFills", () => {
         .runInThisContext(),
     );
     expect(createScriptStack.split("\n")[1]).toContain(`${filename}:1:`);
+
+    expect(nodePolyFills.vm.Script.createContext({ ok: true })).toEqual({
+      ok: true,
+    });
+    const staticScriptStack = captureStack(() =>
+      nodePolyFills.vm.Script.runInThisContext(
+        "void __missing_static_script__;",
+        { filename },
+      ),
+    );
+    expect(staticScriptStack.split("\n")[1]).toContain(`${filename}:1:`);
   });
 
   it("keeps existing sourceURL, sanitizes newlines, and leaves unnamed vm code anonymous", () => {
