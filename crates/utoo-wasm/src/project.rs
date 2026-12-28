@@ -82,13 +82,15 @@ impl Project {
             .map_err(|e| format!("{:#?}", e))
     }
 
-    /// Install dependencies - downloads tgz files only, extracts on-demand when files are read
+    /// Install dependencies from `package-lock.json` into immutable `.pack` V3 archives.
     #[wasm_bindgen]
     pub async fn install(
         package_lock: String,
         max_concurrent_downloads: Option<usize>,
+        omit: Option<Vec<String>>,
     ) -> Result<(), JsError> {
-        match operations::run_local(pm::install(&package_lock, max_concurrent_downloads)).await {
+        match operations::run_local(pm::install(&package_lock, max_concurrent_downloads, omit)).await
+        {
             Ok(result) => result.map_err(to_js_error),
             Err(_) => Err(JsError::new("AbortError: install was disposed")),
         }
