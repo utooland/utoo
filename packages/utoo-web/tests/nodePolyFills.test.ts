@@ -1,7 +1,8 @@
 import fs from "node:fs";
-import Module from "node:module";
+import Module, { createRequire } from "node:module";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import stdLibBrowser from "node-stdlib-browser";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   (globalThis as Record<string, unknown>).self = globalThis;
@@ -15,53 +16,25 @@ vi.mock("../src/webpackLoaders/polyfills/workerThreadsPolyfill", () => ({
   workerData: { cwd: "/project", threadId: 1 },
 }));
 
-// Mirror vm-browserify behavior for CJS require("vm"): options/filename are
-// ignored and code runs via eval(), so stack fidelity depends on //# sourceURL=.
-const originalModuleLoad = (
-  Module as unknown as {
-    _load: (request: string, parent: unknown, isMain: boolean) => unknown;
-  }
-)._load;
-vi.spyOn(
-  Module as unknown as {
-    _load: (request: string, parent: unknown, isMain: boolean) => unknown;
-  },
-  "_load",
-).mockImplementation((request: string, parent: unknown, isMain: boolean) => {
-  if (request === "vm") {
-    function BaseScript(this: { code: string }, code: string) {
-      if (!(this instanceof BaseScript)) {
-        return new (BaseScript as any)(code);
-      }
-      this.code = code;
-    }
-    BaseScript.prototype.runInThisContext = function (this: { code: string }) {
-      return (0, eval)(this.code);
-    };
-    const createContext = (ctx: Record<string, unknown> = {}) => ({ ...ctx });
-    const runInThisContext = (code: string) => (0, eval)(code);
-    const runInContext = (code: string) => (0, eval)(code);
-    const runInNewContext = (code: string) => (0, eval)(code);
-    Object.assign(BaseScript, {
-      createContext,
-      runInThisContext,
-      runInContext,
-      runInNewContext,
-    });
-    return {
-      Script: BaseScript,
-      createScript: (code: string) => new (BaseScript as any)(code),
-      runInThisContext,
-      runInContext,
-      runInNewContext,
-      createContext,
-      isContext: () => false,
-    };
-  }
-  return originalModuleLoad(request, parent, isMain);
-});
-
 import nodePolyFills from "../src/webpackLoaders/polyfills/nodePolyFills";
+
+// Use the same implementation that cli/umd.js aliases into the loader worker.
+// Only intercept the first lazy require("vm"), then restore Node's module loader.
+beforeAll(() => {
+  const browserVm = createRequire(import.meta.url)(stdLibBrowser.vm);
+  const loader = Module as unknown as {
+    _load: (id: string, parent: unknown, isMain: boolean) => unknown;
+  };
+  const load = loader._load;
+  const spy = vi.spyOn(loader, "_load").mockImplementation((id, parent, isMain) =>
+    id === "vm" ? browserVm : load(id, parent, isMain),
+  );
+  try {
+    void nodePolyFills.vm;
+  } finally {
+    spy.mockRestore();
+  }
+});
 
 afterEach(() => {
   delete (globalThis as Record<string, unknown>).createRequire;
@@ -112,6 +85,65 @@ describe("webpackLoaders/polyfills/nodePolyFills", () => {
       "utf8",
     );
     expect(umdSource).toContain("Buffer: [stdLibBrowser.buffer, 'Buffer']");
+  });
+
+  it("preserves Script subclasses with and without a filename", () => {
+    const { Script } = nodePolyFills.vm;
+    class Derived extends Script {
+      constructor(code: string, options?: { filename: string }) {
+        super(code, options);
+      }
+
+      run() {
+        return this.runInThisContext();
+      }
+    }
+
+    for (const options of [undefined, { filename: "/project/derived.js" }]) {
+      const script = new Derived("21 * 2", options);
+      expect(script).toBeInstanceOf(Derived);
+      expect(script).toBeInstanceOf(Script);
+      expect(script.run()).toBe(42);
+    }
+  });
+
+  it("retains the public constructor and reads filename once when called without new", () => {
+    const { Script, createScript } = nodePolyFills.vm;
+    const filename = vi.fn(() => "/project/config.js");
+    const options = {
+      get filename() {
+        return filename();
+      },
+    };
+    const script = Script("new Error().stack", options);
+    expect(filename).toHaveBeenCalledTimes(1);
+    expect(script.runInThisContext()).toContain("/project/config.js:1:");
+    expect(script.constructor).toBe(Script);
+    expect(createScript("42").constructor).toBe(Script);
+  });
+
+  it("keeps a config's own sourceURL inside the Module.wrap used by jiti", () => {
+    const wrapped = nodePolyFills.module.wrap(
+      "return new Error().stack;\n//# sourceURL=/original/config.ts",
+    );
+    const run = nodePolyFills.vm.runInThisContext(wrapped, {
+      filename: "/project/tailwind.config.js",
+    });
+    expect(run().split("\n")[1]).toContain("/original/config.ts:1:");
+  });
+
+  it.each([
+    ["\r//# sourceURL=/original.js", "/original.js"],
+    ["\n//@ sourceURL=/original.js\n// close */", "/original.js"],
+    ["\n//#  sourceURL=/invalid.js", "/fallback.js"],
+    ["\n//# sourceURL= /original.js \t", "/original.js"],
+    ["\n//# sourceURL=/original.js\n//# sourceURL=", "/fallback.js"],
+  ])("resolves sourceURL in %j like V8", (suffix, expected) => {
+    const stack = nodePolyFills.vm.runInThisContext(
+      "new Error().stack;" + suffix,
+      "/fallback.js",
+    );
+    expect(stack.split("\n")[1]).toContain(expected + ":1:");
   });
 
   it("preserves vm filename in stack traces without altering line 1", () => {

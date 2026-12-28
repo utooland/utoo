@@ -1,4 +1,6 @@
-const SOURCE_URL_DIRECTIVE_RE = /^[ \t]*\/\/[#@][ \t]+sourceURL=\S+[ \t]*$/u;
+import jsTokens from "js-tokens";
+
+const SOURCE_URL_PREFIX = /^\/\/[#@]\ssourceURL=/u;
 
 const sanitizeSourceUrl = (filename: string): string => {
   const withoutLineBreaks = filename.replace(/[\r\n\u2028\u2029]+/gu, "");
@@ -8,29 +10,24 @@ const sanitizeSourceUrl = (filename: string): string => {
   return withoutLineBreaks.replace(/\s/gu, (ch) => encodeURIComponent(ch));
 };
 
-const hasTrailingSourceUrlDirective = (code: string): boolean => {
-  const lines = code.split(/\r?\n|\u2028|\u2029/u);
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i];
-    if (!line.trim()) {
-      continue;
+const hasSourceUrlDirective = (code: string): boolean => {
+  if (!code.includes("sourceURL=")) return false;
+
+  // Directives may follow code or precede the closing line of Module.wrap().
+  // V8 uses the last matching line comment, even if its value clears the URL.
+  let hasUrl = false;
+  for (const { type, value } of jsTokens(code)) {
+    if (type !== "SingleLineComment") continue;
+    const prefix = SOURCE_URL_PREFIX.exec(value);
+    if (prefix) {
+      hasUrl = /^\S+$/u.test(value.slice(prefix[0].length).trim());
     }
-    if (line.includes("*/")) {
-      return false;
-    }
-    if (SOURCE_URL_DIRECTIVE_RE.test(line)) {
-      return true;
-    }
-    if (/^[ \t]*\/\//u.test(line)) {
-      continue;
-    }
-    return false;
   }
-  return false;
+  return hasUrl;
 };
 
 export const appendSourceUrl = (code: string, filename: string): string => {
-  if (!filename || hasTrailingSourceUrlDirective(code)) {
+  if (!filename || hasSourceUrlDirective(code)) {
     return code;
   }
   const safeId = sanitizeSourceUrl(filename);
