@@ -367,6 +367,31 @@ pub(crate) fn startup_state_label(state: &StartupCacheState) -> &'static str {
     }
 }
 
+pub(crate) fn resolve_open_cache_state(
+    startup_state: &StartupCacheState,
+    ignore_persistent_cache: bool,
+    hydrate_failed: bool,
+) -> (&'static str, Option<String>) {
+    if hydrate_failed {
+        return ("hydrate-failed", None);
+    }
+    if ignore_persistent_cache
+        && matches!(
+            startup_state,
+            StartupCacheState::Invalidated {
+                reason_code: Some(code),
+            } if code == invalidation_reasons::USER_REQUEST
+        )
+    {
+        return ("ignored", None);
+    }
+    match startup_state {
+        StartupCacheState::NoCache => ("no-cache", None),
+        StartupCacheState::Cached => ("cached", None),
+        StartupCacheState::Invalidated { reason_code } => ("invalidated", reason_code.clone()),
+    }
+}
+
 /// Serde adapter storing `u64` checksums as fixed-width 16-char lowercase hex strings so JS tools
 /// never lose precision past `Number.MAX_SAFE_INTEGER`, while still accepting legacy JSON integers.
 pub(crate) mod hex_u64 {
@@ -607,5 +632,55 @@ mod tests {
 
         let legacy: Wrapper = serde_json::from_str(r#"{"checksum":123456}"#).unwrap();
         assert_eq!(legacy.checksum, 123456);
+    }
+
+    #[test]
+    fn resolve_open_cache_state_covers_all_five_states() {
+        assert_eq!(
+            resolve_open_cache_state(&StartupCacheState::Cached, false, false),
+            ("cached", None)
+        );
+        assert_eq!(
+            resolve_open_cache_state(&StartupCacheState::NoCache, false, false),
+            ("no-cache", None)
+        );
+        assert_eq!(
+            resolve_open_cache_state(
+                &StartupCacheState::Invalidated {
+                    reason_code: Some(invalidation_reasons::USER_REQUEST.to_string()),
+                },
+                true,
+                false,
+            ),
+            ("ignored", None)
+        );
+        assert_eq!(
+            resolve_open_cache_state(
+                &StartupCacheState::Invalidated {
+                    reason_code: Some(invalidation_reasons::USER_REQUEST.to_string()),
+                },
+                false,
+                false,
+            ),
+            (
+                "invalidated",
+                Some(invalidation_reasons::USER_REQUEST.to_string()),
+            )
+        );
+        assert_eq!(
+            resolve_open_cache_state(
+                &StartupCacheState::Invalidated {
+                    reason_code: Some(invalidation_reasons::PANIC.to_string()),
+                },
+                true,
+                false,
+            ),
+            ("invalidated", Some(invalidation_reasons::PANIC.to_string()))
+        );
+        assert_eq!(
+            resolve_open_cache_state(&StartupCacheState::Cached, false, true),
+            ("hydrate-failed", None)
+        );
+        assert_eq!(startup_state_label(&StartupCacheState::NoCache), "no_cache");
     }
 }
