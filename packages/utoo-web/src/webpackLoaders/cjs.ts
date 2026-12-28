@@ -1,6 +1,7 @@
 import "systemjs/dist/system.js";
 
 import nodePolyFills, { nodeModulePaths } from "./polyfills/nodePolyFills";
+import { appendSourceUrl } from "./sourceUrl";
 
 const fs = nodePolyFills.fs;
 const path = nodePolyFills.path;
@@ -284,14 +285,6 @@ const createRequire = (
 
 const stripShebang = (code: string): string =>
   code.startsWith("#!") ? code.replace(/^#![^\r\n]*/, "") : code;
-
-const appendSourceUrl = (code: string, moduleId: string): string => {
-  if (/\/\/[#@]\s*sourceURL\s*=/u.test(code)) {
-    return code;
-  }
-  const safeId = moduleId.replace(/[\r\n]+/g, "");
-  return `${code}\n//# sourceURL=${safeId}`;
-};
 
 const executeModule = (
   moduleId: string,

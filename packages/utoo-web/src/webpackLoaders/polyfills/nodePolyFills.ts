@@ -1,3 +1,4 @@
+import { appendSourceUrl } from "../sourceUrl";
 import * as fs from "./fsPolyfill";
 import * as workerThreads from "./workerThreadsPolyfill";
 
@@ -68,6 +69,71 @@ class Module {
   loaded = false;
 
   constructor(public id: string) {}
+}
+
+function resolveVmFilename(options?: unknown): string | undefined {
+  if (typeof options === "string") {
+    return options;
+  }
+  if (options && typeof options === "object") {
+    const { filename } = options as { filename?: unknown };
+    if (typeof filename === "string") {
+      return filename;
+    }
+  }
+  return undefined;
+}
+
+function withVmSourceUrl(code: string, options?: unknown): string {
+  const filename = resolveVmFilename(options);
+  return filename ? appendSourceUrl(code, filename) : code;
+}
+
+let cachedVmPolyfill: Record<string, any> | null = null;
+
+// vm-browserify ignores the options.filename argument and omits //# sourceURL=,
+// which turns jiti/config eval stack frames into anonymous blob URLs in workers.
+function getVmPolyfill() {
+  if (cachedVmPolyfill) {
+    return cachedVmPolyfill;
+  }
+  const baseVm = require("vm");
+  const BaseScript = baseVm.Script;
+
+  function ScriptWithSourceUrl(this: any, code: string, options?: unknown) {
+    const instrumented = withVmSourceUrl(code, options);
+    if (!(this instanceof ScriptWithSourceUrl)) {
+      return new (ScriptWithSourceUrl as any)(code, options);
+    }
+    return new BaseScript(instrumented, options);
+  }
+  ScriptWithSourceUrl.prototype = BaseScript.prototype;
+
+  cachedVmPolyfill = {
+    ...baseVm,
+    Script: ScriptWithSourceUrl,
+    createScript(code: string, options?: unknown) {
+      return new BaseScript(withVmSourceUrl(code, options), options);
+    },
+    runInThisContext(code: string, options?: unknown) {
+      return baseVm.runInThisContext(withVmSourceUrl(code, options), options);
+    },
+    runInContext(code: string, context: unknown, options?: unknown) {
+      return baseVm.runInContext(
+        withVmSourceUrl(code, options),
+        context,
+        options,
+      );
+    },
+    runInNewContext(code: string, context?: unknown, options?: unknown) {
+      return baseVm.runInNewContext(
+        withVmSourceUrl(code, options),
+        context,
+        options,
+      );
+    },
+  };
+  return cachedVmPolyfill;
 }
 
 // Registry for loader require() calls, covering both bare and node: names.
@@ -303,10 +369,10 @@ const nodePolyFills = {
   },
 
   get vm() {
-    return require("vm");
+    return getVmPolyfill();
   },
   get "node:vm"() {
-    return require("vm");
+    return getVmPolyfill();
   },
 
   get zlib() {
