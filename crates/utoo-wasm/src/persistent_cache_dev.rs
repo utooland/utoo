@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use pack_api::turbo_tasks::UtooTurboTasks;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::prelude::{wasm_bindgen, Closure, JsValue};
 
 use crate::persistent_cache::{PersistentCacheLimits, PersistentCacheStore};
 
@@ -24,48 +24,45 @@ pub(crate) struct DevPersistHandle {
     done_rx: tokio::sync::watch::Receiver<bool>,
 }
 
-struct ClearTimeoutGuard {
-    global: js_sys::Object,
-    timer_id: JsValue,
-    active: bool,
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = setTimeout)]
+    fn set_timeout(callback: &Closure<dyn FnMut()>, ms: u32) -> Result<i32, JsValue>;
+
+    #[wasm_bindgen(js_name = clearTimeout)]
+    fn clear_timeout(id: i32);
 }
 
-impl Drop for ClearTimeoutGuard {
+struct LocalTimeout {
+    id: i32,
+    _callback: Closure<dyn FnMut()>,
+}
+
+impl Drop for LocalTimeout {
     fn drop(&mut self) {
-        if !self.active || self.timer_id.is_undefined() || self.timer_id.is_null() {
-            return;
-        }
-        if let Ok(clear_timeout) =
-            js_sys::Reflect::get(&self.global, &JsValue::from_str("clearTimeout"))
-        {
-            if let Some(clear_timeout) = clear_timeout.dyn_ref::<js_sys::Function>() {
-                let _ = clear_timeout.call1(&self.global, &self.timer_id);
-            }
-        }
+        // Unregister the timer before wasm-bindgen releases its callback.
+        clear_timeout(self.id);
     }
 }
 
 pub(crate) async fn sleep_ms_local(ms: u32) {
-    let global = js_sys::global();
-    let Ok(set_timeout) = js_sys::Reflect::get(&global, &JsValue::from_str("setTimeout")) else {
-        return;
-    };
-    let Some(set_timeout) = set_timeout.dyn_ref::<js_sys::Function>() else {
-        return;
-    };
-    let mut timer_id = JsValue::UNDEFINED;
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        if let Ok(id) = set_timeout.call2(&global, &resolve, &JsValue::from_f64(ms as f64)) {
-            timer_id = id;
+    // Clearing a timer leaves a Promise-backed JsFuture pending forever, retaining
+    // both of its callbacks. Keep the callback owned by this cancellable sleep.
+    let fired = Rc::new(tokio::sync::Notify::new());
+    let signal = Rc::clone(&fired);
+    let callback = Closure::once(move || signal.notify_one());
+    let id = match set_timeout(&callback, ms) {
+        Ok(id) => id,
+        Err(err) => {
+            tracing::warn!("Failed to schedule worker timeout: {err:?}");
+            return;
         }
-    });
-    let mut guard = ClearTimeoutGuard {
-        global,
-        timer_id,
-        active: true,
     };
-    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
-    guard.active = false;
+    let _timer = LocalTimeout {
+        id,
+        _callback: callback,
+    };
+    fired.notified().await;
 }
 
 impl DevPersistHandle {

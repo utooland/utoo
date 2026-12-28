@@ -183,7 +183,11 @@ const makeHeavyModule = (seed: number, count = 40) => {
   return lines.join("\n");
 };
 
-const bootMinimalProject = async (page: Page, cwd: string) => {
+const bootMinimalProject = async (
+  page: Page,
+  cwd: string,
+  workerHook = "",
+) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => {
     pageErrors.push(err.message);
@@ -195,7 +199,7 @@ const bootMinimalProject = async (page: Page, cwd: string) => {
     }
   });
 
-  await page.addInitScript(() => {
+  await page.addInitScript((workerHook) => {
     const origCreateObjectURL = URL.createObjectURL.bind(URL);
     (window as unknown as Record<string, unknown>).__fsoStats = {
       created: 0,
@@ -219,6 +223,7 @@ const bootMinimalProject = async (page: Page, cwd: string) => {
       if (m === "callback") stats.callbacks += 1;
     };
     const hook = `
+      ${workerHook}
       ;(() => {
         if (typeof FileSystemObserver === "function" && !self.__fsoHooked) {
           self.__fsoHooked = true;
@@ -253,7 +258,7 @@ const bootMinimalProject = async (page: Page, cwd: string) => {
       }
       return origCreateObjectURL(obj);
     }) as typeof URL.createObjectURL;
-  });
+  }, workerHook);
 
   await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}`);
   await page.waitForFunction(
@@ -761,6 +766,97 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
         `${label} non-zero end`,
       ).toBe(true);
     }
+  });
+
+  test("releases cancelled aggregation callbacks during rapid edits and close", async ({
+    page,
+  }) => {
+    const workerReady = page.waitForEvent("worker");
+    const workerHook = `
+      for (const name of ["instantiate", "instantiateStreaming"]) {
+        const instantiate = WebAssembly[name];
+        if (!instantiate) continue;
+        WebAssembly[name] = async function (...args) {
+          const result = await instantiate.apply(WebAssembly, args);
+          self.__externrefs = (result.instance || result).exports.__wbindgen_externrefs;
+          return result;
+        };
+      }
+    `;
+    const pageErrors = await bootMinimalProject(page, "/dev-timer-cleanup", workerHook);
+    const worker = await workerReady;
+    // Table capacity grows in chunks, so count live function references.
+    const liveCallbacks = () =>
+      worker.evaluate(() => {
+        const table = (self as any).__externrefs as WebAssembly.Table;
+        let count = 0;
+        for (let i = 0; i < table.length; i++) {
+          if (typeof table.get(i) === "function") count++;
+        }
+        return count;
+      });
+
+    const controller = await page.evaluateHandle(async () => {
+      const project = (window as any).project;
+      const write = (value: number) =>
+        project.writeFile("src/index.ts", `console.log(${value});\n`);
+      await write(0);
+      let builds = 0;
+      let completed = 0;
+      const aggregated: string[] = [];
+      // The immediate subscriber lets each edit finish before we restart the
+      // long aggregation window. close() should flush that window just once.
+      project.updateInfoSubscribe(0, (event: any) => {
+        if (event.updateType === "end" && event.value?.tasks > 0) completed++;
+      });
+      project.updateInfoSubscribe(60_000, (event: any) => {
+        aggregated.push(event.updateType);
+      });
+      const session = await project.dev({
+        config: {
+          entry: [{ import: "./src/index.ts" }],
+          output: { path: "dist" },
+        },
+        onUpdate: () => {
+          builds++;
+        },
+      });
+      const waitForBuild = async (prevBuilds: number, prevEnds: number) => {
+        const deadline = performance.now() + 10_000;
+        while (builds === prevBuilds || completed === prevEnds) {
+          if (performance.now() > deadline) {
+            throw new Error(`Missing build or update after ${prevBuilds} builds`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+      await waitForBuild(0, 0);
+      return {
+        async edit(value: number) {
+          const prevBuilds = builds;
+          const prevEnds = completed;
+          await write(value);
+          await waitForBuild(prevBuilds, prevEnds);
+        },
+        close: () => session.close(),
+        aggregated,
+      };
+    });
+
+    await controller.evaluate((c) => c.edit(1));
+    const baseline = await liveCallbacks();
+    await controller.evaluate(async (c) => {
+      for (let i = 2; i <= 13; i++) await c.edit(i);
+      await c.close();
+    });
+    await expect
+      .poll(() => controller.evaluate((c) => c.aggregated), { timeout: 5_000 })
+      .toEqual(["start", "end"]);
+    // Cancelled timers used to retain two callbacks per edit in the live worker.
+    await expect
+      .poll(liveCallbacks, { timeout: 5_000 })
+      .toBeLessThanOrEqual(baseline);
+    expect(pageErrors).toEqual([]);
   });
 
   test("completes DevSession.close() without hanging when closed mid-fanout with active async loaders", async ({
