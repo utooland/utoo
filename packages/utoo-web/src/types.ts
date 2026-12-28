@@ -96,8 +96,45 @@ export class Dirent {
   }
 }
 
+export type PersistentCacheState =
+  | "cached"
+  | "no-cache"
+  | "ignored"
+  | "invalidated"
+  | "hydrate-failed";
+
+export type PersistentCacheSaveStatus =
+  | "written"
+  | "skipped"
+  | "budget-exceeded"
+  | "invalidated"
+  | "io-circuit-open"
+  | "pending-async"
+  | "failed";
+
+export interface PersistentCacheStats {
+  enabled: boolean;
+  hit: boolean;
+  state: PersistentCacheState;
+  slot?: string;
+  generation?: number;
+  readDecodeMs?: number;
+  hydrateMs?: number;
+  compileMs?: number;
+  loadedRawBytes?: number;
+  loadedCompressedBytes?: number;
+  invalidationReason?: string;
+  saveStatus?: PersistentCacheSaveStatus;
+  snapshotMs?: number;
+  compressMs?: number;
+  writeMs?: number;
+  savedRawBytes?: number;
+  savedCompressedBytes?: number;
+}
+
 export interface BuildOutput {
   issues: Issue[];
+  persistentCacheStats?: PersistentCacheStats;
 }
 
 export interface PackFile {
