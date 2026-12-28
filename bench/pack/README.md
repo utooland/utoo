@@ -47,7 +47,7 @@ The repository Actions variable `PACK_CODSPEED_MODE` controls both jobs.
    `off` and cancel any active CodSpeed jobs. Trace collection stays available.
 
 Estimate usage from the entire dedicated job, including setup and extraction.
-At $0.064 per minute, 118 jobs averaging four minutes use about $30.21 in
+At $0.064 per minute, 200 jobs billed for two minutes each use $25.60 in
 credits. The five-minute job timeout limits individual runs. It does not cap
 monthly usage or guarantee a free plan. Check Billing after the first runs.
 No paid plan or open-source grant is assumed.
@@ -69,6 +69,19 @@ dependency tracking. They do not model a first build with caching enabled.
 The warm case keeps its own database across processes in a single job.
 No Pack cache crosses revisions.
 
+Each case warms up for one second and runs ten measured builds. The
+`measure` job has a five-minute timeout across all four cases. Check the
+first ten-round run against other ten-round runs when interpreting Best,
+since more samples give the minimum more chances to improve.
+
+Open the GitHub Actions run summary for the median, mean, best time and
+relative standard deviation of each case. The summary reads the same
+walltime JSON that CodSpeed generates, without rerunning the CLI builds.
+It follows the CodSpeed CLI convention of dividing the sample standard
+deviation by the best time. A `review` note at 10% or higher flags variation
+within a run. It has no effect on the CodSpeed check and triggers no reruns.
+If the local report is unavailable, the job warns and preserves the upload.
+
 The hosted build uses the repository's `release-local` profile. Compare
 only like profiles and runner labels. Review changes to example sources,
 the runtime lock, runner, toolchain or measurement harness as potential
@@ -80,7 +93,7 @@ From the repository root with Node 22.14.0 and the pinned Rust toolchain,
 run the fixture tests without a native build.
 
 ```sh
-node --test bench/pack/cases.test.mjs
+node --test bench/pack/*.test.mjs
 ```
 
 For a full local check, initialize the submodule and install the repository
@@ -114,8 +127,6 @@ set `TURBO_ENGINE_IGNORE_DIRTY=1` for both preflight and subsequent builds.
 To repeat a sample, run an `exec` command from [codspeed.yml](codspeed.yml)
 inside the extracted workspace using that same environment. The [CodSpeed
 CLI](https://codspeed.io/docs/cli) reads the config relative to its location.
-Each case targets at most five measured rounds and can stop earlier at the
-time limit.
 
 ## Updating inputs
 

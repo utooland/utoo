@@ -4,9 +4,9 @@ options:
   # CodSpeed resolves this path relative to this file.
   working-directory: ../..
   warmup-time: 1s
-  # Target five measured builds per case. Slow cases may hit the time limit first.
-  max-rounds: 5
-  max-time: 60s
+  # Fix the sample count. The measure job caps the total runtime.
+  min-rounds: 10
+  max-rounds: 10
 
 # Macro Runners export RUST_LOG. Match the clean Pack process used in preflight.
 benchmarks:
