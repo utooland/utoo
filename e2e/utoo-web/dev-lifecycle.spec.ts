@@ -58,6 +58,18 @@ async function bundleMinimalHarness(): Promise<string> {
     "});",
     'await project.mkdir(".", { recursive: true });',
     "window.project = project;",
+    "window.mountCompanionProject = async (companionCwd = cwd) => {",
+    "  const companion = new Project({",
+    "    cwd: companionCwd,",
+    "    workerUrl,",
+    "    threadWorkerUrl,",
+    "    loaderWorkerUrl,",
+    '    wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
+    "    logFilter,",
+    "  });",
+    "  await companion.mount();",
+    "  return companion;",
+    "};",
   ].join("\n");
 
   fs.writeFileSync(entryPath, entrySource, "utf8");
@@ -176,6 +188,12 @@ const bootMinimalProject = async (page: Page, cwd: string) => {
   page.on("pageerror", (err) => {
     pageErrors.push(err.message);
   });
+  page.on("console", (msg) => {
+    const text = msg.text();
+    if (/panicked at|aggregated_update_info must not called concurrently/i.test(text)) {
+      pageErrors.push(text);
+    }
+  });
 
   await page.addInitScript(() => {
     const origCreateObjectURL = URL.createObjectURL.bind(URL);
@@ -266,12 +284,17 @@ const bootMinimalProject = async (page: Page, cwd: string) => {
 };
 
 test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
-  test("disconnects FileSystemObserver on DevSession.close() and re-binds updateInfoSubscribe across dev() restarts", async ({
+  test("disconnects FileSystemObserver on DevSession.close() and emits per-edit aggregated updateInfoSubscribe events across dev() restarts", async ({
     page,
   }) => {
     const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-2bc");
 
     const result = await page.evaluate(async () => {
+      type RecordedUpdate = {
+        updateType: string;
+        value?: { duration: number; tasks: number } | null;
+      };
+
       const project = (window as any).project;
       await project.writeFile(
         "src/index.ts",
@@ -331,89 +354,413 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
         };
       };
 
-      const updateInfoEvents: Array<{ round: string; updateType: string }> = [];
-      let currentRound = "s1";
+      const events: RecordedUpdate[] = [];
+      const waitForNewNonZeroEnd = async (baseline: number, timeoutMs = 2_000) => {
+        const deadline = performance.now() + timeoutMs;
+        while (performance.now() < deadline) {
+          const delta = events.slice(baseline);
+          if (
+            delta.some(
+              (e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0,
+            )
+          ) {
+            return delta;
+          }
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return events.slice(baseline);
+      };
+
+      const runEdit = async (
+        handle: Awaited<ReturnType<typeof startSession>>,
+        nextValue: string,
+      ) => {
+        const baseline = events.length;
+        const fsoBefore = (window as any).__fsoStats.callbacks;
+        const hmrDone = handle.waitNextHmr();
+        await project.writeFile(
+          "src/dep.ts",
+          `export const msg = ${JSON.stringify(nextValue)};\n`,
+          "utf8",
+        );
+        await hmrDone;
+        const delta = await waitForNewNonZeroEnd(baseline, 800);
+        const callbacksDelta = (window as any).__fsoStats.callbacks - fsoBefore;
+        return { delta, callbacksDelta };
+      };
+
       const s1 = await startSession();
-      project.updateInfoSubscribe(20, (message: { updateType: string }) => {
-        updateInfoEvents.push({
-          round: currentRound,
-          updateType: message.updateType,
-        });
+      project.updateInfoSubscribe(20, (message: RecordedUpdate) => {
+        events.push(message);
       });
-      await new Promise((r) => setTimeout(r, 100));
-
-      const s1Hmr = s1.waitNextHmr();
-      await project.writeFile(
-        "src/dep.ts",
-        `export const msg = "v1";\n`,
-        "utf8",
-      );
-      await s1Hmr;
+      // Drain buffered initial compilation events before measuring per-edit deltas.
       await new Promise((r) => setTimeout(r, 150));
-      const s1Events = updateInfoEvents.filter((e) => e.round === "s1");
 
+      const s1Edit1 = await runEdit(s1, "s1-v1");
+      const s1Edit2 = await runEdit(s1, "s1-v2");
       await s1.session.close();
 
-      currentRound = "s2";
       const s2 = await startSession();
-      await new Promise((r) => setTimeout(r, 100));
-
-      const callbacksBeforeS2Write = (window as any).__fsoStats.callbacks;
-      const s2Hmr = s2.waitNextHmr();
-      await project.writeFile(
-        "src/dep.ts",
-        `export const msg = "v2";\n`,
-        "utf8",
-      );
-      await s2Hmr;
-      await new Promise((r) => setTimeout(r, 200));
-      const callbacksDeltaOnSession2Write =
-        (window as any).__fsoStats.callbacks - callbacksBeforeS2Write;
-      const s2Events = updateInfoEvents.filter((e) => e.round === "s2");
-
+      await new Promise((r) => setTimeout(r, 150));
+      const s2Edit1 = await runEdit(s2, "s2-v1");
+      const s2Edit2 = await runEdit(s2, "s2-v2");
       await s2.session.close();
 
-      currentRound = "s3";
       const s3 = await startSession();
-      await new Promise((r) => setTimeout(r, 100));
-      const callbacksBeforeS3Write = (window as any).__fsoStats.callbacks;
-      const s3Hmr = s3.waitNextHmr();
-      await project.writeFile(
-        "src/dep.ts",
-        `export const msg = "v3";\n`,
-        "utf8",
-      );
-      await s3Hmr;
       await new Promise((r) => setTimeout(r, 150));
-      const callbacksDeltaOnSession3Write =
-        (window as any).__fsoStats.callbacks - callbacksBeforeS3Write;
-      const s3Events = updateInfoEvents.filter((e) => e.round === "s3");
+      const s3Edit1 = await runEdit(s3, "s3-v1");
+      const s3Edit2 = await runEdit(s3, "s3-v2");
       await s3.session.close();
 
-      // Give BroadcastChannel one macrotask tick to deliver the final disconnect metric.
       await new Promise((r) => setTimeout(r, 50));
 
       return {
         fsoStats: (window as any).__fsoStats,
-        callbacksDeltaOnSession2Write,
-        callbacksDeltaOnSession3Write,
-        s1Events,
-        s2Events,
-        s3Events,
+        edits: {
+          s1Edit1,
+          s1Edit2,
+          s2Edit1,
+          s2Edit2,
+          s3Edit1,
+          s3Edit2,
+        },
       };
     });
 
     expect(pageErrors).toEqual([]);
     expect(result.fsoStats.created).toBe(3);
     expect(result.fsoStats.disconnected).toBe(3);
-    expect(result.callbacksDeltaOnSession2Write).toBeGreaterThanOrEqual(1);
-    expect(result.callbacksDeltaOnSession3Write).toBeGreaterThanOrEqual(1);
-    expect(result.s1Events.some((e) => e.updateType === "start")).toBe(true);
-    expect(result.s1Events.some((e) => e.updateType === "end")).toBe(true);
-    expect(result.s2Events.some((e) => e.updateType === "start")).toBe(true);
-    expect(result.s2Events.some((e) => e.updateType === "end")).toBe(true);
-    expect(result.s3Events.some((e) => e.updateType === "start")).toBe(true);
-    expect(result.s3Events.some((e) => e.updateType === "end")).toBe(true);
+    for (const [label, edit] of Object.entries(result.edits)) {
+      expect(edit.callbacksDelta, `${label} FSO callbacks`).toBeGreaterThanOrEqual(1);
+      expect(
+        edit.delta.some((e) => e.updateType === "start"),
+        `${label} should emit start`,
+      ).toBe(true);
+      expect(
+        edit.delta.some(
+          (e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0,
+        ),
+        `${label} should emit non-zero end before close()`,
+      ).toBe(true);
+    }
+  });
+
+  test("supports re-subscribing updateInfoSubscribe in every dev() round without concurrent take() panic", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-resubscribe");
+
+    const result = await page.evaluate(async () => {
+      type RecordedUpdate = {
+        updateType: string;
+        value?: { duration: number; tasks: number } | null;
+      };
+
+      const project = (window as any).project;
+      await project.writeFile(
+        "src/index.ts",
+        `import { msg } from "./dep";\nconsole.log(msg);\n`,
+        "utf8",
+      );
+      await project.writeFile(
+        "src/dep.ts",
+        `export const msg = "init";\n`,
+        "utf8",
+      );
+
+      const devConfig = {
+        entry: [{ import: "./src/index.ts" }],
+        output: { path: "dist" },
+      };
+
+      const startSession = async () => {
+        let resolveFirst!: () => void;
+        const firstUpdate = new Promise<void>((r) => {
+          resolveFirst = r;
+        });
+        let seenFirst = false;
+        const session = await project.dev({
+          config: devConfig,
+          onUpdate: () => {
+            if (!seenFirst) {
+              seenFirst = true;
+              resolveFirst();
+            }
+          },
+        });
+        await firstUpdate;
+        const distFiles = await project.readdir("dist");
+        const mainChunk = distFiles.find(
+          (e: { name: string }) =>
+            e.name.endsWith(".js") && !e.name.includes("turbopack"),
+        );
+        let resolveHmr: (() => void) | null = null;
+        if (mainChunk) {
+          await session.hmrSubscribe(mainChunk.name, (u: any) => {
+            if (u?.type && u.type !== "issues" && resolveHmr) {
+              const fn = resolveHmr;
+              resolveHmr = null;
+              fn();
+            }
+          });
+        }
+        return {
+          session,
+          waitNextHmr: () =>
+            new Promise<void>((r) => {
+              resolveHmr = r;
+            }),
+        };
+      };
+
+      const subscriberLogs: RecordedUpdate[][] = [];
+      const waitForAllSubscribersEnd = async (
+        baselines: number[],
+        timeoutMs = 1_500,
+      ) => {
+        const deadline = performance.now() + timeoutMs;
+        while (performance.now() < deadline) {
+          const allReady = baselines.every((base, idx) =>
+            subscriberLogs[idx]
+              .slice(base)
+              .some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+          );
+          if (allReady) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return baselines.map((base, idx) => subscriberLogs[idx].slice(base));
+      };
+
+      const roundResults: Array<{
+        round: number;
+        edit1Deltas: RecordedUpdate[][];
+        edit2Deltas: RecordedUpdate[][];
+        closeOutcome: "closed" | "close_timeout";
+      }> = [];
+
+      for (const [roundIdx, aggMs] of [0, 0, 20].entries()) {
+        const handle = await startSession();
+        const log: RecordedUpdate[] = [];
+        subscriberLogs.push(log);
+        project.updateInfoSubscribe(aggMs, (message: RecordedUpdate) => {
+          log.push(message);
+        });
+        await new Promise((r) => setTimeout(r, 150));
+
+        const base1 = subscriberLogs.map((l) => l.length);
+        const hmr1 = handle.waitNextHmr();
+        await Promise.race([
+          project.writeFile(
+            "src/dep.ts",
+            `export const msg = "r${roundIdx}-e1";\n`,
+            "utf8",
+          ),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`writeFile hung in round ${roundIdx} edit 1`)), 3_000),
+          ),
+        ]);
+        await Promise.race([
+          hmr1,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`HMR hung in round ${roundIdx} edit 1`)), 3_000),
+          ),
+        ]);
+        const edit1Deltas = await waitForAllSubscribersEnd(base1, 800);
+
+        const base2 = subscriberLogs.map((l) => l.length);
+        const hmr2 = handle.waitNextHmr();
+        await Promise.race([
+          project.writeFile(
+            "src/dep.ts",
+            `export const msg = "r${roundIdx}-e2";\n`,
+            "utf8",
+          ),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`writeFile hung in round ${roundIdx} edit 2`)), 3_000),
+          ),
+        ]);
+        await Promise.race([
+          hmr2,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`HMR hung in round ${roundIdx} edit 2`)), 3_000),
+          ),
+        ]);
+        const edit2Deltas = await waitForAllSubscribersEnd(base2, 800);
+
+        const closeOutcome = await Promise.race([
+          handle.session.close().then(() => "closed" as const),
+          new Promise<"close_timeout">((r) =>
+            setTimeout(() => r("close_timeout"), 5_000),
+          ),
+        ]);
+
+        roundResults.push({
+          round: roundIdx + 1,
+          edit1Deltas,
+          edit2Deltas,
+          closeOutcome,
+        });
+      }
+
+      return { roundResults };
+    });
+
+    expect(pageErrors).toEqual([]);
+    expect(result.roundResults).toHaveLength(3);
+    for (const r of result.roundResults) {
+      expect(r.closeOutcome, `round ${r.round} close()`).toBe("closed");
+      expect(r.edit1Deltas).toHaveLength(r.round);
+      expect(r.edit2Deltas).toHaveLength(r.round);
+      for (const [subIdx, delta] of r.edit1Deltas.entries()) {
+        expect(
+          delta.some((e) => e.updateType === "start"),
+          `round ${r.round} edit 1 subscriber ${subIdx} start`,
+        ).toBe(true);
+        expect(
+          delta.some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+          `round ${r.round} edit 1 subscriber ${subIdx} end`,
+        ).toBe(true);
+      }
+      for (const [subIdx, delta] of r.edit2Deltas.entries()) {
+        expect(
+          delta.some((e) => e.updateType === "start"),
+          `round ${r.round} edit 2 subscriber ${subIdx} start`,
+        ).toBe(true);
+        expect(
+          delta.some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+          `round ${r.round} edit 2 subscriber ${subIdx} end`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  test("preserves active updateInfoSubscribe stream when mounting a companion Project on the shared Worker", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-companion");
+
+    const result = await page.evaluate(async () => {
+      type RecordedUpdate = {
+        updateType: string;
+        value?: { duration: number; tasks: number } | null;
+      };
+
+      const project = (window as any).project;
+      await project.writeFile(
+        "src/index.ts",
+        `import { msg } from "./dep";\nconsole.log(msg);\n`,
+        "utf8",
+      );
+      await project.writeFile(
+        "src/dep.ts",
+        `export const msg = "v0";\n`,
+        "utf8",
+      );
+
+      let resolveFirst!: () => void;
+      const firstUpdate = new Promise<void>((r) => {
+        resolveFirst = r;
+      });
+      let seenFirst = false;
+      const session = await project.dev({
+        config: {
+          entry: [{ import: "./src/index.ts" }],
+          output: { path: "dist" },
+        },
+        onUpdate: () => {
+          if (!seenFirst) {
+            seenFirst = true;
+            resolveFirst();
+          }
+        },
+      });
+      await firstUpdate;
+
+      const distFiles = await project.readdir("dist");
+      const mainChunk = distFiles.find(
+        (e: { name: string }) =>
+          e.name.endsWith(".js") && !e.name.includes("turbopack"),
+      );
+      let resolveHmr: (() => void) | null = null;
+      if (mainChunk) {
+        await session.hmrSubscribe(mainChunk.name, (u: any) => {
+          if (u?.type && u.type !== "issues" && resolveHmr) {
+            const fn = resolveHmr;
+            resolveHmr = null;
+            fn();
+          }
+        });
+      }
+      const waitNextHmr = () =>
+        new Promise<void>((r) => {
+          resolveHmr = r;
+        });
+
+      const events: RecordedUpdate[] = [];
+      project.updateInfoSubscribe(20, (message: RecordedUpdate) => {
+        events.push(message);
+      });
+      await new Promise((r) => setTimeout(r, 150));
+
+      const waitForNewNonZeroEnd = async (baseline: number) => {
+        const deadline = performance.now() + 800;
+        while (performance.now() < deadline) {
+          const delta = events.slice(baseline);
+          if (
+            delta.some(
+              (e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0,
+            )
+          ) {
+            return delta;
+          }
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return events.slice(baseline);
+      };
+
+      const preBase = events.length;
+      const preHmr = waitNextHmr();
+      await project.writeFile("src/dep.ts", `export const msg = "v1";\n`, "utf8");
+      await preHmr;
+      const preCompanionDelta = await waitForNewNonZeroEnd(preBase);
+
+      // Mount a second Project sharing the same Worker and cwd (invokes ProjectInternal.init).
+      await (window as any).mountCompanionProject("/dev-lifecycle-companion");
+
+      const postBase1 = events.length;
+      const postHmr1 = waitNextHmr();
+      await project.writeFile("src/dep.ts", `export const msg = "v2";\n`, "utf8");
+      await postHmr1;
+      const postCompanionEdit1Delta = await waitForNewNonZeroEnd(postBase1);
+
+      const postBase2 = events.length;
+      const postHmr2 = waitNextHmr();
+      await project.writeFile("src/dep.ts", `export const msg = "v3";\n`, "utf8");
+      await postHmr2;
+      const postCompanionEdit2Delta = await waitForNewNonZeroEnd(postBase2);
+
+      await session.close();
+
+      return {
+        preCompanionDelta,
+        postCompanionEdit1Delta,
+        postCompanionEdit2Delta,
+      };
+    });
+
+    expect(pageErrors).toEqual([]);
+    for (const [label, delta] of Object.entries(result)) {
+      expect(
+        delta.some((e) => e.updateType === "start"),
+        `${label} start`,
+      ).toBe(true);
+      expect(
+        delta.some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+        `${label} non-zero end`,
+      ).toBe(true);
+    }
   });
 
   test("completes DevSession.close() without hanging when closed mid-fanout with active async loaders", async ({

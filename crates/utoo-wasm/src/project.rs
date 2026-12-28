@@ -29,7 +29,7 @@ impl Project {
     pub fn init(thread_url: String) {
         operations::reset();
         #[cfg(feature = "utoopack")]
-        pack::reset_update_info_target();
+        pack::refresh_update_info_target();
 
         let mut url_guard = GLOBAL_THREAD_URL.write();
         if url_guard.is_none() && !thread_url.is_empty() {
@@ -116,8 +116,10 @@ impl Project {
 
         #[cfg(feature = "utoopack")]
         {
-            pack::dispose_pack_project().await.map_err(to_js_error)?;
+            let dispose_res = pack::dispose_pack_project().await;
+            pack::clear_update_info_subscribers();
             crate::opfs_offload::clear_watch_slots();
+            dispose_res.map_err(to_js_error)?;
         }
 
         OPFS_PROJECT.write().take();

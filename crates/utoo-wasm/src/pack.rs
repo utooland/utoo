@@ -14,6 +14,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{
+    cell::RefCell,
     collections::HashSet,
     ops::Deref,
     path::{Path, PathBuf},
@@ -82,6 +83,16 @@ enum UpdateInfoTarget {
     Disposed,
 }
 
+impl UpdateInfoTarget {
+    fn same_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Idle, Self::Idle) | (Self::Disposed, Self::Disposed) => true,
+            (Self::Active(a), Self::Active(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 static UPDATE_INFO_TARGET: LazyLock<(
     tokio::sync::watch::Sender<UpdateInfoTarget>,
     tokio::sync::watch::Receiver<UpdateInfoTarget>,
@@ -97,20 +108,27 @@ fn current_active_turbo_tasks() -> Option<UtooTurboTasks> {
         .map(|project| project.turbo_tasks.clone())
 }
 
-fn refresh_update_info_target() {
+fn set_update_info_target(next: UpdateInfoTarget) {
+    UPDATE_INFO_TARGET.0.send_if_modified(|current| {
+        if current.same_target(&next) {
+            false
+        } else {
+            *current = next;
+            true
+        }
+    });
+}
+
+pub(crate) fn refresh_update_info_target() {
     let next = match current_active_turbo_tasks() {
         Some(turbo_tasks) => UpdateInfoTarget::Active(turbo_tasks),
         None => UpdateInfoTarget::Idle,
     };
-    let _ = UPDATE_INFO_TARGET.0.send(next);
-}
-
-pub(crate) fn reset_update_info_target() {
-    let _ = UPDATE_INFO_TARGET.0.send(UpdateInfoTarget::Idle);
+    set_update_info_target(next);
 }
 
 fn mark_update_info_disposed() {
-    let _ = UPDATE_INFO_TARGET.0.send(UpdateInfoTarget::Disposed);
+    set_update_info_target(UpdateInfoTarget::Disposed);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2300,104 +2318,334 @@ pub async fn project_hmr_events(
     })
 }
 
-/// Subscribe to compilation lifecycle events.
-/// Emits "start" when computation begins, "end" when idle for aggregation_ms.
-/// The callback receives { updateType: "start" | "end", value?: { duration: number, tasks: number } }
-pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) {
-    wasm_bindgen_futures::spawn_local(async move {
-        let mut target_rx = UPDATE_INFO_TARGET.0.subscribe();
+enum UpdateSubscriberPhase {
+    Idle,
+    Running {
+        duration: Duration,
+        tasks: usize,
+    },
+    Aggregating {
+        duration: Duration,
+        tasks: usize,
+        timer_generation: u64,
+        _cancel_tx: tokio::sync::oneshot::Sender<()>,
+    },
+}
 
-        let emit_message = |payload: &serde_json::Value| {
-            if let Ok(json_str) = serde_json::to_string(payload) {
-                if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
-                    let _ = callback.call1(&JsValue::NULL, &js_value);
+struct UpdateInfoSubscriber {
+    id: u64,
+    aggregation_ms: u32,
+    callback: js_sys::Function,
+    phase: UpdateSubscriberPhase,
+}
+
+#[derive(Default)]
+struct UpdateInfoHub {
+    next_subscriber_id: u64,
+    next_timer_generation: u64,
+    reader_running: bool,
+    burst_in_progress: bool,
+    subscribers: Vec<UpdateInfoSubscriber>,
+}
+
+thread_local! {
+    static UPDATE_INFO_HUB: RefCell<UpdateInfoHub> = RefCell::new(UpdateInfoHub::default());
+}
+
+fn update_start_payload() -> serde_json::Value {
+    serde_json::json!({
+        "updateType": "start",
+        "value": null
+    })
+}
+
+fn update_end_payload(duration: Duration, tasks: usize) -> serde_json::Value {
+    serde_json::json!({
+        "updateType": "end",
+        "value": {
+            "duration": duration.as_millis() as u32,
+            "tasks": tasks as u32
+        }
+    })
+}
+
+fn deliver_update_messages(deliveries: Vec<(js_sys::Function, serde_json::Value)>) {
+    for (callback, payload) in deliveries {
+        if let Ok(json_str) = serde_json::to_string(&payload) {
+            if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
+                let _ = callback.call1(&JsValue::NULL, &js_value);
+            }
+        }
+    }
+}
+
+fn on_update_burst_start() {
+    let deliveries = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = true;
+        let mut out = Vec::new();
+        for sub in &mut h.subscribers {
+            match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+                UpdateSubscriberPhase::Idle => {
+                    sub.phase = UpdateSubscriberPhase::Running {
+                        duration: Duration::ZERO,
+                        tasks: 0,
+                    };
+                    out.push((sub.callback.clone(), update_start_payload()));
+                }
+                UpdateSubscriberPhase::Running { duration, tasks }
+                | UpdateSubscriberPhase::Aggregating {
+                    duration, tasks, ..
+                } => {
+                    // Dropping `_cancel_tx` from `Aggregating` cancels its pending JS timer and
+                    // continues accumulating into the same `start -> end` window.
+                    sub.phase = UpdateSubscriberPhase::Running { duration, tasks };
+                }
+            }
+        }
+        out
+    });
+    deliver_update_messages(deliveries);
+}
+
+fn on_subscriber_aggregation_elapsed(subscriber_id: u64, expected_generation: u64) {
+    let delivery = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        let sub = h.subscribers.iter_mut().find(|s| s.id == subscriber_id)?;
+        let is_matching = matches!(
+            sub.phase,
+            UpdateSubscriberPhase::Aggregating {
+                timer_generation,
+                ..
+            } if timer_generation == expected_generation
+        );
+        if !is_matching {
+            return None;
+        }
+        match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+            UpdateSubscriberPhase::Aggregating {
+                duration, tasks, ..
+            } => Some((sub.callback.clone(), update_end_payload(duration, tasks))),
+            _ => None,
+        }
+    });
+    if let Some(item) = delivery {
+        deliver_update_messages(vec![item]);
+    }
+}
+
+fn on_update_burst_done(burst_duration: Duration, burst_tasks: usize) {
+    let (deliveries, timers_to_arm) = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = false;
+        let mut out = Vec::new();
+        let mut timers = Vec::new();
+        let mut next_gen = h.next_timer_generation;
+        for sub in &mut h.subscribers {
+            let (prev_duration, prev_tasks) =
+                match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+                    UpdateSubscriberPhase::Idle => continue,
+                    UpdateSubscriberPhase::Running { duration, tasks }
+                    | UpdateSubscriberPhase::Aggregating {
+                        duration, tasks, ..
+                    } => (duration, tasks),
+                };
+            let total_duration = prev_duration.saturating_add(burst_duration);
+            let total_tasks = prev_tasks.saturating_add(burst_tasks);
+            if sub.aggregation_ms == 0 {
+                sub.phase = UpdateSubscriberPhase::Idle;
+                out.push((
+                    sub.callback.clone(),
+                    update_end_payload(total_duration, total_tasks),
+                ));
+            } else {
+                next_gen = next_gen.wrapping_add(1);
+                let timer_generation = next_gen;
+                let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+                sub.phase = UpdateSubscriberPhase::Aggregating {
+                    duration: total_duration,
+                    tasks: total_tasks,
+                    timer_generation,
+                    _cancel_tx: cancel_tx,
+                };
+                timers.push((sub.id, sub.aggregation_ms, timer_generation, cancel_rx));
+            }
+        }
+        h.next_timer_generation = next_gen;
+        (out, timers)
+    });
+
+    deliver_update_messages(deliveries);
+
+    for (subscriber_id, aggregation_ms, timer_generation, cancel_rx) in timers_to_arm {
+        wasm_bindgen_futures::spawn_local(async move {
+            let sleep_fut =
+                std::pin::pin!(crate::persistent_cache_dev::sleep_ms_local(aggregation_ms));
+            let cancel_fut = std::pin::pin!(cancel_rx);
+            if matches!(
+                futures::future::select(sleep_fut, cancel_fut).await,
+                futures::future::Either::Left(((), _))
+            ) {
+                on_subscriber_aggregation_elapsed(subscriber_id, timer_generation);
+            }
+        });
+    }
+}
+
+pub(crate) fn clear_update_info_subscribers() {
+    let dropped_subscribers = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = false;
+        std::mem::take(&mut h.subscribers)
+    });
+    drop(dropped_subscribers);
+}
+
+fn on_update_target_switched(disposed: bool) {
+    if disposed {
+        clear_update_info_subscribers();
+        return;
+    }
+    let deliveries = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = false;
+        let mut out = Vec::new();
+        for sub in &mut h.subscribers {
+            match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+                UpdateSubscriberPhase::Idle => {}
+                UpdateSubscriberPhase::Running { duration, tasks }
+                | UpdateSubscriberPhase::Aggregating {
+                    duration, tasks, ..
+                } => {
+                    out.push((sub.callback.clone(), update_end_payload(duration, tasks)));
+                }
+            }
+        }
+        out
+    });
+    deliver_update_messages(deliveries);
+}
+
+async fn run_update_info_reader() {
+    let mut target_rx = UPDATE_INFO_TARGET.0.subscribe();
+
+    loop {
+        let turbo_tasks = {
+            let current = target_rx.borrow_and_update().clone();
+            match current {
+                UpdateInfoTarget::Active(tt) => tt,
+                UpdateInfoTarget::Idle | UpdateInfoTarget::Disposed => {
+                    if matches!(current, UpdateInfoTarget::Disposed) {
+                        on_update_target_switched(true);
+                    }
+                    if target_rx.changed().await.is_err() {
+                        on_update_target_switched(true);
+                        break;
+                    }
+                    continue;
                 }
             }
         };
 
-        loop {
-            let turbo_tasks = {
-                let current = target_rx.borrow_and_update().clone();
-                match current {
-                    UpdateInfoTarget::Active(tt) => tt,
-                    UpdateInfoTarget::Idle => {
-                        if target_rx.changed().await.is_err() {
-                            break;
-                        }
+        let tt_for_start = turbo_tasks.clone();
+        let mut cancel_rx = target_rx.clone();
+        // Always pass `Duration::ZERO` on Tokio worker threads: `wasmtimer` registers JS
+        // `setTimeout` on the calling thread, and Tokio WASM worker threads park inside
+        // `memory.atomic.wait32` without returning to a JS event loop. Per-subscriber
+        // `aggregation_ms` quiet windows are driven locally on `ProjectWorker` instead.
+        let start_wait = runtime().spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.wait_for(|target| {
+                    !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_start))
+                }) => None,
+                info = tt_for_start.aggregated_update_info(Duration::ZERO, Duration::ZERO) => Some(info),
+            }
+        });
+
+        let update_info = match start_wait.await {
+            Ok(Some(info)) => info,
+            Ok(None) => {
+                let disposed = matches!(*target_rx.borrow(), UpdateInfoTarget::Disposed);
+                on_update_target_switched(disposed);
+                continue;
+            }
+            Err(_) => {
+                on_update_target_switched(false);
+                continue;
+            }
+        };
+
+        on_update_burst_start();
+
+        let update_info = match update_info {
+            Some(info) => info,
+            None => {
+                let tt_for_end = turbo_tasks;
+                let mut cancel_rx = target_rx.clone();
+                let end_wait = runtime().spawn(async move {
+                    tokio::select! {
+                        biased;
+                        _ = cancel_rx.wait_for(|target| {
+                            !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_end))
+                        }) => None,
+                        info = tt_for_end.get_or_wait_aggregated_update_info(Duration::ZERO) => Some(info),
+                    }
+                });
+                match end_wait.await {
+                    Ok(Some(info)) => info,
+                    Ok(None) => {
+                        let disposed = matches!(*target_rx.borrow(), UpdateInfoTarget::Disposed);
+                        on_update_target_switched(disposed);
                         continue;
                     }
-                    UpdateInfoTarget::Disposed => break,
-                }
-            };
-
-            let tt_for_start = turbo_tasks.clone();
-            let mut cancel_rx = target_rx.clone();
-            let start_wait = runtime().spawn(async move {
-                tokio::select! {
-                    biased;
-                    _ = cancel_rx.wait_for(|target| {
-                        !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_start))
-                    }) => None,
-                    info = tt_for_start.aggregated_update_info(Duration::ZERO, Duration::ZERO) => Some(info),
-                }
-            });
-
-            let update_info = match start_wait.await {
-                Ok(Some(info)) => info,
-                Ok(None) => continue,
-                Err(_) => break,
-            };
-
-            emit_message(&serde_json::json!({
-                "updateType": "start",
-                "value": null
-            }));
-
-            let update_info = match update_info {
-                Some(info) => info,
-                None => {
-                    let tt_for_end = turbo_tasks;
-                    let mut cancel_rx = target_rx.clone();
-                    let end_wait = runtime().spawn(async move {
-                        tokio::select! {
-                            biased;
-                            _ = cancel_rx.wait_for(|target| {
-                                !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_end))
-                            }) => None,
-                            info = tt_for_end.get_or_wait_aggregated_update_info(Duration::from_millis(
-                                aggregation_ms.into(),
-                            )) => Some(info),
-                        }
-                    });
-                    match end_wait.await {
-                        Ok(Some(info)) => info,
-                        Ok(None) => {
-                            if !matches!(*target_rx.borrow(), UpdateInfoTarget::Disposed) {
-                                emit_message(&serde_json::json!({
-                                    "updateType": "end",
-                                    "value": {
-                                        "duration": 0,
-                                        "tasks": 0
-                                    }
-                                }));
-                            }
-                            continue;
-                        }
-                        Err(e) => {
-                            tracing::error!("updateInfoSubscribe wait error: {:?}", e);
-                            break;
-                        }
+                    Err(e) => {
+                        tracing::error!("updateInfoSubscribe wait error: {:?}", e);
+                        on_update_target_switched(false);
+                        continue;
                     }
                 }
-            };
+            }
+        };
 
-            emit_message(&serde_json::json!({
-                "updateType": "end",
-                "value": {
-                    "duration": update_info.duration.as_millis() as u32,
-                    "tasks": update_info.tasks as u32
-                }
-            }));
+        on_update_burst_done(update_info.duration, update_info.tasks);
+    }
+}
+
+/// Subscribe to compilation lifecycle events.
+/// Emits "start" when computation begins, "end" when idle for aggregation_ms.
+/// The callback receives { updateType: "start" | "end", value?: { duration: number, tasks: number } }
+pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) {
+    let (immediate_deliveries, should_spawn_reader) = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.next_subscriber_id = h.next_subscriber_id.wrapping_add(1);
+        let id = h.next_subscriber_id;
+        let mut deliveries = Vec::new();
+        let phase = if h.burst_in_progress {
+            deliveries.push((callback.clone(), update_start_payload()));
+            UpdateSubscriberPhase::Running {
+                duration: Duration::ZERO,
+                tasks: 0,
+            }
+        } else {
+            UpdateSubscriberPhase::Idle
+        };
+        h.subscribers.push(UpdateInfoSubscriber {
+            id,
+            aggregation_ms,
+            callback,
+            phase,
+        });
+        let spawn = !h.reader_running;
+        if spawn {
+            h.reader_running = true;
         }
+        (deliveries, spawn)
     });
+
+    deliver_update_messages(immediate_deliveries);
+
+    if should_spawn_reader {
+        wasm_bindgen_futures::spawn_local(run_update_info_reader());
+    }
 }
