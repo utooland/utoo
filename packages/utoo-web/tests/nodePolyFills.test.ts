@@ -163,12 +163,39 @@ describe("webpackLoaders/polyfills/nodePolyFills", () => {
 
     const existingUrlStack = captureStack(() =>
       nodePolyFills.vm.runInThisContext(
-        "void __missing_existing_url__;\n//# sourceURL=/custom/origin.js",
+        "void __missing_existing_url__;\n//# sourceURL=/custom/origin.js\n//# sourceMappingURL=origin.js.map\n",
         { filename: "/project/ignored.js" },
       ),
     );
     expect(existingUrlStack).toContain("/custom/origin.js:1:");
     expect(existingUrlStack).not.toContain("/project/ignored.js");
+
+    const fakeStringUrlStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext(
+        'const hint = "//# sourceURL=/fake/string.js"; void __missing_string_url__;',
+        { filename: "/project/real-string.js" },
+      ),
+    );
+    expect(fakeStringUrlStack).toContain("/project/real-string.js:1:");
+    expect(fakeStringUrlStack).not.toContain("/fake/string.js");
+
+    const fakeTemplateUrlStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext(
+        "const hint = `\n//# sourceURL=/fake/template.js\n`; void __missing_template_url__;",
+        { filename: "/project/real-template.js" },
+      ),
+    );
+    expect(fakeTemplateUrlStack).toContain("/project/real-template.js:3:");
+    expect(fakeTemplateUrlStack).not.toContain("/fake/template.js");
+
+    const fakeBlockCommentStack = captureStack(() =>
+      nodePolyFills.vm.runInThisContext(
+        "/*\n//# sourceURL=/fake/comment.js\n*/ void __missing_comment_url__;",
+        { filename: "/project/real-comment.js" },
+      ),
+    );
+    expect(fakeBlockCommentStack).toContain("/project/real-comment.js:3:");
+    expect(fakeBlockCommentStack).not.toContain("/fake/comment.js");
 
     const sanitizedStack = captureStack(() =>
       nodePolyFills.vm.runInThisContext("void __missing_sanitized__;", {
