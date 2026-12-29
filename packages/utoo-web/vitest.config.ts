@@ -7,6 +7,14 @@ const utooEntry = path.resolve(utooDir, "index.js");
 const utooStub = path.resolve(__dirname, "tests/utooWasmStub.ts");
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      "@utoo/pack-shared": path.resolve(
+        __dirname,
+        "../pack-shared/src/index.ts",
+      ),
+    },
+  },
   plugins: [
     {
       name: "utoo-wasm-stub",
