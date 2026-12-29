@@ -24,8 +24,10 @@ export interface CreateTarOptions {
 export type ServerFaultMode =
   | "healthy"
   | "corrupt-gzip"
+  | "corrupt-gzip-crc"
   | "corrupt-tar"
   | "truncated-gzip"
+  | "truncated-gzip-trailer"
   | "truncated-tar-body"
   | "wrong-integrity"
   | "http-404"
@@ -309,6 +311,18 @@ export function makeTruncatedGzip(validTgz: Buffer): Buffer {
   return Buffer.from(
     validTgz.subarray(0, Math.max(24, Math.floor(validTgz.length / 2))),
   );
+}
+
+export function makeCorruptGzipCrc(validTgz: Buffer): Buffer {
+  const copy = Buffer.from(validTgz);
+  if (copy.length >= 8) {
+    copy[copy.length - 8] ^= 0xff;
+  }
+  return copy;
+}
+
+export function makeTruncatedGzipTrailer(validTgz: Buffer): Buffer {
+  return Buffer.from(validTgz.subarray(0, Math.max(1, validTgz.length - 4)));
 }
 
 export function makeTruncatedTarBodyTgz(): Buffer {
@@ -612,12 +626,20 @@ export async function startLocalPmTestServer(
         sendGzip(res, corruptGzipPayload);
         return;
       }
+      if (mode === "corrupt-gzip-crc") {
+        sendGzip(res, makeCorruptGzipCrc(entry.tgz));
+        return;
+      }
       if (mode === "corrupt-tar") {
         sendGzip(res, corruptTarPayload);
         return;
       }
       if (mode === "truncated-gzip") {
         sendGzip(res, makeTruncatedGzip(entry.tgz));
+        return;
+      }
+      if (mode === "truncated-gzip-trailer") {
+        sendGzip(res, makeTruncatedGzipTrailer(entry.tgz));
         return;
       }
       if (mode === "truncated-tar-body") {

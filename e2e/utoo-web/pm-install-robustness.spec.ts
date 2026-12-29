@@ -554,6 +554,8 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
         const variants = [
           { key: "pkg-bad-tar", mode: "corrupt-tar" as const },
           { key: "pkg-trunc-gz", mode: "truncated-gzip" as const },
+          { key: "pkg-bad-gz-crc", mode: "corrupt-gzip-crc" as const },
+          { key: "pkg-trunc-gz-trailer", mode: "truncated-gzip-trailer" as const },
           { key: "pkg-trunc-tar", mode: "truncated-tar-body" as const },
         ];
         const summary: Record<string, unknown> = {};
@@ -1126,7 +1128,40 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
           devOpt: 0,
           plat: 0,
         });
-        return { omitNone, omitDev, omitBoth };
+
+        // Warm reinstall with omit=["dev"] on the same profile must prune pkg-dev while keeping pkg-prod.
+        const warmDir = makeTempProfileDir("omit-warm");
+        try {
+          await withTimedBrowser(warmDir, timings, async (p) => {
+            expect((await runInstall(p, timings, lock, { omit: [] })).ok).toBe(
+              true,
+            );
+            expect(await readText(p, "node_modules/pkg-prod/index.js")).toBe(
+              "pkg-prod",
+            );
+            expect(await readText(p, "node_modules/pkg-dev/index.js")).toBe(
+              "pkg-dev",
+            );
+            await disposeProject(p, timings);
+          });
+          await withTimedBrowser(warmDir, timings, async (p) => {
+            expect(
+              (await runInstall(p, timings, lock, { omit: ["dev"] })).ok,
+            ).toBe(true);
+            expect(await readText(p, "node_modules/pkg-prod/index.js")).toBe(
+              "pkg-prod",
+            );
+            expect(
+              (await expectOpReject(p, "node_modules/pkg-dev/index.js"))
+                .rejected,
+            ).toBe(true);
+            await disposeProject(p, timings);
+          });
+        } finally {
+          fs.rmSync(warmDir, { recursive: true, force: true });
+        }
+
+        return { omitNone, omitDev, omitBoth, warmDevPruned: true };
       },
     );
   });
@@ -1742,6 +1777,7 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
           { key: "pkg-trunc-int", withInt: true },
           { key: "pkg-trunc-noint", withInt: false },
           { key: "pkg-bitflip-int", withInt: true },
+          { key: "pkg-payload-bitflip", withInt: true },
           { key: "pkg-dangling-ref", withInt: false },
           { key: "pkg-garbage-ref", withInt: false },
         ];
@@ -1760,10 +1796,36 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
             ...(s.withInt ? { integrity: computeIntegrity(tgz) } : {}),
           };
         }
+        const wsDemoTgz = makeSimplePkgTgz("pkg-ws-demo", "1.0.0", [
+          { path: "index.js", content: "SHOULD_NOT_OVERWRITE_WORKSPACE" },
+        ]);
+        const wsDemoUrl = server.registerPackage("pkg-ws-demo", {
+          urlPath: "/registry/pkg-ws-demo/pkg-ws-demo-1.0.0.tgz",
+          tgz: wsDemoTgz,
+        });
+        entries["packages/demo"] = {
+          version: "1.0.0",
+          resolved: wsDemoUrl,
+        };
+        entries["node_modules/demo"] = {
+          resolved: "packages/demo",
+          link: true,
+        };
         const lock = makeLockfile(entries);
 
         await withTimedBrowser(profileDir, timings, async (p) => {
+          await opfsWriteFile(
+            p,
+            ["edge-proj", "packages", "demo", "src", "index.ts"],
+            "USER_WORKSPACE_SOURCE",
+          );
           expect((await runInstall(p, timings, lock)).ok).toBe(true);
+          expect(await readText(p, "packages/demo/src/index.ts")).toBe(
+            "USER_WORKSPACE_SOURCE",
+          );
+          expect(
+            (await expectOpReject(p, "packages/demo/fuse.link")).rejected,
+          ).toBe(true);
           await disposeProject(p, timings);
         });
 
@@ -1797,6 +1859,38 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
                     await w.write(bytes);
                     await w.close();
                   } else if (
+                    full.includes("pkg-payload-bitflip") &&
+                    full.endsWith(".pack")
+                  ) {
+                    const f = await handle.getFile();
+                    const bytes = new Uint8Array(await f.arrayBuffer());
+                    const needle = new TextEncoder().encode(
+                      "pkg-payload-bitflip_OK",
+                    );
+                    let pos = -1;
+                    for (let i = 0; i <= bytes.length - needle.length; i += 1) {
+                      let matched = true;
+                      for (let j = 0; j < needle.length; j += 1) {
+                        if (bytes[i + j] !== needle[j]) {
+                          matched = false;
+                          break;
+                        }
+                      }
+                      if (matched) {
+                        pos = i;
+                        break;
+                      }
+                    }
+                    if (pos < 0) {
+                      throw new Error(
+                        "Failed to locate pkg-payload-bitflip_OK payload bytes inside .pack",
+                      );
+                    }
+                    bytes[pos] ^= 0xff;
+                    const w = await handle.createWritable();
+                    await w.write(bytes);
+                    await w.close();
+                  } else if (
                     full.includes("pkg-dangling-ref") &&
                     full.endsWith(".pack")
                   ) {
@@ -1818,20 +1912,10 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
               await walk(stores, "/stores");
             }),
           );
-          await mountProject(p, timings);
-          await p.evaluate(async () => {
-            const proj = (
-              window as unknown as {
-                __pmProject: {
-                  rm: (x: string, o?: { recursive?: boolean }) => Promise<void>;
-                };
-              }
-            ).__pmProject;
-            await proj.rm("node_modules", { recursive: true });
-          });
           await disposeProject(p, timings);
         });
 
+        // Direct reinstall WITHOUT removing node_modules or reading first must detect payload bit-flip via Option 7A.
         const reqsBefore = Object.fromEntries(
           specs.map((s) => [s.key, server.getRequestCount(s.key)]),
         );
@@ -1846,10 +1930,17 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
                 reqsBefore[s.key],
               );
             }
+            expect(await readText(p, "packages/demo/src/index.ts")).toBe(
+              "USER_WORKSPACE_SOURCE",
+            );
+            expect(
+              (await expectOpReject(p, "packages/demo/fuse.link")).rejected,
+            ).toBe(true);
           });
           await disposeProject(p, timings);
         });
-        return { recovered: specs.length };
+        expect(server.getRequestCount("pkg-ws-demo")).toBe(0);
+        return { recovered: specs.length, workspacePreserved: true };
       },
     );
   });
@@ -1975,6 +2066,12 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
             ["stores", "pkg-reuse-bad", "-", "pkg-reuse-bad-1.0.0.tgz"],
             Array.from(makeCorruptGzip()),
           );
+          // Seed another project using the legacy 0.2.12 directory fuse.link.
+          await opfsWriteFile(
+            p,
+            ["legacy-proj-a", "node_modules", "pkg-reuse", "fuse.link"],
+            "/stores/pkg-reuse/-/pkg-reuse-1.0.0\n",
+          );
         });
 
         await withTimedBrowser(profileDir, timings, async (p) => {
@@ -1990,16 +2087,35 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
             const storeFiles = await walkOpfsStores(p);
             const paths = storeFiles.map((f) => f.path);
             expect(paths.some((x) => x.endsWith(".tgz"))).toBe(false);
-            expect(paths.some((x) => x.endsWith("._resolved"))).toBe(false);
-            expect(paths.some((x) => x.includes("/pkg-reuse-1.0.0/"))).toBe(false);
+            // Shared legacy extracted dir & ._resolved sentinel MUST be preserved for older projects.
+            expect(paths.some((x) => x.endsWith("._resolved"))).toBe(true);
+            expect(paths.some((x) => x.includes("/pkg-reuse-1.0.0/"))).toBe(true);
             expect(paths.some((x) => x.includes("pkg-reuse-1.0.0-") && x.endsWith(".pack"))).toBe(true);
             expect(paths.some((x) => x.includes("pkg-reuse-bad-1.0.0-") && x.endsWith(".pack"))).toBe(true);
           });
           await disposeProject(p, timings);
         });
+
+        // Legacy Project A (0.2.12 dir fuse.link) must still read, readdir (without /stores leak), and stat without reinstalling.
+        await withTimedBrowser(profileDir, timings, async (p) => {
+          await mountProject(p, timings, "/legacy-proj-a");
+          await timedOp(timings, async () => {
+            expect(await readText(p, "node_modules/pkg-reuse/index.js")).toBe(
+              "OLD_EXTRACTED",
+            );
+            const entries = await listDir(p, "node_modules/pkg-reuse");
+            const names = entries.map((e) => e.name);
+            expect(names).toContain("index.js");
+            expect(names.some((n) => n.includes("/stores"))).toBe(false);
+            const st = await statPath(p, "node_modules/pkg-reuse/index.js");
+            expect(st.isFile).toBe(true);
+            expect(st.size).toBe("OLD_EXTRACTED".length);
+          });
+          await disposeProject(p, timings);
+        });
         expect(server.getRequestCount("pkg-reuse")).toBe(0);
         expect(server.getRequestCount("pkg-reuse-bad")).toBe(1);
-        return { reuseHttpReqs: 0, corruptFallbackReqs: 1 };
+        return { reuseHttpReqs: 0, corruptFallbackReqs: 1, legacyProjAReadOk: true };
       },
     );
   });

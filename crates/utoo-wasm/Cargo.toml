@@ -17,7 +17,7 @@ futures                  = { workspace = true }
 js-sys                   = "0.3.83"
 lz4_flex                 = { version = "0.14.0", default-features = false, features = ["checked-decode", "std"], optional = true }
 oneshot                  = "0.1.11"
-opfs-project             = { git = "https://github.com/utooland/opfs-project", rev = "ce94abb8414070f63e512b42bfb70b2bc4ee559f" }
+opfs-project             = { git = "https://github.com/utooland/opfs-project", rev = "bf5d0c3110dfd5ec5fa618d0b8219f2a7d8f455e" }
 petgraph                 = "0.6"
 reqwest                  = { version = "0.12.22", default-features = false, features = ["json"] }
 rustc-hash               = { workspace = true }
