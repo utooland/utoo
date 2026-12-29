@@ -122,12 +122,13 @@ pub async fn install(
 
     let project = project().map_err(|e| anyhow!("{}", e))?;
 
-    project
+    let install_res = project
         .install(&lock, &opts)
         .await
-        .map_err(|e| anyhow!("{}", e))?;
+        .map_err(|e| anyhow!("{}", e));
 
+    // Bump even on Err so partial omit removals invalidate cached FS views.
     bump_fs_mutation_version();
 
-    Ok(())
+    install_res
 }

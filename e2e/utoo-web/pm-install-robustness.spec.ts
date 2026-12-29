@@ -1998,14 +1998,69 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
             expect(await readText(p, "node_modules/pkg-mig/index.js")).toBe(
               "NEW_PACK_V2",
             );
-            expect(
-              (await expectOpReject(p, "node_modules/pkg-mig/stale-old.txt"))
-                .rejected,
-            ).toBe(true);
+            // Single-ownership invariant: fuse.link never deletes non-fuse.link entries.
+            expect(await readText(p, "node_modules/pkg-mig/stale-old.txt")).toBe(
+              "STALE_V1",
+            );
           });
           await disposeProject(p, timings);
         });
-        return { stalePurged: true };
+
+        // Reinstall dev package after omit must preserve user-note.txt.
+        const devTgz = makeSimplePkgTgz("pkg-dev-note", "1.0.0", [
+          { path: "index.js", content: "DEV_NOTE_PKG" },
+        ]);
+        const devUrl = server.registerPackage("pkg-dev-note", {
+          urlPath: "/registry/pkg-dev-note/pkg-dev-note-1.0.0.tgz",
+          tgz: devTgz,
+        });
+        const devLock = makeLockfile({
+          "node_modules/pkg-dev-note": {
+            version: "1.0.0",
+            dev: true,
+            resolved: devUrl,
+            integrity: computeIntegrity(devTgz),
+          },
+        });
+        await withTimedBrowser(profileDir, timings, async (p) => {
+          expect((await runInstall(p, timings, devLock)).ok).toBe(true);
+          await p.evaluate(async () => {
+            const proj = (
+              window as unknown as {
+                __pmProject: {
+                  writeFile: (a: string, b: string, enc: string) => Promise<void>;
+                };
+              }
+            ).__pmProject;
+            await proj.writeFile(
+              "node_modules/pkg-dev-note/user-note.txt",
+              "KEEP_USER_NOTE",
+              "utf8",
+            );
+          });
+          expect(
+            (await runInstall(p, timings, devLock, { omit: ["dev"] }, true)).ok,
+          ).toBe(true);
+          expect(
+            (await expectOpReject(p, "node_modules/pkg-dev-note/index.js"))
+              .rejected,
+          ).toBe(true);
+          expect(
+            await readText(p, "node_modules/pkg-dev-note/user-note.txt"),
+          ).toBe("KEEP_USER_NOTE");
+
+          expect((await runInstall(p, timings, devLock, undefined, true)).ok).toBe(
+            true,
+          );
+          expect(await readText(p, "node_modules/pkg-dev-note/index.js")).toBe(
+            "DEV_NOTE_PKG",
+          );
+          expect(
+            await readText(p, "node_modules/pkg-dev-note/user-note.txt"),
+          ).toBe("KEEP_USER_NOTE");
+          await disposeProject(p, timings);
+        });
+        return { packWins: true, userNotePreservedAcrossOmitAndRestore: true };
       },
     );
   });
@@ -2351,6 +2406,408 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
           return { jsFiles };
         });
         return { warmRequestsAdded: 0 };
+      },
+    );
+  });
+
+  test("workspace-link-switch-nested-pack-and-build", async () => {
+    await runCase(
+      "workspace-link-switch-nested-pack-and-build",
+      "storage-coherence",
+      async ({ profileDir, timings }) => {
+        const demoV1Tgz = makeSimplePkgTgz("demo", "1.0.0", [
+          { path: "index.js", content: 'export const demo = "REGISTRY_DEMO_V1";\n' },
+        ]);
+        const helperV1Tgz = makeSimplePkgTgz("helper", "1.0.0", [
+          { path: "index.js", content: 'export const helper = "ROOT_HELPER_V1";\n' },
+        ]);
+        const helperV2Tgz = makeSimplePkgTgz("helper", "2.0.0", [
+          { path: "index.js", content: 'export const helper = "NESTED_HELPER_V2";\n' },
+        ]);
+        const demoV1Url = server.registerPackage("ws-demo-v1", {
+          urlPath: "/registry/ws-demo/demo-1.0.0.tgz",
+          tgz: demoV1Tgz,
+        });
+        const helperV1Url = server.registerPackage("ws-helper-v1", {
+          urlPath: "/registry/ws-helper/helper-1.0.0.tgz",
+          tgz: helperV1Tgz,
+        });
+        const helperV2Url = server.registerPackage("ws-helper-v2", {
+          urlPath: "/registry/ws-helper/helper-2.0.0.tgz",
+          tgz: helperV2Tgz,
+        });
+
+        const lockV1 = makeLockfile({
+          "node_modules/demo": {
+            version: "1.0.0",
+            resolved: demoV1Url,
+            integrity: computeIntegrity(demoV1Tgz),
+          },
+          "node_modules/helper": {
+            version: "1.0.0",
+            resolved: helperV1Url,
+            integrity: computeIntegrity(helperV1Tgz),
+          },
+        });
+        const lockV2 = makeLockfile({
+          "packages/demo": { version: "2.0.0" },
+          "node_modules/demo": { link: true, resolved: "packages/demo" },
+          "node_modules/helper": {
+            version: "1.0.0",
+            resolved: helperV1Url,
+            integrity: computeIntegrity(helperV1Tgz),
+          },
+          "packages/demo/node_modules/helper": {
+            version: "2.0.0",
+            resolved: helperV2Url,
+            integrity: computeIntegrity(helperV2Tgz),
+          },
+        });
+
+        const cfg = JSON.stringify({
+          entry: [{ import: "./src/index.js", name: "main" }],
+          output: { path: "./dist", filename: "[name].js", clean: true },
+          sourceMaps: false,
+          optimization: { minify: false },
+        });
+        const rootPkg = JSON.stringify({
+          name: "edge-ws-app",
+          version: "1.0.0",
+          type: "module",
+        });
+        const demoPkg = JSON.stringify({
+          name: "demo",
+          version: "2.0.0",
+          type: "module",
+          main: "index.js",
+        });
+        const entry = [
+          'import { demo } from "demo";',
+          'import { helper as rootHelper } from "helper";',
+          "console.log(demo, rootHelper);",
+        ].join("\n");
+
+        const seedApp = async (p: Page, demoCode: string) => {
+          await p.evaluate(
+            async ({ rp, c, e, dp, dc }) => {
+              const proj = (
+                window as unknown as {
+                  __pmProject: {
+                    writeFile: (a: string, b: string, enc: string) => Promise<void>;
+                    mkdir: (a: string, o?: { recursive?: boolean }) => Promise<void>;
+                  };
+                }
+              ).__pmProject;
+              await proj.writeFile("package.json", rp, "utf8");
+              await proj.writeFile("utoopack.json", c, "utf8");
+              await proj.mkdir("src", { recursive: true });
+              await proj.writeFile("src/index.js", e, "utf8");
+              await proj.mkdir("packages/demo", { recursive: true });
+              await proj.writeFile("packages/demo/package.json", dp, "utf8");
+              await proj.writeFile("packages/demo/index.js", dc, "utf8");
+            },
+            { rp: rootPkg, c: cfg, e: entry, dp: demoPkg, dc: demoCode },
+          );
+        };
+
+        const runBuild = async (p: Page) => {
+          return await p.evaluate(async () => {
+            const proj = (
+              window as unknown as {
+                __pmProject: {
+                  build: (o?: { cleanup?: boolean }) => Promise<{
+                    issues?: Array<{ severity?: string; title?: string }>;
+                  }>;
+                  readdir: (d: string) => Promise<Array<{ name: string; isFile: () => boolean }>>;
+                  readFile: (f: string, enc: "utf8") => Promise<string>;
+                };
+              }
+            ).__pmProject;
+            const r = await proj.build({ cleanup: true });
+            const js = (await proj.readdir("dist"))
+              .filter((e) => e.isFile() && e.name.endsWith(".js"))
+              .map((e) => e.name);
+            const text = (
+              await Promise.all(js.map((name) => proj.readFile(`dist/${name}`, "utf8")))
+            ).join("\n");
+            return { issues: r.issues || [], text };
+          });
+        };
+
+        const demoV2Code =
+          'import { helper } from "helper";\nexport const demo = "WORKSPACE_DEMO_V2:" + helper;\n';
+        const demoV2Edited =
+          'import { helper } from "helper";\nexport const demo = "WORKSPACE_DEMO_V2_EDITED:" + helper;\n';
+
+        // 1. Switch from registry demo@1.0.0 to workspace packages/demo@2.0.0.
+        await withTimedBrowser(profileDir, timings, async (p) => {
+          expect((await runInstall(p, timings, lockV1)).ok).toBe(true);
+          await seedApp(p, demoV2Code);
+          const b1 = await runBuild(p);
+          expect(b1.issues.filter((i) => i.severity === "error" || i.severity === "fatal")).toHaveLength(0);
+          expect(b1.text).toContain("REGISTRY_DEMO_V1");
+
+          expect((await runInstall(p, timings, lockV2, undefined, true)).ok).toBe(true);
+          expect(await readText(p, "node_modules/demo/index.js")).toBe(demoV2Code);
+          expect(
+            await readText(p, "node_modules/demo/node_modules/helper/index.js"),
+          ).toContain("NESTED_HELPER_V2");
+
+          const b2 = await runBuild(p);
+          expect(b2.issues.filter((i) => i.severity === "error" || i.severity === "fatal")).toHaveLength(0);
+          expect(b2.text).toContain("WORKSPACE_DEMO_V2");
+          expect(b2.text).toContain("NESTED_HELPER_V2");
+          expect(b2.text).toContain("ROOT_HELPER_V1");
+          expect(b2.text).not.toContain("REGISTRY_DEMO_V1");
+          await disposeProject(p, timings);
+        });
+
+        // 2. Edit workspace source and verify a new session/build picks up the edit.
+        await withTimedBrowser(profileDir, timings, async (p) => {
+          await mountProject(p, timings);
+          await seedApp(p, demoV2Edited);
+          const b3 = await runBuild(p);
+          expect(b3.issues.filter((i) => i.severity === "error" || i.severity === "fatal")).toHaveLength(0);
+          expect(b3.text).toContain("WORKSPACE_DEMO_V2_EDITED");
+          expect(b3.text).toContain("NESTED_HELPER_V2");
+          await disposeProject(p, timings);
+        });
+
+        // 3. Clean browser profile installs workspace link and builds cleanly.
+        const cleanProfile = makeTempProfileDir("ws-clean");
+        try {
+          await withTimedBrowser(cleanProfile, timings, async (p) => {
+            await mountProject(p, timings);
+            await seedApp(p, demoV2Code);
+            expect((await runInstall(p, timings, lockV2, undefined, true)).ok).toBe(true);
+            const bc = await runBuild(p);
+            expect(bc.issues.filter((i) => i.severity === "error" || i.severity === "fatal")).toHaveLength(0);
+            expect(bc.text).toContain("WORKSPACE_DEMO_V2");
+            expect(bc.text).toContain("NESTED_HELPER_V2");
+            expect(bc.text).toContain("ROOT_HELPER_V1");
+            await disposeProject(p, timings);
+          });
+        } finally {
+          fs.rmSync(cleanProfile, { recursive: true, force: true });
+        }
+        return { switchBuildOk: true, cleanBuildOk: true, editReloadOk: true };
+      },
+    );
+  });
+
+  test("cross-tab-omit-invalidates-memory-cache", async () => {
+    await runCase(
+      "cross-tab-omit-invalidates-memory-cache",
+      "storage-coherence",
+      async ({ profileDir, timings }) => {
+        const prodTgz = makeSimplePkgTgz("ct-prod", "1.0.0", [
+          { path: "index.js", content: "CT_PROD_OK" },
+        ]);
+        const devTgz = makeSimplePkgTgz("ct-dev", "1.0.0", [
+          { path: "index.js", content: "CT_DEV_OK" },
+        ]);
+        const prodUrl = server.registerPackage("ct-prod", {
+          urlPath: "/registry/ct-prod/ct-prod-1.0.0.tgz",
+          tgz: prodTgz,
+        });
+        const devUrl = server.registerPackage("ct-dev", {
+          urlPath: "/registry/ct-dev/ct-dev-1.0.0.tgz",
+          tgz: devTgz,
+        });
+        const lock = makeLockfile({
+          "node_modules/ct-prod": {
+            version: "1.0.0",
+            resolved: prodUrl,
+            integrity: computeIntegrity(prodTgz),
+          },
+          "node_modules/ct-dev": {
+            version: "1.0.0",
+            dev: true,
+            resolved: devUrl,
+            integrity: computeIntegrity(devTgz),
+          },
+        });
+
+        await withTimedBrowser(
+          profileDir,
+          timings,
+          async (tabA, context, attachErrorListener) => {
+            expect((await runInstall(tabA, timings, lock)).ok).toBe(true);
+            expect(await readText(tabA, "node_modules/ct-dev/index.js")).toBe(
+              "CT_DEV_OK",
+            );
+
+            const tabB = await context.newPage();
+            attachErrorListener(tabB);
+            await tabB.goto(`${server.baseUrl}/harness.html`, {
+              waitUntil: "load",
+            });
+            await tabB.waitForFunction(
+              () => Boolean((window as unknown as Record<string, unknown>).__pmHarness),
+              null,
+              { timeout: 15_000 },
+            );
+            await mountProject(tabB, timings);
+            expect(await readText(tabB, "node_modules/ct-dev/index.js")).toBe(
+              "CT_DEV_OK",
+            );
+
+            // Tab B omits dev deps first; Tab A still has warm memory cache.
+            expect(
+              (await runInstall(tabB, timings, lock, { omit: ["dev"] }, true))
+                .ok,
+            ).toBe(true);
+            expect(
+              (await expectOpReject(tabB, "node_modules/ct-dev/index.js"))
+                .rejected,
+            ).toBe(true);
+
+            // Now Tab A omits dev deps -> MUST invalidate Tab A's stale cache.
+            expect(
+              (await runInstall(tabA, timings, lock, { omit: ["dev"] }, true))
+                .ok,
+            ).toBe(true);
+            expect(
+              (await expectOpReject(tabA, "node_modules/ct-dev/index.js"))
+                .rejected,
+            ).toBe(true);
+            expect(await readText(tabA, "node_modules/ct-prod/index.js")).toBe(
+              "CT_PROD_OK",
+            );
+
+            await disposeProject(tabB, timings);
+            await tabB.close();
+            await disposeProject(tabA, timings);
+          },
+        );
+        return { crossTabInvalidated: true };
+      },
+    );
+  });
+
+  test("omit-fails-when-fuse-link-locked-and-recovers", async () => {
+    await runCase(
+      "omit-fails-when-fuse-link-locked-and-recovers",
+      "storage-coherence",
+      async ({ profileDir, timings }) => {
+        const lockedTgz = makeSimplePkgTgz("lk-dev", "1.0.0", [
+          { path: "index.js", content: "LOCKED_DEV_OK" },
+        ]);
+        const otherTgz = makeSimplePkgTgz("lk-other", "1.0.0", [
+          { path: "index.js", content: "OTHER_DEV_OK" },
+        ]);
+        const lockedUrl = server.registerPackage("lk-dev", {
+          urlPath: "/registry/lk-dev/lk-dev-1.0.0.tgz",
+          tgz: lockedTgz,
+        });
+        const otherUrl = server.registerPackage("lk-other", {
+          urlPath: "/registry/lk-other/lk-other-1.0.0.tgz",
+          tgz: otherTgz,
+        });
+        const lock = makeLockfile({
+          "node_modules/lk-dev": {
+            version: "1.0.0",
+            dev: true,
+            resolved: lockedUrl,
+            integrity: computeIntegrity(lockedTgz),
+          },
+          "node_modules/lk-other": {
+            version: "1.0.0",
+            dev: true,
+            resolved: otherUrl,
+            integrity: computeIntegrity(otherTgz),
+          },
+        });
+
+        await withTimedBrowser(profileDir, timings, async (p) => {
+          expect((await runInstall(p, timings, lock)).ok).toBe(true);
+          expect(await readText(p, "node_modules/lk-dev/index.js")).toBe(
+            "LOCKED_DEV_OK",
+          );
+          expect(await readText(p, "node_modules/lk-other/index.js")).toBe(
+            "OTHER_DEV_OK",
+          );
+
+          // Hold an exclusive SyncAccessHandle on lk-dev/fuse.link from a DedicatedWorker.
+          await p.evaluate(async () => {
+            const workerSrc = `
+              let handle = null;
+              self.onmessage = async (e) => {
+                try {
+                  if (e.data === "lock") {
+                    const root = await navigator.storage.getDirectory();
+                    const proj = await root.getDirectoryHandle("edge-proj");
+                    const nm = await proj.getDirectoryHandle("node_modules");
+                    const pkg = await nm.getDirectoryHandle("lk-dev");
+                    const fh = await pkg.getFileHandle("fuse.link");
+                    handle = await fh.createSyncAccessHandle();
+                    self.postMessage({ ok: true, step: "locked" });
+                  } else if (e.data === "unlock") {
+                    if (handle) { handle.close(); handle = null; }
+                    self.postMessage({ ok: true, step: "unlocked" });
+                  }
+                } catch (err) {
+                  self.postMessage({ ok: false, error: err?.message || String(err) });
+                }
+              };
+            `;
+            const url = URL.createObjectURL(
+              new Blob([workerSrc], { type: "text/javascript" }),
+            );
+            const w = new Worker(url);
+            (window as unknown as { __lkWorker: Worker; __lkWorkerUrl: string }).__lkWorker = w;
+            (window as unknown as { __lkWorkerUrl: string }).__lkWorkerUrl = url;
+            await new Promise<void>((resolve, reject) => {
+              w.onmessage = (ev) =>
+                ev.data.ok ? resolve() : reject(new Error(ev.data.error));
+              w.onerror = (ev) => reject(new Error(ev.message || "worker error"));
+              w.postMessage("lock");
+            });
+          });
+
+          const lockedRes = await runInstall(
+            p,
+            timings,
+            lock,
+            { omit: ["dev"] },
+            true,
+          );
+          expect(lockedRes.ok).toBe(false);
+          // Partial omit must still remove and invalidate lk-other while lk-dev stays readable.
+          expect(
+            (await expectOpReject(p, "node_modules/lk-other/index.js")).rejected,
+          ).toBe(true);
+          expect(await readText(p, "node_modules/lk-dev/index.js")).toBe(
+            "LOCKED_DEV_OK",
+          );
+
+          // Release lock and retry omit -> must succeed and remove lk-dev.
+          await p.evaluate(async () => {
+            const w = (window as unknown as { __lkWorker: Worker; __lkWorkerUrl: string });
+            await new Promise<void>((resolve, reject) => {
+              w.__lkWorker.onmessage = (ev) =>
+                ev.data.ok ? resolve() : reject(new Error(ev.data.error));
+              w.__lkWorker.postMessage("unlock");
+            });
+            w.__lkWorker.terminate();
+            URL.revokeObjectURL(w.__lkWorkerUrl);
+          });
+
+          const retryRes = await runInstall(
+            p,
+            timings,
+            lock,
+            { omit: ["dev"] },
+            true,
+          );
+          expect(retryRes.ok).toBe(true);
+          expect(
+            (await expectOpReject(p, "node_modules/lk-dev/index.js")).rejected,
+          ).toBe(true);
+
+          await disposeProject(p, timings);
+        });
+        return { lockErrorPropagated: true, recoveredAfterUnlock: true };
       },
     );
   });
