@@ -122,7 +122,7 @@ fn normalize_watch_base_path(path: &Path) -> io::Result<PathBuf> {
     let abs = if path.starts_with("/") {
         path.to_path_buf()
     } else {
-        tokio_fs_ext::current_dir()?.join(path)
+        pm::project()?.cwd().join(path)
     };
     let mut out = Vec::new();
     for comp in abs.components() {
@@ -165,7 +165,7 @@ async fn open_opfs_dir_for_watch(virt_path: &Path) -> io::Result<OpfsDirectoryHa
         .map_err(js_to_io_error)?
         .unchecked_into();
 
-    let cwd = tokio_fs_ext::current_dir().ok();
+    let cwd = pm::project().ok().map(|p| p.cwd());
     let mut cur_virt = PathBuf::from("/");
     for comp in virt_path.components() {
         if let Component::Normal(seg) = comp {
