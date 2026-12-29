@@ -1,0 +1,962 @@
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+
+test.setTimeout(90_000);
+
+const repoRoot = path.resolve(__dirname, "../..");
+const utooWebDir = path.join(repoRoot, "packages/utoo-web");
+
+let server: http.Server | undefined;
+let serverUrl = "";
+let tempBundleDir = "";
+
+async function bundleMinimalHarness(): Promise<string> {
+  // Resolve webpack from @utoo/web's direct devDependencies so CI never relies on unlisted globals.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const webpack = require(
+    require.resolve("webpack", { paths: [utooWebDir] }),
+  ) as typeof import("webpack");
+
+  tempBundleDir = fs.mkdtempSync(path.join(os.tmpdir(), "utooweb-dev-lifecycle-"));
+  const entryPath = path.join(tempBundleDir, "entry.mjs");
+  const outName = "app.js";
+
+  const entrySource = [
+    `import { Project } from ${JSON.stringify(path.join(utooWebDir, "esm/index.js"))};`,
+    `import workerUrl from ${JSON.stringify(path.join(utooWebDir, "esm/workerInline.js"))};`,
+    `import threadWorkerUrl from ${JSON.stringify(path.join(utooWebDir, "esm/threadWorkerInline.js"))};`,
+    `import loaderWorkerUrl from ${JSON.stringify(path.join(utooWebDir, "esm/loaderWorkerInline.js"))};`,
+    "",
+    "const params = new URLSearchParams(location.search);",
+    'const cwd = params.get("cwd") || "/dev-lifecycle-project";',
+    'const logFilter = params.get("logFilter") || "warn,utoo_wasm=info";',
+    "const project = new Project({",
+    "  cwd,",
+    "  workerUrl,",
+    "  threadWorkerUrl,",
+    "  loaderWorkerUrl,",
+    '  wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
+    "  loadersImportMap: {",
+    '    "async-pure-loader": [',
+    '      "let n = 0;",',
+    `      "const bc = new BroadcastChannel('__loader_sync__');",`,
+    '      "module.exports = function(source) {",',
+    '      "  const cb = this.async();",',
+    '      "  const id = ++n;",',
+    '      "  const delay = id <= 3 ? 1 : 40;",',
+    `      "  bc.postMessage({ type: 'enter', id, path: this.resourcePath });",`,
+    '      "  setTimeout(() => {",',
+    '      "    cb(null, source);",',
+    '      "  }, delay);",',
+    '      "};",',
+    '    ].join("\\n"),',
+    "  },",
+    "  logFilter,",
+    "});",
+    'await project.mkdir(".", { recursive: true });',
+    "window.project = project;",
+    "window.mountCompanionProject = async (companionCwd = cwd) => {",
+    "  const companion = new Project({",
+    "    cwd: companionCwd,",
+    "    workerUrl,",
+    "    threadWorkerUrl,",
+    "    loaderWorkerUrl,",
+    '    wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
+    "    logFilter,",
+    "  });",
+    "  await companion.mount();",
+    "  return companion;",
+    "};",
+  ].join("\n");
+
+  fs.writeFileSync(entryPath, entrySource, "utf8");
+
+  await new Promise<void>((resolve, reject) => {
+    const compiler = webpack({
+      mode: "development",
+      devtool: false,
+      target: "web",
+      entry: entryPath,
+      output: {
+        path: tempBundleDir,
+        filename: outName,
+      },
+      experiments: {
+        topLevelAwait: true,
+      },
+      resolve: {
+        extensions: [".ts", ".js", ".mjs", ".json"],
+        alias: {
+          "@utoo/pack-shared": path.join(
+            repoRoot,
+            "packages/pack-shared/esm/index.js",
+          ),
+        },
+        modules: [
+          path.join(utooWebDir, "node_modules"),
+          path.join(repoRoot, "node_modules"),
+        ],
+      },
+      module: {
+        rules: [
+          {
+            test: /\.m?js$/,
+            resolve: {
+              fullySpecified: false,
+            },
+          },
+        ],
+      },
+    });
+
+    compiler.run((err, stats) => {
+      compiler.close((closeErr) => {
+        if (err || closeErr) {
+          reject(err || closeErr);
+          return;
+        }
+        if (stats?.hasErrors()) {
+          reject(new Error(stats.toString({ errors: true })));
+          return;
+        }
+        resolve();
+      });
+    });
+  });
+
+  return fs.readFileSync(path.join(tempBundleDir, outName), "utf8");
+}
+
+test.beforeAll(async () => {
+  const bundleJs = await bundleMinimalHarness();
+  const wasmBytes = fs.readFileSync(
+    path.join(utooWebDir, "esm/utoo/index_bg.wasm"),
+  );
+  const html =
+    '<!doctype html><html><head><meta charset="utf-8"></head><body><script src="/app.js"></script></body></html>';
+
+  server = http.createServer((req, res) => {
+    const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+    if (pathname === "/app.js") {
+      res.writeHead(200, {
+        "Content-Type": "application/javascript; charset=utf-8",
+      });
+      res.end(bundleJs);
+      return;
+    }
+    if (pathname === "/index_bg.wasm") {
+      res.writeHead(200, { "Content-Type": "application/wasm" });
+      res.end(wasmBytes);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(html);
+  });
+
+  await new Promise<void>((resolve) =>
+    server!.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const addr = server.address() as { port: number };
+  serverUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+test.afterAll(async () => {
+  if (server) {
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
+  }
+  if (tempBundleDir) {
+    fs.rmSync(tempBundleDir, { recursive: true, force: true });
+  }
+});
+
+const makeHeavyModule = (seed: number, count = 40) => {
+  const lines = [`export const seed = ${seed};`];
+  for (let i = 0; i < count; i += 1) {
+    lines.push(`export const item_${i} = ${i} + ${seed};`);
+  }
+  lines.push(`export const total = item_0 + item_${count - 1};`);
+  return lines.join("\n");
+};
+
+const bootMinimalProject = async (
+  page: Page,
+  cwd: string,
+  workerHook = "",
+) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (err) => {
+    pageErrors.push(err.message);
+  });
+  page.on("console", (msg) => {
+    const text = msg.text();
+    if (/panicked at|aggregated_update_info must not called concurrently/i.test(text)) {
+      pageErrors.push(text);
+    }
+  });
+
+  await page.addInitScript((workerHook) => {
+    const origCreateObjectURL = URL.createObjectURL.bind(URL);
+    (window as unknown as Record<string, unknown>).__fsoStats = {
+      created: 0,
+      disconnected: 0,
+      callbacks: 0,
+    };
+    const bc = new BroadcastChannel("__fso_telemetry__");
+    bc.onmessage = (ev) => {
+      const stats = (
+        window as unknown as {
+          __fsoStats: {
+            created: number;
+            disconnected: number;
+            callbacks: number;
+          };
+        }
+      ).__fsoStats;
+      const m = ev.data?.__fsoMetric;
+      if (m === "created") stats.created += 1;
+      if (m === "disconnected") stats.disconnected += 1;
+      if (m === "callback") stats.callbacks += 1;
+    };
+    const hook = `
+      ${workerHook}
+      ;(() => {
+        if (typeof FileSystemObserver === "function" && !self.__fsoHooked) {
+          self.__fsoHooked = true;
+          const bc = new BroadcastChannel("__fso_telemetry__");
+          const OrigFSO = FileSystemObserver;
+          self.FileSystemObserver = class extends OrigFSO {
+            constructor(cb) {
+              super((records, obs) => {
+                bc.postMessage({ __fsoMetric: "callback", count: records?.length ?? 0 });
+                return cb(records, obs);
+              });
+              bc.postMessage({ __fsoMetric: "created" });
+            }
+            disconnect() {
+              bc.postMessage({ __fsoMetric: "disconnected" });
+              return super.disconnect();
+            }
+          };
+        }
+      })();
+    \n`;
+    URL.createObjectURL = ((obj: Blob | MediaSource) => {
+      if (
+        obj instanceof Blob &&
+        (!obj.type || obj.type.includes("javascript"))
+      ) {
+        return origCreateObjectURL(
+          new Blob([hook, obj], {
+            type: obj.type || "application/javascript",
+          }),
+        );
+      }
+      return origCreateObjectURL(obj);
+    }) as typeof URL.createObjectURL;
+  }, workerHook);
+
+  await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}`);
+  await page.waitForFunction(
+    () => Boolean((window as unknown as { project?: unknown }).project),
+    {
+      timeout: 15_000,
+    },
+  );
+  await page.evaluate(async () => {
+    const project = (window as any).project;
+    const entries = await project.readdir(".");
+    for (const entry of entries) {
+      await project.rm(entry.name, { recursive: true });
+    }
+    await project.mkdir("src", { recursive: true });
+    await project.writeFile(
+      "package.json",
+      JSON.stringify({
+        name: "dev-lifecycle-minimal",
+        private: true,
+        version: "1.0.0",
+      }),
+      "utf8",
+    );
+  });
+
+  return pageErrors;
+};
+
+test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
+  test("disconnects FileSystemObserver on DevSession.close() and emits per-edit aggregated updateInfoSubscribe events across dev() restarts", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-2bc");
+
+    const result = await page.evaluate(async () => {
+      type RecordedUpdate = {
+        updateType: string;
+        value?: { duration: number; tasks: number } | null;
+      };
+
+      const project = (window as any).project;
+      await project.writeFile(
+        "src/index.ts",
+        `import { msg } from "./dep";\nconsole.log(msg);\n`,
+        "utf8",
+      );
+      await project.writeFile(
+        "src/dep.ts",
+        `export const msg = "v0";\n`,
+        "utf8",
+      );
+
+      const devConfig = {
+        entry: [{ import: "./src/index.ts" }],
+        output: { path: "dist" },
+      };
+
+      const startSession = async () => {
+        let resolveFirst!: () => void;
+        const firstUpdate = new Promise<void>((r) => {
+          resolveFirst = r;
+        });
+        let seenFirst = false;
+        const session = await project.dev({
+          config: devConfig,
+          onUpdate: () => {
+            if (!seenFirst) {
+              seenFirst = true;
+              resolveFirst();
+            }
+          },
+        });
+        await firstUpdate;
+        const distFiles = await project.readdir("dist");
+        const mainChunk = distFiles.find(
+          (e: { name: string }) =>
+            e.name.endsWith(".js") && !e.name.includes("turbopack"),
+        );
+
+        let resolveHmr: (() => void) | null = null;
+        if (mainChunk) {
+          await session.hmrSubscribe(mainChunk.name, (u: any) => {
+            if (u?.type && u.type !== "issues" && resolveHmr) {
+              const fn = resolveHmr;
+              resolveHmr = null;
+              fn();
+            }
+          });
+        }
+
+        return {
+          session,
+          waitNextHmr: () =>
+            new Promise<void>((r) => {
+              resolveHmr = r;
+            }),
+        };
+      };
+
+      const events: RecordedUpdate[] = [];
+      const waitForNewNonZeroEnd = async (baseline: number, timeoutMs = 2_000) => {
+        const deadline = performance.now() + timeoutMs;
+        while (performance.now() < deadline) {
+          const delta = events.slice(baseline);
+          if (
+            delta.some(
+              (e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0,
+            )
+          ) {
+            return delta;
+          }
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return events.slice(baseline);
+      };
+
+      const runEdit = async (
+        handle: Awaited<ReturnType<typeof startSession>>,
+        nextValue: string,
+      ) => {
+        const baseline = events.length;
+        const fsoBefore = (window as any).__fsoStats.callbacks;
+        const hmrDone = handle.waitNextHmr();
+        await project.writeFile(
+          "src/dep.ts",
+          `export const msg = ${JSON.stringify(nextValue)};\n`,
+          "utf8",
+        );
+        await hmrDone;
+        const delta = await waitForNewNonZeroEnd(baseline, 800);
+        const callbacksDelta = (window as any).__fsoStats.callbacks - fsoBefore;
+        return { delta, callbacksDelta };
+      };
+
+      const s1 = await startSession();
+      project.updateInfoSubscribe(20, (message: RecordedUpdate) => {
+        events.push(message);
+      });
+      // Drain buffered initial compilation events before measuring per-edit deltas.
+      await new Promise((r) => setTimeout(r, 150));
+
+      const s1Edit1 = await runEdit(s1, "s1-v1");
+      const s1Edit2 = await runEdit(s1, "s1-v2");
+      await s1.session.close();
+
+      const s2 = await startSession();
+      await new Promise((r) => setTimeout(r, 150));
+      const s2Edit1 = await runEdit(s2, "s2-v1");
+      const s2Edit2 = await runEdit(s2, "s2-v2");
+      await s2.session.close();
+
+      const s3 = await startSession();
+      await new Promise((r) => setTimeout(r, 150));
+      const s3Edit1 = await runEdit(s3, "s3-v1");
+      const s3Edit2 = await runEdit(s3, "s3-v2");
+      await s3.session.close();
+
+      await new Promise((r) => setTimeout(r, 50));
+
+      return {
+        fsoStats: (window as any).__fsoStats,
+        edits: {
+          s1Edit1,
+          s1Edit2,
+          s2Edit1,
+          s2Edit2,
+          s3Edit1,
+          s3Edit2,
+        },
+      };
+    });
+
+    expect(pageErrors).toEqual([]);
+    expect(result.fsoStats.created).toBe(3);
+    expect(result.fsoStats.disconnected).toBe(3);
+    for (const [label, edit] of Object.entries(result.edits)) {
+      expect(edit.callbacksDelta, `${label} FSO callbacks`).toBeGreaterThanOrEqual(1);
+      expect(
+        edit.delta.some((e) => e.updateType === "start"),
+        `${label} should emit start`,
+      ).toBe(true);
+      expect(
+        edit.delta.some(
+          (e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0,
+        ),
+        `${label} should emit non-zero end before close()`,
+      ).toBe(true);
+    }
+  });
+
+  test("supports re-subscribing updateInfoSubscribe in every dev() round without concurrent take() panic", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-resubscribe");
+
+    const result = await page.evaluate(async () => {
+      type RecordedUpdate = {
+        updateType: string;
+        value?: { duration: number; tasks: number } | null;
+      };
+
+      const project = (window as any).project;
+      await project.writeFile(
+        "src/index.ts",
+        `import { msg } from "./dep";\nconsole.log(msg);\n`,
+        "utf8",
+      );
+      await project.writeFile(
+        "src/dep.ts",
+        `export const msg = "init";\n`,
+        "utf8",
+      );
+
+      const devConfig = {
+        entry: [{ import: "./src/index.ts" }],
+        output: { path: "dist" },
+      };
+
+      const startSession = async () => {
+        let resolveFirst!: () => void;
+        const firstUpdate = new Promise<void>((r) => {
+          resolveFirst = r;
+        });
+        let seenFirst = false;
+        const session = await project.dev({
+          config: devConfig,
+          onUpdate: () => {
+            if (!seenFirst) {
+              seenFirst = true;
+              resolveFirst();
+            }
+          },
+        });
+        await firstUpdate;
+        const distFiles = await project.readdir("dist");
+        const mainChunk = distFiles.find(
+          (e: { name: string }) =>
+            e.name.endsWith(".js") && !e.name.includes("turbopack"),
+        );
+        let resolveHmr: (() => void) | null = null;
+        if (mainChunk) {
+          await session.hmrSubscribe(mainChunk.name, (u: any) => {
+            if (u?.type && u.type !== "issues" && resolveHmr) {
+              const fn = resolveHmr;
+              resolveHmr = null;
+              fn();
+            }
+          });
+        }
+        return {
+          session,
+          waitNextHmr: () =>
+            new Promise<void>((r) => {
+              resolveHmr = r;
+            }),
+        };
+      };
+
+      const subscriberLogs: RecordedUpdate[][] = [];
+      const waitForAllSubscribersEnd = async (
+        baselines: number[],
+        timeoutMs = 1_500,
+      ) => {
+        const deadline = performance.now() + timeoutMs;
+        while (performance.now() < deadline) {
+          const allReady = baselines.every((base, idx) =>
+            subscriberLogs[idx]
+              .slice(base)
+              .some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+          );
+          if (allReady) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return baselines.map((base, idx) => subscriberLogs[idx].slice(base));
+      };
+
+      const roundResults: Array<{
+        round: number;
+        edit1Deltas: RecordedUpdate[][];
+        edit2Deltas: RecordedUpdate[][];
+        closeOutcome: "closed" | "close_timeout";
+      }> = [];
+
+      for (const [roundIdx, aggMs] of [0, 0, 20].entries()) {
+        const handle = await startSession();
+        const log: RecordedUpdate[] = [];
+        subscriberLogs.push(log);
+        project.updateInfoSubscribe(aggMs, (message: RecordedUpdate) => {
+          log.push(message);
+        });
+        await new Promise((r) => setTimeout(r, 150));
+
+        const base1 = subscriberLogs.map((l) => l.length);
+        const hmr1 = handle.waitNextHmr();
+        await Promise.race([
+          project.writeFile(
+            "src/dep.ts",
+            `export const msg = "r${roundIdx}-e1";\n`,
+            "utf8",
+          ),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`writeFile hung in round ${roundIdx} edit 1`)), 3_000),
+          ),
+        ]);
+        await Promise.race([
+          hmr1,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`HMR hung in round ${roundIdx} edit 1`)), 3_000),
+          ),
+        ]);
+        const edit1Deltas = await waitForAllSubscribersEnd(base1, 800);
+
+        const base2 = subscriberLogs.map((l) => l.length);
+        const hmr2 = handle.waitNextHmr();
+        await Promise.race([
+          project.writeFile(
+            "src/dep.ts",
+            `export const msg = "r${roundIdx}-e2";\n`,
+            "utf8",
+          ),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`writeFile hung in round ${roundIdx} edit 2`)), 3_000),
+          ),
+        ]);
+        await Promise.race([
+          hmr2,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`HMR hung in round ${roundIdx} edit 2`)), 3_000),
+          ),
+        ]);
+        const edit2Deltas = await waitForAllSubscribersEnd(base2, 800);
+
+        const closeOutcome = await Promise.race([
+          handle.session.close().then(() => "closed" as const),
+          new Promise<"close_timeout">((r) =>
+            setTimeout(() => r("close_timeout"), 5_000),
+          ),
+        ]);
+
+        roundResults.push({
+          round: roundIdx + 1,
+          edit1Deltas,
+          edit2Deltas,
+          closeOutcome,
+        });
+      }
+
+      return { roundResults };
+    });
+
+    expect(pageErrors).toEqual([]);
+    expect(result.roundResults).toHaveLength(3);
+    for (const r of result.roundResults) {
+      expect(r.closeOutcome, `round ${r.round} close()`).toBe("closed");
+      expect(r.edit1Deltas).toHaveLength(r.round);
+      expect(r.edit2Deltas).toHaveLength(r.round);
+      for (const [subIdx, delta] of r.edit1Deltas.entries()) {
+        expect(
+          delta.some((e) => e.updateType === "start"),
+          `round ${r.round} edit 1 subscriber ${subIdx} start`,
+        ).toBe(true);
+        expect(
+          delta.some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+          `round ${r.round} edit 1 subscriber ${subIdx} end`,
+        ).toBe(true);
+      }
+      for (const [subIdx, delta] of r.edit2Deltas.entries()) {
+        expect(
+          delta.some((e) => e.updateType === "start"),
+          `round ${r.round} edit 2 subscriber ${subIdx} start`,
+        ).toBe(true);
+        expect(
+          delta.some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+          `round ${r.round} edit 2 subscriber ${subIdx} end`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  test("preserves active updateInfoSubscribe stream when mounting a companion Project on the shared Worker", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-companion");
+
+    const result = await page.evaluate(async () => {
+      type RecordedUpdate = {
+        updateType: string;
+        value?: { duration: number; tasks: number } | null;
+      };
+
+      const project = (window as any).project;
+      await project.writeFile(
+        "src/index.ts",
+        `import { msg } from "./dep";\nconsole.log(msg);\n`,
+        "utf8",
+      );
+      await project.writeFile(
+        "src/dep.ts",
+        `export const msg = "v0";\n`,
+        "utf8",
+      );
+
+      let resolveFirst!: () => void;
+      const firstUpdate = new Promise<void>((r) => {
+        resolveFirst = r;
+      });
+      let seenFirst = false;
+      const session = await project.dev({
+        config: {
+          entry: [{ import: "./src/index.ts" }],
+          output: { path: "dist" },
+        },
+        onUpdate: () => {
+          if (!seenFirst) {
+            seenFirst = true;
+            resolveFirst();
+          }
+        },
+      });
+      await firstUpdate;
+
+      const distFiles = await project.readdir("dist");
+      const mainChunk = distFiles.find(
+        (e: { name: string }) =>
+          e.name.endsWith(".js") && !e.name.includes("turbopack"),
+      );
+      let resolveHmr: (() => void) | null = null;
+      if (mainChunk) {
+        await session.hmrSubscribe(mainChunk.name, (u: any) => {
+          if (u?.type && u.type !== "issues" && resolveHmr) {
+            const fn = resolveHmr;
+            resolveHmr = null;
+            fn();
+          }
+        });
+      }
+      const waitNextHmr = () =>
+        new Promise<void>((r) => {
+          resolveHmr = r;
+        });
+
+      const events: RecordedUpdate[] = [];
+      project.updateInfoSubscribe(20, (message: RecordedUpdate) => {
+        events.push(message);
+      });
+      await new Promise((r) => setTimeout(r, 150));
+
+      const waitForNewNonZeroEnd = async (baseline: number) => {
+        const deadline = performance.now() + 800;
+        while (performance.now() < deadline) {
+          const delta = events.slice(baseline);
+          if (
+            delta.some(
+              (e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0,
+            )
+          ) {
+            return delta;
+          }
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return events.slice(baseline);
+      };
+
+      const preBase = events.length;
+      const preHmr = waitNextHmr();
+      await project.writeFile("src/dep.ts", `export const msg = "v1";\n`, "utf8");
+      await preHmr;
+      const preCompanionDelta = await waitForNewNonZeroEnd(preBase);
+
+      // Mount a second Project sharing the same Worker and cwd (invokes ProjectInternal.init).
+      await (window as any).mountCompanionProject("/dev-lifecycle-companion");
+
+      const postBase1 = events.length;
+      const postHmr1 = waitNextHmr();
+      await project.writeFile("src/dep.ts", `export const msg = "v2";\n`, "utf8");
+      await postHmr1;
+      const postCompanionEdit1Delta = await waitForNewNonZeroEnd(postBase1);
+
+      const postBase2 = events.length;
+      const postHmr2 = waitNextHmr();
+      await project.writeFile("src/dep.ts", `export const msg = "v3";\n`, "utf8");
+      await postHmr2;
+      const postCompanionEdit2Delta = await waitForNewNonZeroEnd(postBase2);
+
+      await session.close();
+
+      return {
+        preCompanionDelta,
+        postCompanionEdit1Delta,
+        postCompanionEdit2Delta,
+      };
+    });
+
+    expect(pageErrors).toEqual([]);
+    for (const [label, delta] of Object.entries(result)) {
+      expect(
+        delta.some((e) => e.updateType === "start"),
+        `${label} start`,
+      ).toBe(true);
+      expect(
+        delta.some((e) => e.updateType === "end" && (e.value?.tasks ?? 0) > 0),
+        `${label} non-zero end`,
+      ).toBe(true);
+    }
+  });
+
+  test("releases cancelled aggregation callbacks during rapid edits and close", async ({
+    page,
+  }) => {
+    const workerReady = page.waitForEvent("worker");
+    const workerHook = `
+      for (const name of ["instantiate", "instantiateStreaming"]) {
+        const instantiate = WebAssembly[name];
+        if (!instantiate) continue;
+        WebAssembly[name] = async function (...args) {
+          const result = await instantiate.apply(WebAssembly, args);
+          self.__externrefs = (result.instance || result).exports.__wbindgen_externrefs;
+          return result;
+        };
+      }
+    `;
+    const pageErrors = await bootMinimalProject(page, "/dev-timer-cleanup", workerHook);
+    const worker = await workerReady;
+    // Table capacity grows in chunks, so count live function references.
+    const liveCallbacks = () =>
+      worker.evaluate(() => {
+        const table = (self as any).__externrefs as WebAssembly.Table;
+        let count = 0;
+        for (let i = 0; i < table.length; i++) {
+          if (typeof table.get(i) === "function") count++;
+        }
+        return count;
+      });
+
+    const controller = await page.evaluateHandle(async () => {
+      const project = (window as any).project;
+      const write = (value: number) =>
+        project.writeFile("src/index.ts", `console.log(${value});\n`);
+      await write(0);
+      let builds = 0;
+      let completed = 0;
+      const aggregated: string[] = [];
+      // The immediate subscriber lets each edit finish before we restart the
+      // long aggregation window. close() should flush that window just once.
+      project.updateInfoSubscribe(0, (event: any) => {
+        if (event.updateType === "end" && event.value?.tasks > 0) completed++;
+      });
+      project.updateInfoSubscribe(60_000, (event: any) => {
+        aggregated.push(event.updateType);
+      });
+      const session = await project.dev({
+        config: {
+          entry: [{ import: "./src/index.ts" }],
+          output: { path: "dist" },
+        },
+        onUpdate: () => {
+          builds++;
+        },
+      });
+      const waitForBuild = async (prevBuilds: number, prevEnds: number) => {
+        const deadline = performance.now() + 10_000;
+        while (builds === prevBuilds || completed === prevEnds) {
+          if (performance.now() > deadline) {
+            throw new Error(`Missing build or update after ${prevBuilds} builds`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      };
+      await waitForBuild(0, 0);
+      return {
+        async edit(value: number) {
+          const prevBuilds = builds;
+          const prevEnds = completed;
+          await write(value);
+          await waitForBuild(prevBuilds, prevEnds);
+        },
+        close: () => session.close(),
+        aggregated,
+      };
+    });
+
+    await controller.evaluate((c) => c.edit(1));
+    const baseline = await liveCallbacks();
+    await controller.evaluate(async (c) => {
+      for (let i = 2; i <= 13; i++) await c.edit(i);
+      await c.close();
+    });
+    await expect
+      .poll(() => controller.evaluate((c) => c.aggregated), { timeout: 5_000 })
+      .toEqual(["start", "end"]);
+    // Cancelled timers used to retain two callbacks per edit in the live worker.
+    await expect
+      .poll(liveCallbacks, { timeout: 5_000 })
+      .toBeLessThanOrEqual(baseline);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("completes DevSession.close() without hanging when closed mid-fanout with active async loaders", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-2a");
+    const modCount = 80;
+    const initialModBody = makeHeavyModule(0, 30);
+
+    const result = await page.evaluate(
+      async ({ count, initBody }) => {
+        const project = (window as any).project;
+        let maxEnteredId = 0;
+        let resolveEnter4: (() => void) | null = null;
+        const entered4 = new Promise<void>((r) => {
+          resolveEnter4 = r;
+        });
+        const loaderBc = new BroadcastChannel("__loader_sync__");
+        loaderBc.onmessage = (ev) => {
+          if (ev.data?.type === "enter") {
+            maxEnteredId = Math.max(maxEnteredId, ev.data.id);
+            if (ev.data.id >= 4 && resolveEnter4) {
+              const fn = resolveEnter4;
+              resolveEnter4 = null;
+              fn();
+            }
+          }
+        };
+
+        const imports: string[] = [];
+        const sums: string[] = [];
+        for (let i = 0; i < count; i += 1) {
+          await project.writeFile(`src/m_${i}.ts`, initBody, "utf8");
+          imports.push(`import { total as t_${i} } from "./m_${i}";`);
+          sums.push(`t_${i}`);
+        }
+        const fullHome = `${imports.join("\n")}\nexport const total = ${sums.join(" + ")};\n`;
+        const stubHome = `export const total = 0;\n`;
+        await project.writeFile("src/Home.ts", stubHome, "utf8");
+        await project.writeFile(
+          "src/index.ts",
+          `import { total } from "./Home";\nconsole.log(total);\n`,
+          "utf8",
+        );
+
+        let resolveFirst!: () => void;
+        const firstUpdate = new Promise<void>((r) => {
+          resolveFirst = r;
+        });
+        let seenFirst = false;
+        const session = await project.dev({
+          config: {
+            entry: [{ import: "./src/index.ts" }],
+            output: { path: "dist" },
+            module: {
+              rules: {
+                "*.ts": {
+                  loaders: [{ loader: "async-pure-loader" }],
+                },
+              },
+            },
+          },
+          onUpdate: () => {
+            if (!seenFirst) {
+              seenFirst = true;
+              resolveFirst();
+            }
+          },
+        });
+        await firstUpdate;
+
+        // Wait until child module #4 enters loaderWorker while ~60+ sibling modules are still
+        // queued in TurboTasks, then invoke session.close() immediately.
+        await project.writeFile("src/Home.ts", fullHome, "utf8");
+        await entered4;
+
+        const t0 = performance.now();
+        const closeOutcome = await Promise.race([
+          session.close().then(() => "closed" as const),
+          new Promise<"hung_timeout">((r) =>
+            setTimeout(() => r("hung_timeout"), 10_000),
+          ),
+        ]);
+        const elapsedMs = Math.round(performance.now() - t0);
+        loaderBc.close();
+        await new Promise((r) => setTimeout(r, 50));
+
+        return {
+          closeOutcome,
+          elapsedMs,
+          maxEnteredId,
+          fsoStats: (window as any).__fsoStats,
+        };
+      },
+      { count: modCount, initBody: initialModBody },
+    );
+
+    expect(pageErrors).toEqual([]);
+    expect(result.closeOutcome).toBe("closed");
+    expect(result.fsoStats.created).toBe(1);
+    expect(result.fsoStats.disconnected).toBe(1);
+  });
+});

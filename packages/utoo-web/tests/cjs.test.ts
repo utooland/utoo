@@ -264,6 +264,19 @@ self.__testResult = resolved;
     expect(frame?.line).toBe(5);
   });
 
+  it("keeps an inline sourceURL on the same line as CJS code", async () => {
+    testState.files.set(
+      "/project/entry.js",
+      "self.__testResult = new Error().stack; //# sourceURL=/original/entry.ts",
+    );
+    await cjs("/project/entry.js", {});
+    const frame = parseLineInfo(
+      (globalThis as any).__testResult,
+      "/original/entry.ts",
+    );
+    expect(frame?.line).toBe(1);
+  });
+
   it("preserves line 1 errors without wrapper line shifts", async () => {
     testState.files.set(
       "/project/line1.js",

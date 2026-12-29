@@ -14,13 +14,14 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::{
+    cell::RefCell,
     collections::HashSet,
     ops::Deref,
     path::{Path, PathBuf},
     str::FromStr,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, LazyLock,
     },
     time::Duration,
 };
@@ -74,6 +75,61 @@ unsafe extern "C" {
 const MAX_CACHED_BUILD_PROJECTS: usize = 2;
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 static GLOBAL_BUILD_PROJECTS: RwLock<Vec<Arc<PackProject>>> = RwLock::new(Vec::new());
+
+#[derive(Clone)]
+enum UpdateInfoTarget {
+    Idle,
+    Active(UtooTurboTasks),
+    Disposed,
+}
+
+impl UpdateInfoTarget {
+    fn same_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Idle, Self::Idle) | (Self::Disposed, Self::Disposed) => true,
+            (Self::Active(a), Self::Active(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+static UPDATE_INFO_TARGET: LazyLock<(
+    tokio::sync::watch::Sender<UpdateInfoTarget>,
+    tokio::sync::watch::Receiver<UpdateInfoTarget>,
+)> = LazyLock::new(|| tokio::sync::watch::channel(UpdateInfoTarget::Idle));
+
+fn current_active_turbo_tasks() -> Option<UtooTurboTasks> {
+    if let Some(dev) = GLOBAL_DEV_PROJECT.read().as_ref() {
+        return Some(dev.turbo_tasks.clone());
+    }
+    GLOBAL_BUILD_PROJECTS
+        .read()
+        .last()
+        .map(|project| project.turbo_tasks.clone())
+}
+
+fn set_update_info_target(next: UpdateInfoTarget) {
+    UPDATE_INFO_TARGET.0.send_if_modified(|current| {
+        if current.same_target(&next) {
+            false
+        } else {
+            *current = next;
+            true
+        }
+    });
+}
+
+pub(crate) fn refresh_update_info_target() {
+    let next = match current_active_turbo_tasks() {
+        Some(turbo_tasks) => UpdateInfoTarget::Active(turbo_tasks),
+        None => UpdateInfoTarget::Idle,
+    };
+    set_update_info_target(next);
+}
+
+fn mark_update_info_disposed() {
+    set_update_info_target(UpdateInfoTarget::Disposed);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReservationKind {
@@ -189,6 +245,7 @@ pub struct RootTask {
 impl Drop for RootTask {
     fn drop(&mut self) {
         tracing::debug!("RootTask dropped, disposing subscription");
+        let _guard = runtime().enter();
         self.turbo_tasks.dispose_root_task(self.task_id);
     }
 }
@@ -443,12 +500,16 @@ async fn finish_retired_slots(
 
 fn retire_dev_slot() -> Vec<(Arc<PackProject>, OutputReservationGuard)> {
     // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS.
-    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
-    let mut dev_guard = GLOBAL_DEV_PROJECT.write();
-    let Some(project) = dev_guard.take() else {
-        return Vec::new();
+    let retired = {
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        let mut dev_guard = GLOBAL_DEV_PROJECT.write();
+        let Some(project) = dev_guard.take() else {
+            return Vec::new();
+        };
+        push_draining_reservations_locked(&mut in_flight, [project])
     };
-    push_draining_reservations_locked(&mut in_flight, [project])
+    refresh_update_info_target();
+    retired
 }
 
 fn retire_build_slots<F>(mut predicate: F) -> Vec<(Arc<PackProject>, OutputReservationGuard)>
@@ -456,22 +517,26 @@ where
     F: FnMut(&PackProject) -> bool,
 {
     // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS.
-    let mut in_flight = IN_FLIGHT_OUTPUTS.write();
-    let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
-    let mut removed = Vec::new();
-    let mut remaining = Vec::with_capacity(build_guard.len());
-    for project in build_guard.drain(..) {
-        if predicate(&project) {
-            removed.push(project);
-        } else {
-            remaining.push(project);
+    let retired = {
+        let mut in_flight = IN_FLIGHT_OUTPUTS.write();
+        let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
+        let mut removed = Vec::new();
+        let mut remaining = Vec::with_capacity(build_guard.len());
+        for project in build_guard.drain(..) {
+            if predicate(&project) {
+                removed.push(project);
+            } else {
+                remaining.push(project);
+            }
         }
-    }
-    *build_guard = remaining;
-    if removed.is_empty() {
-        return Vec::new();
-    }
-    push_draining_reservations_locked(&mut in_flight, removed)
+        *build_guard = remaining;
+        if removed.is_empty() {
+            return Vec::new();
+        }
+        push_draining_reservations_locked(&mut in_flight, removed)
+    };
+    refresh_update_info_target();
+    retired
 }
 
 pub async fn stop_dev_project() -> Result<()> {
@@ -549,6 +614,7 @@ pub async fn dispose_pack_project() -> Result<()> {
         let candidates = dev_guard.take().into_iter().chain(build_guard.drain(..));
         push_draining_reservations_locked(&mut in_flight, candidates)
     };
+    mark_update_info_disposed();
 
     let mut first_err = finish_retired_slots(draining).await.err();
     if let Err(err) = await_active_shutdowns().await {
@@ -558,6 +624,12 @@ pub async fn dispose_pack_project() -> Result<()> {
         Some(err) => Err(err),
         None => Ok(()),
     }
+}
+
+fn to_pack_js_error(error: &anyhow::Error) -> wasm_bindgen::JsError {
+    wasm_bindgen::JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(
+        &PrettyPrintError(error).to_string(),
+    ))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -574,24 +646,50 @@ pub struct Issue {
     pub import_traces: serde_json::Value,
 }
 
-impl From<&PlainIssue> for Issue {
-    fn from(issue: &PlainIssue) -> Self {
+impl Issue {
+    fn from_plain_with_root(issue: &PlainIssue, real_root: Option<&Path>) -> Self {
+        let mut title = serde_json::to_value(StyledStringSerialize::from(&issue.title)).unwrap();
+        let mut description = issue
+            .description
+            .as_ref()
+            .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap());
+        let mut detail = issue
+            .detail
+            .as_ref()
+            .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap());
+        let mut import_traces = serde_json::to_value(&issue.import_traces).unwrap();
+        let mut file_path = issue.file_path.to_string();
+        let source = issue
+            .source
+            .as_ref()
+            .map(|s| IssueSource::from_plain_with_root(s, real_root));
+
+        if let Some(root) = real_root {
+            if let std::borrow::Cow::Owned(mapped) =
+                crate::virtual_root::rewrite_virtual_paths_in_text(&file_path, root)
+            {
+                file_path = mapped;
+            }
+            crate::virtual_root::rewrite_styled_string_json_to_real(&mut title, root);
+            if let Some(ref mut desc) = description {
+                crate::virtual_root::rewrite_styled_string_json_to_real(desc, root);
+            }
+            if let Some(ref mut det) = detail {
+                crate::virtual_root::rewrite_styled_string_json_to_real(det, root);
+            }
+            crate::virtual_root::rewrite_import_traces_json_to_real(&mut import_traces, root);
+        }
+
         Self {
-            description: issue
-                .description
-                .as_ref()
-                .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap()),
+            description,
             stage: issue.stage.to_string(),
-            file_path: issue.file_path.to_string(),
-            detail: issue
-                .detail
-                .as_ref()
-                .map(|styled| serde_json::to_value(StyledStringSerialize::from(styled)).unwrap()),
+            file_path,
+            detail,
             documentation_link: issue.documentation_link.to_string(),
             severity: issue.severity.as_str().to_string(),
-            source: issue.source.as_ref().map(|source| source.into()),
-            title: serde_json::to_value(StyledStringSerialize::from(&issue.title)).unwrap(),
-            import_traces: serde_json::to_value(&issue.import_traces).unwrap(),
+            source,
+            title,
+            import_traces,
         }
     }
 }
@@ -602,15 +700,16 @@ pub struct IssueSource {
     pub range: Option<IssueSourceRange>,
 }
 
-impl From<&PlainIssueSource> for IssueSource {
-    fn from(
+impl IssueSource {
+    fn from_plain_with_root(
         PlainIssueSource {
             asset: source,
             range,
         }: &PlainIssueSource,
+        real_root: Option<&Path>,
     ) -> Self {
         Self {
-            source: (&**source).into(),
+            source: Source::from_plain_with_root(&**source, real_root),
             range: range.as_ref().map(|range| range.into()),
         }
     }
@@ -622,10 +721,19 @@ pub struct Source {
     pub content: Option<String>,
 }
 
-impl From<&PlainSource> for Source {
-    fn from(source: &PlainSource) -> Self {
+impl Source {
+    fn from_plain_with_root(source: &PlainSource, real_root: Option<&Path>) -> Self {
+        let mut ident = source.ident.to_string();
+        if let Some(root) = real_root {
+            if let std::borrow::Cow::Owned(mapped) =
+                crate::virtual_root::rewrite_virtual_paths_in_text(&ident, root)
+            {
+                ident = mapped;
+            }
+        }
         Self {
-            ident: source.ident.to_string(),
+            ident,
+            // Preserve original user source content verbatim.
             content: match &*source.content {
                 FileContent::Content(content) => match content.content().to_str() {
                     std::result::Result::Ok(str) => Some(str.into_owned()),
@@ -1491,9 +1599,16 @@ async fn run_entrypoints_build(
         let compile_ms = start.elapsed().as_secs_f64() * 1000.0;
         tracing::info!("build finished in {:.1}ms", compile_ms);
 
-        let result = TurbopackResult {
-            issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
-            persistent_cache_stats: None,
+        let result = {
+            let real_root =
+                crate::virtual_root::absolute_opfs_root(&project_for_build.project_root);
+            TurbopackResult {
+                issues: issues
+                    .iter()
+                    .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                    .collect(),
+                persistent_cache_stats: None,
+            }
         };
         let json_str =
             serde_json::to_string(&result).map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -1514,15 +1629,17 @@ async fn run_entrypoints_build(
             if error.is_cancelled() {
                 JsError::new("AbortError: build was disposed")
             } else {
-                JsError::new(&format!("Failed to run build task: {error:?}"))
+                JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+                    "Failed to run build task: {error:?}"
+                )))
             }
         })?
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
 
     if let Some(expected_assets) = expected_assets {
         sync_expected_output_assets(&pack_project, &expected_assets, sync_mode)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let js_val = js_sys::JSON::parse(&json_str)
@@ -1542,17 +1659,21 @@ fn find_and_touch_matching_build_project(
     cache_dir: &Option<PathBuf>,
     cache_limits: PersistentCacheLimits,
 ) -> Option<Arc<PackProject>> {
-    let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
-    let idx = build_guard.iter().position(|existing| {
-        existing.project_root == project_root
-            && existing.config_json == config_json
-            && watch_ignored_equivalent(&existing.watch_ignored, watch_ignored)
-            && existing.persistent_caching == persistent_caching
-            && existing.cache_dir == *cache_dir
-            && existing.cache_limits == cache_limits
-    })?;
-    let matched = build_guard.remove(idx);
-    build_guard.push(matched.clone());
+    let matched = {
+        let mut build_guard = GLOBAL_BUILD_PROJECTS.write();
+        let idx = build_guard.iter().position(|existing| {
+            existing.project_root == project_root
+                && existing.config_json == config_json
+                && watch_ignored_equivalent(&existing.watch_ignored, watch_ignored)
+                && existing.persistent_caching == persistent_caching
+                && existing.cache_dir == *cache_dir
+                && existing.cache_limits == cache_limits
+        })?;
+        let matched = build_guard.remove(idx);
+        build_guard.push(matched.clone());
+        matched
+    };
+    refresh_update_info_target();
     Some(matched)
 }
 
@@ -1584,6 +1705,7 @@ async fn init_and_store_build_project(
 
         push_draining_reservations_locked(&mut in_flight, removed)
     };
+    refresh_update_info_target();
 
     if let Err(err) = finish_retired_slots(evicted).await {
         tracing::warn!("Failed to shut down evicted build container: {:?}", err);
@@ -1593,12 +1715,10 @@ async fn init_and_store_build_project(
 
 /// Build operation.
 pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_bindgen::JsError> {
-    use wasm_bindgen::JsError;
-
     bump_fs_mutation_version();
     let project_root = resolve_project_root()
         .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
     let effective = load_effective_config(
         &project_root,
         options.config_string(),
@@ -1612,17 +1732,17 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         },
     )
     .await
-    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    .map_err(|e| to_pack_js_error(&e))?;
 
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let reservation =
         reserve_output_paths_waiting(ReservationKind::Build, &effective.output_paths, true)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     let _reservation_guard = reservation.guard;
 
     if reservation.other_build_in_flight {
@@ -1633,11 +1753,11 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         // `shutdown_pack_project`).
         stop_overlapping_build_projects(&effective.output_paths)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path)
                 .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                .map_err(|e| to_pack_js_error(&e))?;
         }
         let ephemeral_effective = EffectivePackConfig {
             config_json: effective.config_json.clone(),
@@ -1662,7 +1782,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             false,
         )
         .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
         let build_res =
             run_entrypoints_build(ephemeral_project.clone(), OutputAssetSyncMode::None).await;
         if let Err(err) = shutdown_pack_project(ephemeral_project).await {
@@ -1681,18 +1801,18 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         }
         stop_build_projects()
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let (pack_project, sync_mode) = if effective.ignore_persistent_cache {
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path)
                 .await
-                .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                .map_err(|e| to_pack_js_error(&e))?;
         }
         let project = init_and_store_build_project(project_root, &effective)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
         (project, OutputAssetSyncMode::None)
     } else {
         match find_and_touch_matching_build_project(
@@ -1707,7 +1827,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 if effective.output_clean {
                     clean_output_dir(Path::new(&project_root), &effective.output_path)
                         .await
-                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                        .map_err(|e| to_pack_js_error(&e))?;
                 }
                 (
                     existing,
@@ -1721,18 +1841,18 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             None => {
                 stop_different_root_build_projects(&project_root)
                     .await
-                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                    .map_err(|e| to_pack_js_error(&e))?;
                 stop_overlapping_build_projects(&effective.output_paths)
                     .await
-                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                    .map_err(|e| to_pack_js_error(&e))?;
                 if effective.output_clean {
                     clean_output_dir(Path::new(&project_root), &effective.output_path)
                         .await
-                        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                        .map_err(|e| to_pack_js_error(&e))?;
                 }
                 let project = init_and_store_build_project(project_root, &effective)
                     .await
-                    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+                    .map_err(|e| to_pack_js_error(&e))?;
                 (project, OutputAssetSyncMode::None)
             }
         }
@@ -1795,7 +1915,7 @@ pub async fn project_entrypoints_subscribe(
 
     let project_root = resolve_project_root()
         .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+        .map_err(|e| to_pack_js_error(&e))?;
     let effective = load_effective_config(
         &project_root,
         config,
@@ -1809,11 +1929,11 @@ pub async fn project_entrypoints_subscribe(
         },
     )
     .await
-    .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    .map_err(|e| to_pack_js_error(&e))?;
 
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     // Reserve target outputs before stopping any active session so an overlapping in-flight
@@ -1821,23 +1941,21 @@ pub async fn project_entrypoints_subscribe(
     let dev_reservation =
         reserve_output_paths_waiting(ReservationKind::DevStarting, &effective.output_paths, false)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?
+            .map_err(|e| to_pack_js_error(&e))?
             .guard;
 
-    stop_dev_project()
-        .await
-        .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+    stop_dev_project().await.map_err(|e| to_pack_js_error(&e))?;
     if effective.ignore_persistent_cache {
         stop_build_projects()
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     } else {
         stop_different_root_build_projects(&project_root)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
         stop_overlapping_build_projects(&effective.output_paths)
             .await
-            .map_err(|e| JsError::new(&PrettyPrintError(&e).to_string()))?;
+            .map_err(|e| to_pack_js_error(&e))?;
     }
 
     let dev_init_res: Result<Arc<PackProject>> = async {
@@ -1851,12 +1969,13 @@ pub async fn project_entrypoints_subscribe(
     let pack_project = match dev_init_res {
         Ok(project) => project,
         Err(err) => {
-            return Err(JsError::new(&PrettyPrintError(&err).to_string()));
+            return Err(to_pack_js_error(&err));
         }
     };
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
+    let project_root_for_issues = pack_project.project_root.clone();
 
     let (tx, mut rx) = unbounded_channel::<(String, bool, f64)>();
 
@@ -1865,6 +1984,7 @@ pub async fn project_entrypoints_subscribe(
         .spawn(async move {
             turbo_tasks_clone.spawn_root_task(move || {
                 let tx = tx.clone();
+                let project_root_for_issues = project_root_for_issues.clone();
                 async move {
                     let start = Instant::now();
                     tracing::info!("dev build started...");
@@ -1887,8 +2007,13 @@ pub async fn project_entrypoints_subscribe(
                     tracing::info!("dev build finished in {:.1}ms", compile_ms);
 
                     let has_fatal_issue = issues.iter().any(|i| i.severity <= IssueSeverity::Error);
+                    let real_root =
+                        crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
                     let turbopack_result = TurbopackResult {
-                        issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+                        issues: issues
+                            .iter()
+                            .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                            .collect(),
                         persistent_cache_stats: None,
                     };
 
@@ -1909,7 +2034,11 @@ pub async fn project_entrypoints_subscribe(
         Ok(task_id) => task_id,
         Err(e) => {
             let _ = shutdown_pack_project(pack_project).await;
-            return Err(JsError::new(&format!("Failed to spawn root task: {e:?}")));
+            return Err(JsError::new(
+                &crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+                    "Failed to spawn root task: {e:?}"
+                )),
+            ));
         }
     };
 
@@ -1919,6 +2048,7 @@ pub async fn project_entrypoints_subscribe(
         *dev_guard = Some(pack_project.clone());
         in_flight.retain(|r| r.id != dev_reservation.id);
     }
+    refresh_update_info_target();
 
     // Spawn a receiver loop on the MAIN THREAD (local) to forward messages to JS callback.
     // We cannot use runtime().spawn() here because `callback` (js_sys::Function) is !Send.
@@ -1991,6 +2121,7 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
 
         let turbo_tasks = pack_project.turbo_tasks.clone();
         let container = pack_project.container;
+        let project_root_for_issues = pack_project.project_root.clone();
 
         let result = runtime()
             .spawn(async move {
@@ -2026,8 +2157,12 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
 
         match result {
             Ok(issues) => {
+                let real_root = crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
                 let turbopack_result = TurbopackResult {
-                    issues: issues.iter().map(|i| Issue::from(&**i)).collect(),
+                    issues: issues
+                        .iter()
+                        .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                        .collect(),
                     persistent_cache_stats: None,
                 };
 
@@ -2060,6 +2195,7 @@ pub async fn project_hmr_events(
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
+    let project_root_for_issues = pack_project.project_root.clone();
     let session = TransientInstance::new(None);
 
     // Create channel for communication between root task and JS callback
@@ -2071,11 +2207,13 @@ pub async fn project_hmr_events(
         .spawn({
             let identifier = identifier.clone();
             let session = session.clone();
+            let project_root_for_issues = project_root_for_issues.clone();
             async move {
                 turbo_tasks_clone.spawn_root_task(move || {
                     let identifier = identifier.clone();
                     let session = session.clone();
                     let tx = tx.clone();
+                    let project_root_for_issues = project_root_for_issues.clone();
                     async move {
                         tracing::debug!("hmrSubscribe root task executing for {}", identifier);
 
@@ -2108,8 +2246,14 @@ pub async fn project_hmr_events(
                         }
 
                         // Convert issues to JSON (matching NAPI's NapiIssue format)
-                        let issues_json: Vec<_> =
-                            issues.iter().map(|issue| Issue::from(&**issue)).collect();
+                        let real_root =
+                            crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
+                        let issues_json: Vec<_> = issues
+                            .iter()
+                            .map(|issue| {
+                                Issue::from_plain_with_root(&**issue, real_root.as_deref())
+                            })
+                            .collect();
 
                         let result_json = match &**update {
                             Update::Missing => serde_json::json!({
@@ -2148,7 +2292,12 @@ pub async fn project_hmr_events(
             }
         })
         .await
-        .map_err(|e| JsError::new(&format!("Failed to spawn root task: {:?}", e)))?;
+        .map_err(|e| {
+            JsError::new(&crate::virtual_root::unmap_virtual_paths_in_text(&format!(
+                "Failed to spawn root task: {:?}",
+                e
+            )))
+        })?;
 
     // Spawn receiver loop on main thread to forward messages to JS callback
     let turbo_tasks_for_receiver = turbo_tasks.clone();
@@ -2167,102 +2316,334 @@ pub async fn project_hmr_events(
     })
 }
 
+enum UpdateSubscriberPhase {
+    Idle,
+    Running {
+        duration: Duration,
+        tasks: usize,
+    },
+    Aggregating {
+        duration: Duration,
+        tasks: usize,
+        timer_generation: u64,
+        _cancel_tx: tokio::sync::oneshot::Sender<()>,
+    },
+}
+
+struct UpdateInfoSubscriber {
+    id: u64,
+    aggregation_ms: u32,
+    callback: js_sys::Function,
+    phase: UpdateSubscriberPhase,
+}
+
+#[derive(Default)]
+struct UpdateInfoHub {
+    next_subscriber_id: u64,
+    next_timer_generation: u64,
+    reader_running: bool,
+    burst_in_progress: bool,
+    subscribers: Vec<UpdateInfoSubscriber>,
+}
+
+thread_local! {
+    static UPDATE_INFO_HUB: RefCell<UpdateInfoHub> = RefCell::new(UpdateInfoHub::default());
+}
+
+fn update_start_payload() -> serde_json::Value {
+    serde_json::json!({
+        "updateType": "start",
+        "value": null
+    })
+}
+
+fn update_end_payload(duration: Duration, tasks: usize) -> serde_json::Value {
+    serde_json::json!({
+        "updateType": "end",
+        "value": {
+            "duration": duration.as_millis() as u32,
+            "tasks": tasks as u32
+        }
+    })
+}
+
+fn deliver_update_messages(deliveries: Vec<(js_sys::Function, serde_json::Value)>) {
+    for (callback, payload) in deliveries {
+        if let Ok(json_str) = serde_json::to_string(&payload) {
+            if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
+                let _ = callback.call1(&JsValue::NULL, &js_value);
+            }
+        }
+    }
+}
+
+fn on_update_burst_start() {
+    let deliveries = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = true;
+        let mut out = Vec::new();
+        for sub in &mut h.subscribers {
+            match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+                UpdateSubscriberPhase::Idle => {
+                    sub.phase = UpdateSubscriberPhase::Running {
+                        duration: Duration::ZERO,
+                        tasks: 0,
+                    };
+                    out.push((sub.callback.clone(), update_start_payload()));
+                }
+                UpdateSubscriberPhase::Running { duration, tasks }
+                | UpdateSubscriberPhase::Aggregating {
+                    duration, tasks, ..
+                } => {
+                    // Dropping `_cancel_tx` from `Aggregating` cancels its pending JS timer and
+                    // continues accumulating into the same `start -> end` window.
+                    sub.phase = UpdateSubscriberPhase::Running { duration, tasks };
+                }
+            }
+        }
+        out
+    });
+    deliver_update_messages(deliveries);
+}
+
+fn on_subscriber_aggregation_elapsed(subscriber_id: u64, expected_generation: u64) {
+    let delivery = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        let sub = h.subscribers.iter_mut().find(|s| s.id == subscriber_id)?;
+        let is_matching = matches!(
+            sub.phase,
+            UpdateSubscriberPhase::Aggregating {
+                timer_generation,
+                ..
+            } if timer_generation == expected_generation
+        );
+        if !is_matching {
+            return None;
+        }
+        match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+            UpdateSubscriberPhase::Aggregating {
+                duration, tasks, ..
+            } => Some((sub.callback.clone(), update_end_payload(duration, tasks))),
+            _ => None,
+        }
+    });
+    if let Some(item) = delivery {
+        deliver_update_messages(vec![item]);
+    }
+}
+
+fn on_update_burst_done(burst_duration: Duration, burst_tasks: usize) {
+    let (deliveries, timers_to_arm) = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = false;
+        let mut out = Vec::new();
+        let mut timers = Vec::new();
+        let mut next_gen = h.next_timer_generation;
+        for sub in &mut h.subscribers {
+            let (prev_duration, prev_tasks) =
+                match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+                    UpdateSubscriberPhase::Idle => continue,
+                    UpdateSubscriberPhase::Running { duration, tasks }
+                    | UpdateSubscriberPhase::Aggregating {
+                        duration, tasks, ..
+                    } => (duration, tasks),
+                };
+            let total_duration = prev_duration.saturating_add(burst_duration);
+            let total_tasks = prev_tasks.saturating_add(burst_tasks);
+            if sub.aggregation_ms == 0 {
+                sub.phase = UpdateSubscriberPhase::Idle;
+                out.push((
+                    sub.callback.clone(),
+                    update_end_payload(total_duration, total_tasks),
+                ));
+            } else {
+                next_gen = next_gen.wrapping_add(1);
+                let timer_generation = next_gen;
+                let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+                sub.phase = UpdateSubscriberPhase::Aggregating {
+                    duration: total_duration,
+                    tasks: total_tasks,
+                    timer_generation,
+                    _cancel_tx: cancel_tx,
+                };
+                timers.push((sub.id, sub.aggregation_ms, timer_generation, cancel_rx));
+            }
+        }
+        h.next_timer_generation = next_gen;
+        (out, timers)
+    });
+
+    deliver_update_messages(deliveries);
+
+    for (subscriber_id, aggregation_ms, timer_generation, cancel_rx) in timers_to_arm {
+        wasm_bindgen_futures::spawn_local(async move {
+            let sleep_fut =
+                std::pin::pin!(crate::persistent_cache_dev::sleep_ms_local(aggregation_ms));
+            let cancel_fut = std::pin::pin!(cancel_rx);
+            if matches!(
+                futures::future::select(sleep_fut, cancel_fut).await,
+                futures::future::Either::Left(((), _))
+            ) {
+                on_subscriber_aggregation_elapsed(subscriber_id, timer_generation);
+            }
+        });
+    }
+}
+
+pub(crate) fn clear_update_info_subscribers() {
+    let dropped_subscribers = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = false;
+        std::mem::take(&mut h.subscribers)
+    });
+    drop(dropped_subscribers);
+}
+
+fn on_update_target_switched(disposed: bool) {
+    if disposed {
+        clear_update_info_subscribers();
+        return;
+    }
+    let deliveries = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.burst_in_progress = false;
+        let mut out = Vec::new();
+        for sub in &mut h.subscribers {
+            match std::mem::replace(&mut sub.phase, UpdateSubscriberPhase::Idle) {
+                UpdateSubscriberPhase::Idle => {}
+                UpdateSubscriberPhase::Running { duration, tasks }
+                | UpdateSubscriberPhase::Aggregating {
+                    duration, tasks, ..
+                } => {
+                    out.push((sub.callback.clone(), update_end_payload(duration, tasks)));
+                }
+            }
+        }
+        out
+    });
+    deliver_update_messages(deliveries);
+}
+
+async fn run_update_info_reader() {
+    let mut target_rx = UPDATE_INFO_TARGET.0.subscribe();
+
+    loop {
+        let turbo_tasks = {
+            let current = target_rx.borrow_and_update().clone();
+            match current {
+                UpdateInfoTarget::Active(tt) => tt,
+                UpdateInfoTarget::Idle | UpdateInfoTarget::Disposed => {
+                    if matches!(current, UpdateInfoTarget::Disposed) {
+                        on_update_target_switched(true);
+                    }
+                    if target_rx.changed().await.is_err() {
+                        on_update_target_switched(true);
+                        break;
+                    }
+                    continue;
+                }
+            }
+        };
+
+        let tt_for_start = turbo_tasks.clone();
+        let mut cancel_rx = target_rx.clone();
+        // Always pass `Duration::ZERO` on Tokio worker threads: `wasmtimer` registers JS
+        // `setTimeout` on the calling thread, and Tokio WASM worker threads park inside
+        // `memory.atomic.wait32` without returning to a JS event loop. Per-subscriber
+        // `aggregation_ms` quiet windows are driven locally on `ProjectWorker` instead.
+        let start_wait = runtime().spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.wait_for(|target| {
+                    !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_start))
+                }) => None,
+                info = tt_for_start.aggregated_update_info(Duration::ZERO, Duration::ZERO) => Some(info),
+            }
+        });
+
+        let update_info = match start_wait.await {
+            Ok(Some(info)) => info,
+            Ok(None) => {
+                let disposed = matches!(*target_rx.borrow(), UpdateInfoTarget::Disposed);
+                on_update_target_switched(disposed);
+                continue;
+            }
+            Err(_) => {
+                on_update_target_switched(false);
+                continue;
+            }
+        };
+
+        on_update_burst_start();
+
+        let update_info = match update_info {
+            Some(info) => info,
+            None => {
+                let tt_for_end = turbo_tasks;
+                let mut cancel_rx = target_rx.clone();
+                let end_wait = runtime().spawn(async move {
+                    tokio::select! {
+                        biased;
+                        _ = cancel_rx.wait_for(|target| {
+                            !matches!(target, UpdateInfoTarget::Active(active) if Arc::ptr_eq(active, &tt_for_end))
+                        }) => None,
+                        info = tt_for_end.get_or_wait_aggregated_update_info(Duration::ZERO) => Some(info),
+                    }
+                });
+                match end_wait.await {
+                    Ok(Some(info)) => info,
+                    Ok(None) => {
+                        let disposed = matches!(*target_rx.borrow(), UpdateInfoTarget::Disposed);
+                        on_update_target_switched(disposed);
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::error!("updateInfoSubscribe wait error: {:?}", e);
+                        on_update_target_switched(false);
+                        continue;
+                    }
+                }
+            }
+        };
+
+        on_update_burst_done(update_info.duration, update_info.tasks);
+    }
+}
+
 /// Subscribe to compilation lifecycle events.
 /// Emits "start" when computation begins, "end" when idle for aggregation_ms.
 /// The callback receives { updateType: "start" | "end", value?: { duration: number, tasks: number } }
 pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) {
-    wasm_bindgen_futures::spawn_local(async move {
-        let pack_project = match GLOBAL_DEV_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .or_else(|| GLOBAL_BUILD_PROJECTS.read().last().cloned())
-        {
-            Some(p) => p,
-            None => {
-                tracing::warn!("updateInfoSubscribe: pack project not initialized");
-                return;
+    let (immediate_deliveries, should_spawn_reader) = UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        h.next_subscriber_id = h.next_subscriber_id.wrapping_add(1);
+        let id = h.next_subscriber_id;
+        let mut deliveries = Vec::new();
+        let phase = if h.burst_in_progress {
+            deliveries.push((callback.clone(), update_start_payload()));
+            UpdateSubscriberPhase::Running {
+                duration: Duration::ZERO,
+                tasks: 0,
             }
+        } else {
+            UpdateSubscriberPhase::Idle
         };
-
-        let turbo_tasks = pack_project.turbo_tasks.clone();
-
-        loop {
-            let still_active = GLOBAL_DEV_PROJECT
-                .read()
-                .as_ref()
-                .is_some_and(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks))
-                || GLOBAL_BUILD_PROJECTS
-                    .read()
-                    .iter()
-                    .any(|p| Arc::ptr_eq(&p.turbo_tasks, &turbo_tasks));
-            if !still_active {
-                break;
-            }
-
-            // Wait for update info
-            let turbo_tasks_clone = turbo_tasks.clone();
-            let update_info = match runtime()
-                .spawn(async move {
-                    turbo_tasks_clone
-                        .aggregated_update_info(Duration::ZERO, Duration::ZERO)
-                        .await
-                })
-                .await
-            {
-                Ok(info) => info,
-                Err(_) => break,
-            };
-
-            // Emit start event
-            let start_json = serde_json::json!({
-                "updateType": "start",
-                "value": null
-            });
-            if let Ok(js_value) =
-                js_sys::JSON::parse(&serde_json::to_string(&start_json).unwrap_or_default())
-            {
-                let _ = callback.call1(&JsValue::NULL, &js_value);
-            }
-
-            // Get or wait for update info
-            let update_info = match update_info {
-                Some(info) => info,
-                None => {
-                    let turbo_tasks_clone = turbo_tasks.clone();
-                    let aggregation_ms = aggregation_ms;
-                    match runtime()
-                        .spawn(async move {
-                            turbo_tasks_clone
-                                .get_or_wait_aggregated_update_info(Duration::from_millis(
-                                    aggregation_ms.into(),
-                                ))
-                                .await
-                        })
-                        .await
-                    {
-                        Ok(info) => info,
-                        Err(e) => {
-                            tracing::error!("updateInfoSubscribe wait error: {:?}", e);
-                            break;
-                        }
-                    }
-                }
-            };
-
-            // Emit end event with duration and tasks
-            let end_json = serde_json::json!({
-                "updateType": "end",
-                "value": {
-                    "duration": update_info.duration.as_millis() as u32,
-                    "tasks": update_info.tasks as u32
-                }
-            });
-            if let Ok(js_value) =
-                js_sys::JSON::parse(&serde_json::to_string(&end_json).unwrap_or_default())
-            {
-                let _ = callback.call1(&JsValue::NULL, &js_value);
-            }
+        h.subscribers.push(UpdateInfoSubscriber {
+            id,
+            aggregation_ms,
+            callback,
+            phase,
+        });
+        let spawn = !h.reader_running;
+        if spawn {
+            h.reader_running = true;
         }
+        (deliveries, spawn)
     });
+
+    deliver_update_messages(immediate_deliveries);
+
+    if should_spawn_reader {
+        wasm_bindgen_futures::spawn_local(run_update_info_reader());
+    }
 }
