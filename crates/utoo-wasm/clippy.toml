@@ -1,0 +1,32 @@
+# Prevent bypassing `OpfsProject` (fuse links & `.pack` cache coherence) in `utoo-wasm`.
+# Only internal `.cache/turbopack/` operations in `persistent_cache.rs` may opt out
+# via a narrowly scoped `#[allow(clippy::disallowed_methods)]`.
+
+disallowed-methods = [
+  { path = "tokio_fs_ext::read", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::read_to_string", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::read_dir", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::metadata", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::symlink_metadata", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::try_exists", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::canonicalize", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::read_link", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::write", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::copy", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::create_dir", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::create_dir_all", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::remove_file", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::remove_dir", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::remove_dir_all", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::rename", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::symlink", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::current_dir", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::set_current_dir", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::DirEntry::metadata", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+]
+disallowed-types   = [
+  { path = "tokio_fs_ext::File", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::OpenOptions", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::DirBuilder", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+  { path = "tokio_fs_ext::offload::FsOffloadDefault", reason = "Route OPFS filesystem operations through OpfsProject so fuse links and .pack caches stay coherent." },
+]

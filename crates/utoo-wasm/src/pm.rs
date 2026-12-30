@@ -19,6 +19,15 @@ use crate::tokio_runtime::{runtime, TOKIO_RUNTIME};
 /// Global OpfsProject instance, initialised the first time `Project::init` is called.
 pub(crate) static OPFS_PROJECT: RwLock<Option<Arc<opfs_project::OpfsProject>>> = RwLock::new(None);
 
+/// Clone the global `OpfsProject` instance, returning an `io::Error` if uninitialised.
+pub(crate) fn project() -> std::io::Result<Arc<opfs_project::OpfsProject>> {
+    OPFS_PROJECT
+        .read()
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| std::io::Error::other("OpfsProject not initialised"))
+}
+
 /// Get a reference to the global OpfsProject for reading.
 ///
 /// Panics if the project has not been initialised via `Project::init`.
@@ -88,31 +97,38 @@ pub async fn deps(
         .map_err(|e| anyhow!("Failed to serialize package lock: {}", e))
 }
 
-/// Install dependencies - downloads tgz files only, extracts on-demand when files are read
+/// Install dependencies from `package-lock.json` into immutable `.pack` archives.
 pub async fn install(
     package_lock_json: &str,
     max_concurrent_downloads: Option<usize>,
+    omit: Option<Vec<String>>,
 ) -> Result<()> {
     let lock = opfs_project::package_lock::PackageLock::from_json(package_lock_json)
         .map_err(|e| anyhow!("Failed to parse package-lock.json: {}", e))?;
 
+    let mut omit_types = Vec::new();
+    for entry in omit.unwrap_or_default() {
+        match entry.as_str() {
+            "dev" => omit_types.push(opfs_project::OmitType::Dev),
+            "optional" => omit_types.push(opfs_project::OmitType::Optional),
+            other => return Err(anyhow!("Unsupported omit type: {}", other)),
+        }
+    }
+
     let opts = opfs_project::InstallOptions {
         max_concurrent_downloads,
-        omit: vec![],
+        omit: omit_types,
     };
 
-    let project = OPFS_PROJECT
-        .read()
-        .as_ref()
-        .cloned()
-        .ok_or_else(|| anyhow!("OpfsProject not initialised"))?;
+    let project = project().map_err(|e| anyhow!("{}", e))?;
 
-    project
+    let install_res = project
         .install(&lock, &opts)
         .await
-        .map_err(|e| anyhow!("{}", e))?;
+        .map_err(|e| anyhow!("{}", e));
 
+    // Bump even on Err so partial omit removals invalidate cached FS views.
     bump_fs_mutation_version();
 
-    Ok(())
+    install_res
 }

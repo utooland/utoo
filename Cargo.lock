@@ -2421,6 +2421,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f467dd6dccf739c208452f8014c75c18bb8301b050ad1cfb27153803edb0f51"
 
 [[package]]
+name = "hashlink"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7382cf6263419f2d8df38c55d7da83da5c18aef87fc7a7fc1fb1e344edfe14c1"
+dependencies = [
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "hdrhistogram"
 version = "7.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4237,28 +4246,35 @@ dependencies = [
 
 [[package]]
 name = "opfs-project"
-version = "0.2.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f1ea640dea9ea7f5aee92a9a545c48cd366462f9aee28c9777d05991ad55074"
+version = "0.2.6"
+source = "git+https://github.com/utooland/opfs-project?rev=6c65d8089998fd3ab61c387adffa5d09111a330c#6c65d8089998fd3ab61c387adffa5d09111a330c"
 dependencies = [
  "anyhow",
  "bytes",
  "console_error_panic_hook",
+ "crc32fast",
  "data-encoding",
  "flate2",
  "futures",
  "futures-util",
+ "hashlink",
+ "js-sys",
  "md-5",
+ "parking_lot",
  "reqwest 0.12.24",
  "serde",
  "serde_json",
  "sha1",
  "sha2 0.10.9",
  "tar",
+ "tokio",
  "tokio-fs-ext",
  "tracing",
  "tracing-web",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasmtimer",
+ "web-sys",
 ]
 
 [[package]]
