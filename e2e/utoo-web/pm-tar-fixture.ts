@@ -348,33 +348,129 @@ export function makeDeterministicBytes(size: number, seed = 1): Buffer {
   return out;
 }
 
-const PACK_SHARED_SHIM = `
+export const PACK_SHARED_SHIM = `
 export function compatOptionsFromWebpack(options) {
   return options;
 }
 
-export function handleIssues(issues) {
+export function renderStyledStringToErrorAnsi(str) {
+  if (!str || typeof str !== 'object') return String(str ?? '');
+  if (str.type === 'text' || str.type === 'code' || str.type === 'strong') return String(str.value ?? '');
+  if (Array.isArray(str.value)) return str.value.map(renderStyledStringToErrorAnsi).join('');
+  return '';
+}
+
+export function decodeMagicIdentifier(identifier) {
+  return String(identifier ?? '');
+}
+
+export function formatImportTraces(traces) {
+  return Array.isArray(traces) && traces.length > 0 ? JSON.stringify(traces) : '';
+}
+
+export function formatIssue(issue) {
+  if (!issue || typeof issue !== 'object') return String(issue ?? '');
+  const title = issue.title ? renderStyledStringToErrorAnsi(issue.title) : '';
+  const desc = issue.description ? renderStyledStringToErrorAnsi(issue.description) : '';
+  const loc = issue.filePath ? issue.filePath + ': ' : '';
+  return (loc + (title || desc || 'Compilation issue')).trim();
+}
+
+export class ModuleBuildError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ModuleBuildError';
+  }
+}
+
+export function getIssueKey(issue) {
+  return JSON.stringify([issue?.severity, issue?.filePath, issue?.title, issue?.description]);
+}
+
+export function isWellKnownError(issue) {
+  return Boolean(issue && issue.severity === 'error');
+}
+
+export function processIssues(map, key, result, throwIssue) {
+  const issues = Array.isArray(result?.issues) ? result.issues : [];
+  map?.set?.(key, issues);
+  if (throwIssue) handleIssues(issues);
+}
+
+export function handleIssues(issues, throwErrors = true) {
   if (!Array.isArray(issues)) return;
-  const fatal = issues.filter((issue) => issue && (issue.severity === 'fatal' || issue.severity === 'error'));
+  const fatal = issues.filter((issue) => issue && (issue.severity === 'fatal' || issue.severity === 'error' || issue.severity === 'bug'));
   if (fatal.length > 0) {
-    const messages = fatal.map((issue) => {
-      if (typeof issue.title === 'string') return issue.title;
-      if (typeof issue.description === 'string') return issue.description;
-      return JSON.stringify(issue);
-    });
+    const messages = fatal.map((issue) => formatIssue(issue));
+    if (!throwErrors) {
+      for (const msg of messages) console.error(msg);
+      return;
+    }
     throw new Error('Build issues: ' + messages.join('; '));
   }
 }
 
+export function serializeRuleCondition(condition) {
+  if (!condition || typeof condition !== 'object') return condition;
+  if (Array.isArray(condition.all)) return { all: condition.all.map(serializeRuleCondition) };
+  if (Array.isArray(condition.any)) return { any: condition.any.map(serializeRuleCondition) };
+  if (condition.not) return { not: serializeRuleCondition(condition.not) };
+  const out = {};
+  for (const [k, v] of Object.entries(condition)) {
+    if (v instanceof RegExp) {
+      out[k] = k === 'content'
+        ? { source: v.source, flags: v.flags }
+        : { type: 'regex', value: { source: v.source, flags: v.flags } };
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function serializeModuleRules(rules, options) {
+  if (!rules || typeof rules !== 'object') return rules;
+  const out = {};
+  for (const [glob, rule] of Object.entries(rules)) {
+    if (rule && typeof rule === 'object' && !Array.isArray(rule)) {
+      if (Array.isArray(rule.loaders) && options?.checkLoaderItem) {
+        for (const item of rule.loaders) options.checkLoaderItem(item, glob);
+      }
+      out[glob] = rule.condition !== undefined
+        ? { ...rule, condition: serializeRuleCondition(rule.condition) }
+        : { ...rule };
+    } else {
+      out[glob] = rule;
+    }
+  }
+  return out;
+}
+
+export function rustifyEnv(env) {
+  return Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [k, String(v ?? '')]));
+}
+
+export function proxyFromObject(obj) {
+  return obj;
+}
+
+export function debounce(fn, ms = 0) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
 export const HMR_ACTIONS_SENT_TO_BROWSER = {
-  TURBOPACK_CONNECTED: 'turbopack-connected',
-  SYNC: 'sync',
-  TURBOPACK_MESSAGE: 'turbopack-message',
+  RELOAD: 'reload',
   BUILDING: 'building',
   BUILT: 'built',
-  RELOAD: 'reload',
-  SERVER_COMPONENT_CHANGES: 'server-component-changes',
-  SERVER_ERROR: 'server-error',
+  SYNC: 'sync',
+  TURBOPACK_MESSAGE: 'turbopack-message',
+  CLIENT_CHANGES: 'clientChanges',
+  SERVER_ONLY_CHANGES: 'serverOnlyChanges',
+  TURBOPACK_CONNECTED: 'turbopack-connected',
 };
 `;
 

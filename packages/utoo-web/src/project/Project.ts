@@ -624,6 +624,7 @@ export class Project implements ProjectEndpoint {
         unsubscribe?: () => void;
       }
     >();
+    const directSessionUnsubscribes = new Set<() => void>();
     const makeSubKey = (clientId: string, path: string) =>
       `${clientId}\0${path}`;
     const releaseClientSubscription = (subKey: string) => {
@@ -639,7 +640,7 @@ export class Project implements ProjectEndpoint {
 
     const hmrServer = new HmrServer({
       browserToTerminal: options?.config?.devServer?.browserToTerminal,
-      onSubscribe: (path, client, version) => {
+      onSubscribe: (path, client, version, subscriptionId) => {
         if (closed) {
           return;
         }
@@ -654,12 +655,28 @@ export class Project implements ProjectEndpoint {
         void this.hmrSubscribe(
           path,
           (update) => {
-            hmrServer.sendClientUpdate(client, path, update as any);
+            if (
+              entry.cancelled ||
+              closed ||
+              clientSubscriptions.get(subKey) !== entry
+            ) {
+              return;
+            }
+            hmrServer.sendClientUpdate(
+              client,
+              path,
+              update as any,
+              subscriptionId,
+            );
           },
           version,
         )
           .then((unsubscribe) => {
-            if (entry.cancelled || closed) {
+            if (
+              entry.cancelled ||
+              closed ||
+              clientSubscriptions.get(subKey) !== entry
+            ) {
               unsubscribe();
               return;
             }
@@ -703,6 +720,10 @@ export class Project implements ProjectEndpoint {
       for (const subKey of [...clientSubscriptions.keys()]) {
         releaseClientSubscription(subKey);
       }
+      for (const unsub of [...directSessionUnsubscribes]) {
+        unsub();
+      }
+      directSessionUnsubscribes.clear();
       if (this.hmrServer === hmrServer) {
         this.hmrServer = undefined;
       }
@@ -824,7 +845,31 @@ export class Project implements ProjectEndpoint {
         if (closed) {
           throw new Error("DevSession is closed");
         }
-        return await this.hmrSubscribe(identifier, callback, expectedVersion);
+        let unsubscribed = false;
+        const rawUnsubscribe = await this.hmrSubscribe(
+          identifier,
+          (update) => {
+            if (closed || unsubscribed) {
+              return;
+            }
+            callback(update);
+          },
+          expectedVersion,
+        );
+        const wrappedUnsubscribe = () => {
+          if (unsubscribed) {
+            return;
+          }
+          unsubscribed = true;
+          directSessionUnsubscribes.delete(wrappedUnsubscribe);
+          rawUnsubscribe();
+        };
+        if (closed) {
+          wrappedUnsubscribe();
+          throw new Error("DevSession is closed");
+        }
+        directSessionUnsubscribes.add(wrappedUnsubscribe);
+        return wrappedUnsubscribe;
       },
       close: closeSession,
       [Symbol.asyncDispose]: closeSession,

@@ -51,6 +51,25 @@ export function parseHmrClientMessage(data: unknown): ParsedHmrClientMessage {
     serializedData = utf8Decoder.decode(
       new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
     );
+  } else if (
+    typeof data === "object" &&
+    data !== null &&
+    !Array.isArray(data) &&
+    (Object.getPrototypeOf(data) === Object.prototype ||
+      Object.getPrototypeOf(data) === null)
+  ) {
+    try {
+      serializedData = JSON.stringify(data);
+    } catch {
+      return { status: "malformed" };
+    }
+    if (
+      typeof serializedData !== "string" ||
+      utf8Encoder.encode(serializedData).byteLength >
+        HMR_CLIENT_MESSAGE_MAX_BYTES
+    ) {
+      return { status: "too-large" };
+    }
   } else {
     return { status: "malformed" };
   }
@@ -76,6 +95,7 @@ export interface HmrServerOptions {
     path: string,
     client: HmrClient,
     version?: string,
+    subscriptionId?: number,
   ) => void | Promise<void>;
   /** Callback when a client unsubscribes from an HMR path */
   onUnsubscribe?: (path: string, client: HmrClient) => void;
@@ -97,10 +117,22 @@ export interface HmrClient {
   close(): void;
 }
 
+interface SubscribedPathEntry {
+  id: number;
+  version: string | undefined;
+}
+
+interface QueuedClientUpdate {
+  path: string;
+  subscriptionId: number;
+  update: TurbopackUpdate;
+}
+
 interface ClientHmrState {
-  subscribedVersions: Map<string, string | undefined>;
+  nextSubscriptionId: number;
+  subscribedEntries: Map<string, SubscribedPathEntry>;
   clientIssues: Map<string, HmrIssue[]>;
-  pendingUpdates: TurbopackUpdate[];
+  pendingUpdates: QueuedClientUpdate[];
   readySettled: boolean;
   resolveReady: () => void;
 }
@@ -276,7 +308,8 @@ export class HmrServer {
     };
 
     const state: ClientHmrState = {
-      subscribedVersions: new Map(),
+      nextSubscriptionId: 0,
+      subscribedEntries: new Map(),
       clientIssues: new Map(),
       pendingUpdates: [],
       readySettled: false,
@@ -441,41 +474,97 @@ export class HmrServer {
     }
   }
 
-  private subscribe(client: HmrClient, path: string, version?: string) {
+  private retireSubscription(
+    client: HmrClient,
+    path: string,
+    options: { notifyUnsubscribe: boolean; flushIfUnblocked: boolean },
+  ) {
     const state = this.clientStates.get(client);
-    if (!state) return;
-
-    if (state.subscribedVersions.has(path)) {
-      const existingVersion = state.subscribedVersions.get(path);
-      if (existingVersion === version) {
-        return;
-      }
-      this.unsubscribe(client, path);
+    const removedEntry = state?.subscribedEntries.get(path);
+    if (removedEntry) {
+      state!.subscribedEntries.delete(path);
     }
-
-    state.subscribedVersions.set(path, version);
-    let clients = this.subscriptions.get(path);
-    if (!clients) {
-      clients = new Set();
-      this.subscriptions.set(path, clients);
-    }
-    clients.add(client);
-    void this.options.onSubscribe?.(path, client, version);
-  }
-
-  private unsubscribe(client: HmrClient, path: string) {
-    const state = this.clientStates.get(client);
-    const wasSubscribed = state?.subscribedVersions.delete(path) ?? false;
     state?.clientIssues.delete(path);
+    if (state && state.pendingUpdates.length > 0) {
+      state.pendingUpdates = state.pendingUpdates.filter(
+        (item) => item.path !== path,
+      );
+    }
 
     const clients = this.subscriptions.get(path);
     const wasInSet = clients?.delete(client) ?? false;
     if (clients && clients.size === 0) {
       this.subscriptions.delete(path);
     }
-    if (wasSubscribed || wasInSet) {
+
+    if (options.notifyUnsubscribe && (removedEntry !== undefined || wasInSet)) {
       this.options.onUnsubscribe?.(path, client);
     }
+
+    if (
+      options.flushIfUnblocked &&
+      state &&
+      this.clients.has(client) &&
+      !hasBlockingClientIssues(state)
+    ) {
+      this.flushClientUpdates(client, state);
+    }
+  }
+
+  private subscribe(client: HmrClient, path: string, version?: string) {
+    const state = this.clientStates.get(client);
+    if (!state) return;
+
+    const existing = state.subscribedEntries.get(path);
+    if (existing !== undefined) {
+      if (existing.version === version) {
+        return;
+      }
+      this.retireSubscription(client, path, {
+        notifyUnsubscribe: true,
+        flushIfUnblocked: false,
+      });
+    }
+
+    const subscriptionId = ++state.nextSubscriptionId;
+    state.subscribedEntries.set(path, { id: subscriptionId, version });
+    let clients = this.subscriptions.get(path);
+    if (!clients) {
+      clients = new Set();
+      this.subscriptions.set(path, clients);
+    }
+    clients.add(client);
+
+    const rollbackFailedSubscribe = (err: unknown) => {
+      console.error(`[HmrServer] Failed to subscribe HMR path "${path}":`, err);
+      const currentState = this.clientStates.get(client);
+      if (currentState?.subscribedEntries.get(path)?.id !== subscriptionId) {
+        return;
+      }
+      this.retireSubscription(client, path, {
+        notifyUnsubscribe: false,
+        flushIfUnblocked: true,
+      });
+    };
+
+    try {
+      const result = this.options.onSubscribe?.(
+        path,
+        client,
+        version,
+        subscriptionId,
+      );
+      void Promise.resolve(result).catch(rollbackFailedSubscribe);
+    } catch (err) {
+      rollbackFailedSubscribe(err);
+    }
+  }
+
+  private unsubscribe(client: HmrClient, path: string) {
+    this.retireSubscription(client, path, {
+      notifyUnsubscribe: true,
+      flushIfUnblocked: true,
+    });
   }
 
   private removeClient(client: HmrClient) {
@@ -506,7 +595,16 @@ export class HmrServer {
     if (state.pendingUpdates.length === 0 || hasBlockingClientIssues(state)) {
       return;
     }
-    const updates = state.pendingUpdates.splice(0, state.pendingUpdates.length);
+    const drained = state.pendingUpdates.splice(0, state.pendingUpdates.length);
+    const updates: TurbopackUpdate[] = [];
+    for (const item of drained) {
+      if (state.subscribedEntries.get(item.path)?.id === item.subscriptionId) {
+        updates.push(item.update);
+      }
+    }
+    if (updates.length === 0) {
+      return;
+    }
     const payload: TurbopackUpdate | TurbopackUpdate[] =
       updates.length === 1 ? updates[0] : updates;
     client.send({
@@ -524,13 +622,18 @@ export class HmrServer {
     client: HmrClient,
     path: string,
     update: TurbopackUpdate,
+    subscriptionId?: number,
   ) {
     const state = this.clientStates.get(client);
     if (!state || !this.clients.has(client)) {
       return;
     }
     const clientsForPath = this.subscriptions.get(path);
-    if (!clientsForPath?.has(client)) {
+    const activeEntry = state.subscribedEntries.get(path);
+    if (!clientsForPath?.has(client) || !activeEntry) {
+      return;
+    }
+    if (subscriptionId !== undefined && activeEntry.id !== subscriptionId) {
       return;
     }
 
@@ -559,17 +662,26 @@ export class HmrServer {
     if (blocked) {
       if (update?.type === "partial") {
         state.pendingUpdates.push({
-          ...update,
-          issues: [],
-        });
-      } else if (update) {
-        // `restart` / `notFound` supersedes prior partial diffs once errors clear.
-        state.pendingUpdates = [
-          {
+          path,
+          subscriptionId: activeEntry.id,
+          update: {
             ...update,
             issues: [],
           },
-        ];
+        });
+      } else if (update) {
+        // `restart` / `notFound` supersedes prior partial diffs for this path once errors clear.
+        state.pendingUpdates = state.pendingUpdates.filter(
+          (item) => item.path !== path,
+        );
+        state.pendingUpdates.push({
+          path,
+          subscriptionId: activeEntry.id,
+          update: {
+            ...update,
+            issues: [],
+          },
+        });
       }
       client.send({
         action: HMR_ACTIONS_SENT_TO_BROWSER.TURBOPACK_MESSAGE,
@@ -585,8 +697,12 @@ export class HmrServer {
     if (update?.type === "partial") {
       if (state.pendingUpdates.length > 0) {
         state.pendingUpdates.push({
-          ...update,
-          issues: [],
+          path,
+          subscriptionId: activeEntry.id,
+          update: {
+            ...update,
+            issues: [],
+          },
         });
         this.flushClientUpdates(client, state);
         return;
@@ -598,8 +714,20 @@ export class HmrServer {
       return;
     }
 
-    // Non-blocked `restart` / `notFound` (or custom test update): clear stale partials and send directly.
-    state.pendingUpdates.length = 0;
+    // Non-blocked `restart` / `notFound` (or custom test update): clear stale
+    // partials only for this path, and flush any other active paths unblocked by it.
+    state.pendingUpdates = state.pendingUpdates.filter(
+      (item) => item.path !== path,
+    );
+    if (state.pendingUpdates.length > 0) {
+      state.pendingUpdates.push({
+        path,
+        subscriptionId: activeEntry.id,
+        update,
+      });
+      this.flushClientUpdates(client, state);
+      return;
+    }
     client.send({
       action: HMR_ACTIONS_SENT_TO_BROWSER.TURBOPACK_MESSAGE,
       data: update,

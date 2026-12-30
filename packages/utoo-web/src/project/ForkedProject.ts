@@ -20,8 +20,18 @@ import {
   UpdateMessage,
 } from "../types";
 
+function createAbortError(): DOMException {
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+interface ActiveForkedDevSession {
+  markClosedLocally: () => void;
+  close: () => Promise<void>;
+}
+
 export class ForkedProject implements ProjectEndpoint {
   private endpoint: comlink.Remote<RemoteProjectEndpoint>;
+  #activeDevSession?: ActiveForkedDevSession;
 
   constructor(port: MessagePort) {
     this.endpoint ??= comlink.wrap<RemoteProjectEndpoint>(port);
@@ -46,10 +56,11 @@ export class ForkedProject implements ProjectEndpoint {
     return await this.endpoint.build(options);
   }
 
-  public dev(options?: DevOptions): Promise<DevSession> {
+  #startDevSessionSync(options?: DevOptions): Promise<DevSession> {
     let closed = false;
     let remoteSessionId: number | undefined;
     let closePromise: Promise<void> | undefined;
+    let removeAbortListener: (() => void) | undefined;
 
     const clientSubscriptions = new Map<
       string,
@@ -58,6 +69,7 @@ export class ForkedProject implements ProjectEndpoint {
         unsubscribe?: () => void;
       }
     >();
+    const directSessionUnsubscribes = new Set<() => void>();
 
     const makeSubKey = (clientId: string, path: string) =>
       `${clientId}\0${path}`;
@@ -75,7 +87,7 @@ export class ForkedProject implements ProjectEndpoint {
 
     const hmrServer = new HmrServer({
       browserToTerminal: options?.config?.devServer?.browserToTerminal,
-      onSubscribe: (path, client, version) => {
+      onSubscribe: (path, client, version, subscriptionId) => {
         if (closed) {
           return;
         }
@@ -90,12 +102,28 @@ export class ForkedProject implements ProjectEndpoint {
         void this.hmrSubscribe(
           path,
           (update) => {
-            hmrServer.sendClientUpdate(client, path, update as any);
+            if (
+              entry.cancelled ||
+              closed ||
+              clientSubscriptions.get(subKey) !== entry
+            ) {
+              return;
+            }
+            hmrServer.sendClientUpdate(
+              client,
+              path,
+              update as any,
+              subscriptionId,
+            );
           },
           version,
         )
           .then((unsubscribe) => {
-            if (entry.cancelled || closed) {
+            if (
+              entry.cancelled ||
+              closed ||
+              clientSubscriptions.get(subKey) !== entry
+            ) {
               unsubscribe();
               return;
             }
@@ -121,42 +149,117 @@ export class ForkedProject implements ProjectEndpoint {
     });
 
     const onUpdate = options?.onUpdate;
-    const proxiedOnUpdate = onUpdate
-      ? comlink.proxy((result: BuildOutput) => {
-          if (closed) {
+    let proxiedOnUpdate:
+      | (((result: BuildOutput) => void) & comlink.ProxyMarked)
+      | undefined = comlink.proxy((result: BuildOutput) => {
+      if (closed) {
+        return;
+      }
+      const errors: CompilationError[] = [];
+      const warnings: CompilationError[] = [];
+      for (const issue of result?.issues ?? []) {
+        let message: string;
+        try {
+          message = formatIssue(issue, false);
+        } catch {
+          message = issue.filePath || "Compilation issue";
+        }
+        const entry: CompilationError = {
+          moduleName: issue.filePath,
+          message,
+        };
+        if (
+          issue.severity === "error" ||
+          issue.severity === "fatal" ||
+          issue.severity === "bug"
+        ) {
+          errors.push(entry);
+        } else if (issue.severity === "warning") {
+          warnings.push(entry);
+        }
+      }
+      hmrServer.sendBuilt(errors, warnings);
+      onUpdate?.(result);
+    });
+
+    let startPromise: Promise<{ sessionId: number } | undefined> | undefined;
+
+    const markClosedLocally = () => {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      removeAbortListener?.();
+      removeAbortListener = undefined;
+      for (const subKey of [...clientSubscriptions.keys()]) {
+        releaseClientSubscription(subKey);
+      }
+      for (const unsub of [...directSessionUnsubscribes]) {
+        unsub();
+      }
+      directSessionUnsubscribes.clear();
+      hmrServer.close();
+      (
+        proxiedOnUpdate as { [comlink.releaseProxy]?: () => void } | undefined
+      )?.[comlink.releaseProxy]?.();
+      proxiedOnUpdate = undefined;
+    };
+
+    const closeSession = (): Promise<void> => {
+      if (closePromise) {
+        return closePromise;
+      }
+      markClosedLocally();
+      closePromise = (async () => {
+        try {
+          let targetId = remoteSessionId;
+          if (targetId === undefined && startPromise) {
+            try {
+              const started = await startPromise;
+              targetId = started?.sessionId ?? 0;
+            } catch {
+              return;
+            }
+          }
+          if (targetId === undefined) {
             return;
           }
-          const errors: CompilationError[] = [];
-          const warnings: CompilationError[] = [];
-          for (const issue of result?.issues ?? []) {
-            let message: string;
-            try {
-              message = formatIssue(issue, false);
-            } catch {
-              message = issue.filePath || "Compilation issue";
+          try {
+            await this.endpoint.stopDev(targetId);
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") {
+              return;
             }
-            const entry: CompilationError = {
-              moduleName: issue.filePath,
-              message,
-            };
-            if (
-              issue.severity === "error" ||
-              issue.severity === "fatal" ||
-              issue.severity === "bug"
-            ) {
-              errors.push(entry);
-            } else if (issue.severity === "warning") {
-              warnings.push(entry);
-            }
+            throw err;
           }
-          hmrServer.sendBuilt(errors, warnings);
-          onUpdate(result);
-        })
-      : undefined;
+        } finally {
+          if (this.#activeDevSession === controller) {
+            this.#activeDevSession = undefined;
+          }
+        }
+      })();
+      return closePromise;
+    };
 
-    // Invoke `this.endpoint.dev(...)` synchronously before any `await` so callers
-    // that treat `forked.dev(...)` as fire-and-forget still dispatch immediately.
-    const startPromise = Promise.resolve(
+    const controller: ActiveForkedDevSession = {
+      markClosedLocally,
+      close: closeSession,
+    };
+    this.#activeDevSession = controller;
+
+    if (options?.signal) {
+      const onAbort = () => {
+        void closeSession();
+      };
+      options.signal.addEventListener("abort", onAbort, { once: true });
+      removeAbortListener = () => {
+        options.signal?.removeEventListener("abort", onAbort);
+      };
+    }
+
+    // Invoke `this.endpoint.dev(...)` synchronously before any `await` when no
+    // prior session is draining so fire-and-forget callers dispatch immediately.
+    startPromise = Promise.resolve(
       this.endpoint.dev(
         options?.config,
         proxiedOnUpdate,
@@ -168,61 +271,95 @@ export class ForkedProject implements ProjectEndpoint {
       ),
     );
 
-    const closeSession = (): Promise<void> => {
-      if (closePromise) {
-        return closePromise;
-      }
-      closed = true;
-      for (const subKey of [...clientSubscriptions.keys()]) {
-        releaseClientSubscription(subKey);
-      }
-      hmrServer.close();
-      (
-        proxiedOnUpdate as { [comlink.releaseProxy]?: () => void } | undefined
-      )?.[comlink.releaseProxy]?.();
-
-      closePromise = (async () => {
-        let targetId = remoteSessionId;
-        if (targetId === undefined) {
-          try {
-            const started = await startPromise;
-            targetId = started?.sessionId ?? 0;
-          } catch {
-            return;
-          }
+    return startPromise.then(
+      async (started) => {
+        remoteSessionId = started?.sessionId ?? 0;
+        if (options?.signal?.aborted || closed) {
+          await closeSession();
+          throw createAbortError();
         }
-        await this.endpoint.stopDev(targetId);
-      })();
-      return closePromise;
-    };
+        const session: DevSession = {
+          get closed() {
+            return closed;
+          },
+          connectHmrIframe: (iframe: HTMLIFrameElement, origin?: string) => {
+            if (closed) {
+              return null;
+            }
+            return hmrServer.connectIframe(iframe, origin);
+          },
+          hmrSubscribe: async (
+            identifier: string,
+            callback: (update: unknown) => void,
+            expectedVersion?: string,
+          ) => {
+            if (closed) {
+              throw new Error("DevSession is closed");
+            }
+            let unsubscribed = false;
+            const rawUnsubscribe = await this.hmrSubscribe(
+              identifier,
+              (update) => {
+                if (closed || unsubscribed) {
+                  return;
+                }
+                callback(update);
+              },
+              expectedVersion,
+            );
+            const wrappedUnsubscribe = () => {
+              if (unsubscribed) {
+                return;
+              }
+              unsubscribed = true;
+              directSessionUnsubscribes.delete(wrappedUnsubscribe);
+              rawUnsubscribe();
+            };
+            if (closed) {
+              wrappedUnsubscribe();
+              throw new Error("DevSession is closed");
+            }
+            directSessionUnsubscribes.add(wrappedUnsubscribe);
+            return wrappedUnsubscribe;
+          },
+          close: closeSession,
+          [Symbol.asyncDispose]: closeSession,
+        };
+        return session;
+      },
+      (error) => {
+        markClosedLocally();
+        if (this.#activeDevSession === controller) {
+          this.#activeDevSession = undefined;
+        }
+        throw error;
+      },
+    );
+  }
 
-    return startPromise.then((started) => {
-      remoteSessionId = started?.sessionId ?? 0;
-      const session: DevSession = {
-        get closed() {
-          return closed;
-        },
-        connectHmrIframe: (iframe: HTMLIFrameElement, origin?: string) => {
-          if (closed) {
-            return null;
-          }
-          return hmrServer.connectIframe(iframe, origin);
-        },
-        hmrSubscribe: async (
-          identifier: string,
-          callback: (update: unknown) => void,
-          expectedVersion?: string,
-        ) => {
-          if (closed) {
-            throw new Error("DevSession is closed");
-          }
-          return await this.hmrSubscribe(identifier, callback, expectedVersion);
-        },
-        close: closeSession,
-        [Symbol.asyncDispose]: closeSession,
-      };
-      return session;
-    });
+  public dev(options?: DevOptions): Promise<DevSession> {
+    if (options?.signal?.aborted) {
+      return Promise.reject(createAbortError());
+    }
+
+    if (!this.#activeDevSession) {
+      return this.#startDevSessionSync(options);
+    }
+
+    // Retire the prior session's local HmrServer and MessagePorts immediately,
+    // then wait for its worker `stopDev` to finish before starting the replacement
+    // so two WASM `dev()` startups never overlap.
+    this.#activeDevSession.markClosedLocally();
+    return (async () => {
+      while (this.#activeDevSession) {
+        this.#activeDevSession.markClosedLocally();
+        await this.#activeDevSession.close();
+        if (options?.signal?.aborted) {
+          throw createAbortError();
+        }
+      }
+      return await this.#startDevSessionSync(options);
+    })();
   }
 
   public async hmrSubscribe(
@@ -237,11 +374,17 @@ export class ForkedProject implements ProjectEndpoint {
         comlink.releaseProxy
       ]?.();
     };
-    const subscriptionId = await this.endpoint.hmrSubscribe(
-      identifier,
-      proxied,
-      expectedVersion,
-    );
+    let subscriptionId: number | undefined;
+    try {
+      subscriptionId = await this.endpoint.hmrSubscribe(
+        identifier,
+        proxied,
+        expectedVersion,
+      );
+    } catch (error) {
+      releaseProxied();
+      throw error;
+    }
     const unsubscribe = () => {
       if (unsubscribed) {
         return;

@@ -104,7 +104,7 @@ describe("ForkedProject", () => {
     expect(receivedUpdates).toEqual([{ issues: [] }]);
   });
 
-  it("forwards undefined onUpdate and explicit persistentCaching: false in dev()", async () => {
+  it("always installs an internal onUpdate bridge for BUILT status and forwards explicit persistentCaching: false in dev()", async () => {
     let capturedArgs: unknown[] | undefined;
     let resolveCalled!: () => void;
     const called = new Promise<void>((resolve) => {
@@ -115,20 +115,66 @@ describe("ForkedProject", () => {
       resolveCalled();
       return { sessionId: 8 };
     });
-    const forked = createForkedPair({ dev });
+    const stopDev = vi.fn(async () => {});
+    const forked = createForkedPair({ dev, stopDev });
 
-    forked.dev({ persistentCaching: false });
+    const sessionPromise = forked.dev({ persistentCaching: false });
     await called;
 
-    expect(capturedArgs).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      false,
-      undefined,
-      undefined,
-      undefined,
-    ]);
+    expect(capturedArgs).toHaveLength(7);
+    expect(capturedArgs?.[0]).toBeUndefined();
+    expect(typeof capturedArgs?.[1]).toBe("function");
+    expect(capturedArgs?.[2]).toBeUndefined();
+    expect(capturedArgs?.[3]).toBe(false);
+    expect(capturedArgs?.[4]).toBeUndefined();
+    expect(capturedArgs?.[5]).toBeUndefined();
+    expect(capturedArgs?.[6]).toBeUndefined();
+
+    const session = await sessionPromise;
+    let clientPort!: MessagePort;
+    const received: any[] = [];
+    const iframe = {
+      isConnected: true,
+      contentWindow: {
+        postMessage: (
+          _msg: unknown,
+          _origin: string,
+          transfer?: Transferable[],
+        ) => {
+          clientPort = transfer![0] as MessagePort;
+          portsToClose.push(clientPort);
+          clientPort.onmessage = (e) => {
+            received.push(JSON.parse(String(e.data)));
+          };
+        },
+      },
+    } as unknown as HTMLIFrameElement;
+
+    session.connectHmrIframe(iframe);
+    await vi.waitFor(() =>
+      expect(received.some((m) => m.action === "sync")).toBe(true),
+    );
+
+    // Simulate valid edit (0 errors) -> syntax error (1 error) -> repair (0 errors) without user `onUpdate`.
+    const bridge = capturedArgs?.[1] as (result: BuildOutput) => Promise<void>;
+    await bridge({ issues: [] });
+    await bridge({
+      issues: [
+        {
+          severity: "error",
+          filePath: "src/app.ts",
+          title: { type: "text", value: "Unexpected token" },
+        } as any,
+      ],
+    });
+    await bridge({ issues: [] });
+
+    await vi.waitFor(() => {
+      const built = received.filter((m) => m.action === "built");
+      expect(built.map((m) => m.errors.length)).toEqual([0, 1, 0]);
+    });
+
+    await session.close();
   });
 
   it("forwards install options including omit", async () => {
@@ -228,5 +274,193 @@ describe("ForkedProject", () => {
     await vi.waitFor(() => {
       expect(hmrUnsubscribe).toHaveBeenCalledWith(301);
     });
+  });
+
+  it("retires the previous DevSession, closes its ports, and serializes replacement dev() startup", async () => {
+    let nextSessionId = 0;
+    const activeListeners = new Map<number, (update: unknown) => void>();
+    let nextSubId = 100;
+    let inFlightDevs = 0;
+    let maxConcurrentDevs = 0;
+
+    const dev = vi.fn(async () => {
+      inFlightDevs += 1;
+      maxConcurrentDevs = Math.max(maxConcurrentDevs, inFlightDevs);
+      await new Promise((r) => setTimeout(r, 20));
+      inFlightDevs -= 1;
+      return { sessionId: ++nextSessionId };
+    });
+    const stopDev = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const hmrSubscribe = vi.fn(
+      async (_id: string, cb: (update: unknown) => void) => {
+        const subId = ++nextSubId;
+        activeListeners.set(subId, cb);
+        return subId;
+      },
+    );
+    const hmrUnsubscribe = vi.fn(async (subId: number) => {
+      activeListeners.delete(subId);
+      return true;
+    });
+
+    const forked = createForkedPair({
+      dev,
+      stopDev,
+      hmrSubscribe,
+      hmrUnsubscribe,
+    });
+
+    const makeFrame = () => {
+      let port!: MessagePort;
+      const received: any[] = [];
+      const iframe = {
+        isConnected: true,
+        contentWindow: {
+          postMessage: (
+            _msg: unknown,
+            _origin: string,
+            transfer?: Transferable[],
+          ) => {
+            port = transfer![0] as MessagePort;
+            portsToClose.push(port);
+            port.onmessage = (e) => received.push(JSON.parse(String(e.data)));
+          },
+        },
+      } as unknown as HTMLIFrameElement;
+      return { iframe, getPort: () => port, received };
+    };
+
+    const session1 = await forked.dev();
+    const frame1 = makeFrame();
+    session1.connectHmrIframe(frame1.iframe);
+    frame1.getPort().postMessage(
+      JSON.stringify({ type: "turbopack-subscribe", path: "entry.js", version: "v1" }),
+    );
+    await vi.waitFor(() => expect(hmrSubscribe).toHaveBeenCalledTimes(1));
+
+    // Starting a second session immediately marks session1 closed and retires its server/ports.
+    const session2Promise = forked.dev();
+    expect(session1.closed).toBe(true);
+    expect(session1.connectHmrIframe(makeFrame().iframe)).toBeNull();
+    await expect(
+      session1.hmrSubscribe("entry.js", () => {}),
+    ).rejects.toThrow("DevSession is closed");
+
+    const session2 = await session2Promise;
+    expect(session2.closed).toBe(false);
+    expect(stopDev).toHaveBeenCalledWith(1);
+    expect(maxConcurrentDevs).toBe(1);
+
+    // Late attempts to subscribe through frame1's retired port must not register on session2,
+    // and updates emitted in session2 must never reach frame1.
+    frame1.received.length = 0;
+    frame1.getPort().postMessage(
+      JSON.stringify({ type: "turbopack-subscribe", path: "late.js", version: "v2" }),
+    );
+    await new Promise((r) => setTimeout(r, 25));
+    expect(hmrSubscribe).toHaveBeenCalledTimes(1);
+
+    const frame2 = makeFrame();
+    session2.connectHmrIframe(frame2.iframe);
+    frame2.getPort().postMessage(
+      JSON.stringify({ type: "turbopack-subscribe", path: "entry.js", version: "v2" }),
+    );
+    await vi.waitFor(() => expect(hmrSubscribe).toHaveBeenCalledTimes(2));
+
+    for (const cb of activeListeners.values()) {
+      await cb({
+        type: "partial",
+        resource: { path: "entry.js" },
+        instruction: { type: "ChunkListUpdate" },
+        issues: [],
+      });
+    }
+    await vi.waitFor(() =>
+      expect(
+        frame2.received.some((m) => m.action === "turbopack-message"),
+      ).toBe(true),
+    );
+    expect(frame1.received).toEqual([]);
+
+    // Concurrent calls `forked.dev()` + `forked.dev()` also serialize cleanly without overlapping dev().
+    const [concurrent1, concurrent2] = await Promise.allSettled([
+      forked.dev(),
+      forked.dev(),
+    ]);
+    expect(concurrent1.status).toBe("rejected");
+    expect(concurrent2.status).toBe("fulfilled");
+    expect(maxConcurrentDevs).toBe(1);
+    if (concurrent2.status === "fulfilled") {
+      await concurrent2.value.close();
+    }
+  });
+
+  it("ignores late update callbacks from a replaced subscription before the new baseline settles", async () => {
+    const callbacks: Array<(u: unknown) => void> = [];
+    let subSeq = 0;
+    const forked = createForkedPair({
+      dev: async () => ({ sessionId: 1 }),
+      stopDev: async () => {},
+      hmrSubscribe: async (_id: string, cb: (u: unknown) => void) => {
+        callbacks.push(cb);
+        return ++subSeq;
+      },
+      hmrUnsubscribe: async () => true,
+    });
+
+    const session = await forked.dev();
+    let port!: MessagePort;
+    const received: any[] = [];
+    const client = session.connectHmrIframe({
+      isConnected: true,
+      contentWindow: {
+        postMessage: (_m: unknown, _o: string, transfer?: Transferable[]) => {
+          port = transfer![0] as MessagePort;
+          portsToClose.push(port);
+          port.onmessage = (e) => received.push(JSON.parse(String(e.data)));
+        },
+      },
+    } as unknown as HTMLIFrameElement)!;
+
+    let readySettled = false;
+    void client.ready?.then(() => {
+      readySettled = true;
+    });
+    await vi.waitFor(() => expect(received.length).toBeGreaterThanOrEqual(2));
+    received.length = 0;
+
+    port.postMessage(
+      JSON.stringify({ type: "turbopack-subscribe", path: "entry.js", version: "unknown" }),
+    );
+    await vi.waitFor(() => expect(callbacks.length).toBe(1));
+    port.postMessage(
+      JSON.stringify({ type: "turbopack-subscribe", path: "entry.js", version: "current-v1" }),
+    );
+    await vi.waitFor(() => expect(callbacks.length).toBe(2));
+
+    // Late retired `restart` callback from subscription #0 must be dropped without resolving ready.
+    await callbacks[0]!({
+      type: "restart",
+      resource: { path: "entry.js" },
+      issues: [],
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(received).toEqual([]);
+    expect(readySettled).toBe(false);
+
+    // Current baseline callback from subscription #1 delivers normally and resolves ready.
+    await callbacks[1]!({
+      type: "issues",
+      resource: { path: "entry.js" },
+      issues: [],
+    });
+    await client.ready;
+    expect(readySettled).toBe(true);
+    expect(received).toHaveLength(1);
+    expect(received[0].data.type).toBe("issues");
+
+    await session.close();
   });
 });

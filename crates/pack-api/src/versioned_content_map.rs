@@ -131,17 +131,13 @@ impl VersionedContentMap {
         drop(retired);
     }
 
-    pub fn chunk_list_version(
-        &self,
-        path: &RcStr,
-        id: &RcStr,
-    ) -> Option<TraitRef<Box<dyn Version>>> {
+    pub fn chunk_list_version(&self, path: &str, id: &str) -> Option<TraitRef<Box<dyn Version>>> {
         self.chunk_list_history
             .lock()
             .versions
             .get(path)?
             .iter()
-            .find(|(version_id, _)| version_id == id)
+            .find(|(version_id, _)| version_id.as_str() == id)
             .map(|(_, version)| version.clone())
     }
 }

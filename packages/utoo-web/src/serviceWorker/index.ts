@@ -64,6 +64,10 @@ export function resolveScopedProjectPath(
     return null;
   }
 
+  if (subPath === "/") {
+    subPath = "/index.html";
+  }
+
   const baseDir = (targetDirToCwd ?? ".").replace(/\/+$/, "") || ".";
   return `${baseDir}${subPath}`;
 }

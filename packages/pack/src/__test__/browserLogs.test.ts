@@ -606,4 +606,73 @@ describe("browser log forwarding", () => {
       }),
     ).toBe(false);
   });
+
+  it("splits >1 MB log bursts by UTF-8 JSON size, preserves unsent tail batches in order on mid-flush failure, and bounds escaped/surrogate entries", async () => {
+    const { MAX_BATCH_JSON_BYTES, MAX_ENTRY_JSON_BYTES, boundBrowserLogEntry } =
+      await import("../../../../crates/pack-core/js/src/hmr/browser-logs");
+
+    // Batch 1 succeeds (`true`), Batch 2 fails (`false` -> e.g. transient disconnect),
+    // then reconnect succeeds (`true`, `true`).
+    const harness = await createBrowserHarness([true, false, true, true]);
+    harness.connect(true);
+
+    for (let i = 0; i < 40; i++) {
+      harness.consoleSpies.log(
+        `${String(i).padStart(2, "0")}:${"界".repeat(9_000)}`,
+      );
+    }
+    harness.flushAnimationFrame();
+
+    // First batch delivered (< 1 MB), second batch failed -> remaining entries stay queued in order.
+    expect(harness.sentMessages).toHaveLength(2);
+    const firstBatchCount = harness.sentMessages[0].entries.length;
+    expect(firstBatchCount).toBeGreaterThan(0);
+    expect(firstBatchCount).toBeLessThan(40);
+    for (const msg of harness.sentMessages) {
+      expect(isBrowserLogsMessage(msg)).toBe(true);
+      expect(
+        Buffer.byteLength(JSON.stringify(msg), "utf8"),
+      ).toBeLessThanOrEqual(MAX_BATCH_JSON_BYTES);
+      expect(Buffer.byteLength(JSON.stringify(msg), "utf8")).toBeLessThan(
+        1_000_000,
+      );
+    }
+
+    // Enqueue one more log while disconnected, then reconnect and flush remaining batches.
+    harness.consoleSpies.log("40:tail-after-failure");
+    harness.connect(true);
+    harness.flushAnimationFrame();
+
+    const deliveredIndices: string[] = [
+      ...harness.sentMessages[0].entries.map((e) => e.args[0].slice(0, 2)),
+      ...harness.sentMessages
+        .slice(2)
+        .flatMap((m) => m.entries.map((e) => e.args[0].slice(0, 2))),
+    ];
+    expect(deliveredIndices).toEqual(
+      Array.from({ length: 41 }, (_, idx) => String(idx).padStart(2, "0")),
+    );
+
+    // Control-char 6x JSON escape (`\u0000`), 100 args, and surrogate pairs stay valid and bounded.
+    const emojiSerialized = serializeValue("a" + "🚀".repeat(6_000));
+    expect(JSON.stringify(emojiSerialized)).not.toMatch(
+      /\\ud[89ab][0-9a-f]{2}/i,
+    );
+
+    const controlBounded = boundBrowserLogEntry({
+      method: "error",
+      kind: "uncaught-error",
+      args: Array.from({ length: 25 }, () => "\u0000".repeat(10_000)),
+      stack: "at crash (app.js:1:1)\n".repeat(10_000),
+    });
+    expect(
+      isBrowserLogsMessage({
+        event: "browser-logs",
+        entries: [controlBounded],
+      }),
+    ).toBe(true);
+    expect(
+      Buffer.byteLength(JSON.stringify(controlBounded), "utf8"),
+    ).toBeLessThanOrEqual(MAX_ENTRY_JSON_BYTES);
+  });
 });
