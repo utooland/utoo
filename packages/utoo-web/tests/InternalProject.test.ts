@@ -206,6 +206,74 @@ describe("DevTaskTracker lifecycle", () => {
       kind: "start",
     });
   });
+
+  it("manages isolated dedicated HMR subscriptions and frees late tasks on early unsubscribe", () => {
+    const tracker = new DevTaskTracker();
+    const gen = tracker.beginDev();
+    const sessionId = tracker.commitDev(gen, { free: vi.fn() });
+    const cap = tracker.captureHmrSubscription()!;
+
+    const updates1: unknown[] = [];
+    const updates2: unknown[] = [];
+    const release1 = vi.fn();
+    const release2 = vi.fn();
+    const listener1 = Object.assign((u: unknown) => updates1.push(u), {
+      [comlink.releaseProxy]: release1,
+    });
+    const listener2 = Object.assign((u: unknown) => updates2.push(u), {
+      [comlink.releaseProxy]: release2,
+    });
+
+    const reg1 = tracker.createDedicatedHmrSubscription(
+      cap,
+      "entry.js",
+      listener1,
+    );
+    const reg2 = tracker.createDedicatedHmrSubscription(
+      cap,
+      "entry.js",
+      listener2,
+    );
+    expect(reg1.kind).toBe("start");
+    expect(reg2.kind).toBe("start");
+    if (reg1.kind !== "start" || reg2.kind !== "start") {
+      throw new Error("expected start registrations");
+    }
+    expect(reg1.subscriptionId).not.toBe(reg2.subscriptionId);
+
+    const task1 = { free: vi.fn() };
+    const task2 = { free: vi.fn() };
+    expect(
+      tracker.commitDedicatedHmrSubscription(cap, reg1.subscriptionId, task1),
+    ).toBe(true);
+
+    // Unsubscribe reg2 BEFORE its RootTask finishes initializing in WASM.
+    expect(tracker.disposeDedicatedHmrSubscription(reg2.subscriptionId)).toBe(
+      true,
+    );
+    expect(release2).toHaveBeenCalledTimes(1);
+    expect(
+      tracker.commitDedicatedHmrSubscription(cap, reg2.subscriptionId, task2),
+    ).toBe(false);
+    expect(task2.free).toHaveBeenCalledTimes(1);
+
+    tracker.dispatchDedicatedHmrUpdate(cap, reg1.subscriptionId, { v: 1 });
+    tracker.dispatchDedicatedHmrUpdate(cap, reg2.subscriptionId, { v: 2 });
+    expect(updates1).toEqual([{ v: 1 }]);
+    expect(updates2).toEqual([]);
+
+    // Active unsubscribe frees task1 and releases its Comlink proxy without touching session.
+    expect(tracker.disposeDedicatedHmrSubscription(reg1.subscriptionId)).toBe(
+      true,
+    );
+    expect(task1.free).toHaveBeenCalledTimes(1);
+    expect(release1).toHaveBeenCalledTimes(1);
+    expect(tracker.disposeDedicatedHmrSubscription(reg1.subscriptionId)).toBe(
+      false,
+    );
+
+    tracker.stopSession(sessionId);
+  });
 });
 
 describe("InternalEndpoint.install", () => {

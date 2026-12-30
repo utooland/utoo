@@ -1,11 +1,8 @@
-import picocolors from "picocolors";
+import { getAnsiPalette } from "./ansi";
 import {
   decodeMagicIdentifier,
   MAGIC_IDENTIFIER_REGEX,
 } from "./magicIdentifier";
-
-// picocolors is a CommonJS module, so we need to import it as a default import
-const { bold, green, magenta, red } = picocolors;
 
 export type StyledString =
   | {
@@ -29,7 +26,12 @@ export type StyledString =
       value: StyledString[];
     };
 
-export function renderStyledStringToErrorAnsi(string: StyledString): string {
+export function renderStyledStringToErrorAnsi(
+  string: StyledString,
+  forceColor?: boolean,
+): string {
+  const { bold, green, magenta, red } = getAnsiPalette(forceColor);
+
   function decodeMagicIdentifiers(str: string): string {
     return str.replaceAll(MAGIC_IDENTIFIER_REGEX, (ident) => {
       try {
@@ -48,9 +50,13 @@ export function renderStyledStringToErrorAnsi(string: StyledString): string {
     case "code":
       return green(decodeMagicIdentifiers(string.value));
     case "line":
-      return string.value.map(renderStyledStringToErrorAnsi).join("");
+      return string.value
+        .map((item) => renderStyledStringToErrorAnsi(item, forceColor))
+        .join("");
     case "stack":
-      return string.value.map(renderStyledStringToErrorAnsi).join("\n");
+      return string.value
+        .map((item) => renderStyledStringToErrorAnsi(item, forceColor))
+        .join("\n");
     default:
       throw new Error("Unknown StyledString type", string);
   }

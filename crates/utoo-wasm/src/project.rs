@@ -182,16 +182,25 @@ impl Project {
     pub async fn hmr_events(
         identifier: String,
         callback: js_sys::Function,
+        expected_version: Option<String>,
     ) -> Result<RootTask, JsError> {
-        pack::project_hmr_events(identifier, callback).await
+        pack::project_hmr_events(identifier, callback, expected_version).await
     }
 
     /// Subscribe to compilation lifecycle events.
     /// Emits "start" when computation begins, "end" when idle for aggregation_ms.
+    /// Returns a subscriber ID that can be passed to `updateInfoUnsubscribe`.
     #[cfg(feature = "utoopack")]
     #[wasm_bindgen(js_name = updateInfoSubscribe)]
-    pub fn update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) {
+    pub fn update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) -> u32 {
         pack::project_update_info_subscribe(aggregation_ms, callback)
+    }
+
+    /// Unsubscribe a previously registered `updateInfoSubscribe` listener by ID.
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = updateInfoUnsubscribe)]
+    pub fn update_info_unsubscribe(subscriber_id: u32) -> bool {
+        pack::project_update_info_unsubscribe(subscriber_id)
     }
 
     /// Write all entrypoints to disk.

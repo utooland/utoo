@@ -1,4 +1,4 @@
-import { codeFrameColumns } from "@babel/code-frame";
+import { formatCodeFrame } from "./ansi";
 import {
   renderStyledStringToErrorAnsi,
   type StyledString,
@@ -45,10 +45,10 @@ export interface SourcePos {
 export function formatIssue(issue: Issue, forceColor = true) {
   const { filePath, title, description, source } = issue;
   let { documentationLink } = issue;
-  let formattedTitle = renderStyledStringToErrorAnsi(title).replace(
-    /\n/g,
-    "\n    ",
-  );
+  let formattedTitle = renderStyledStringToErrorAnsi(
+    title,
+    forceColor ? undefined : false,
+  ).replace(/\n/g, "\n    ");
 
   let formattedFilePath = filePath
     .replace("[project]/", "./")
@@ -73,7 +73,7 @@ export function formatIssue(issue: Issue, forceColor = true) {
     const { start, end } = source.range;
 
     message +=
-      codeFrameColumns(
+      formatCodeFrame(
         source.source.content,
         {
           start: {
@@ -91,7 +91,11 @@ export function formatIssue(issue: Issue, forceColor = true) {
   }
 
   if (description) {
-    message += renderStyledStringToErrorAnsi(description) + "\n\n";
+    message +=
+      renderStyledStringToErrorAnsi(
+        description,
+        forceColor ? undefined : false,
+      ) + "\n\n";
   }
 
   // TODO: make it possible to enable this for debugging, but not in tests.
