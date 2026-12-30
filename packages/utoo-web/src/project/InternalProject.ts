@@ -48,7 +48,7 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     initLogFilter(filter);
 
     const absoluteCwd = cwd.startsWith("/") ? cwd : "/" + cwd;
-    ProjectInternal.init(threadWorkerUrl || "");
+    await ProjectInternal.init(threadWorkerUrl || "");
     ProjectInternal.setCwd(absoluteCwd);
     return;
   }

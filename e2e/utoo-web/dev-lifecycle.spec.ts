@@ -58,15 +58,13 @@ async function bundleMinimalHarness(): Promise<string> {
     "});",
     'await project.mkdir(".", { recursive: true });',
     "window.project = project;",
+    "window.createCompanionProject = (overrides) => new Project({",
+    "  cwd, workerUrl, threadWorkerUrl, loaderWorkerUrl, logFilter,",
+    '  wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
+    "  ...overrides,",
+    "});",
     "window.mountCompanionProject = async (companionCwd = cwd) => {",
-    "  const companion = new Project({",
-    "    cwd: companionCwd,",
-    "    workerUrl,",
-    "    threadWorkerUrl,",
-    "    loaderWorkerUrl,",
-    '    wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
-    "    logFilter,",
-    "  });",
+    "  const companion = window.createCompanionProject({ cwd: companionCwd });",
     "  await companion.mount();",
     "  return companion;",
     "};",
@@ -142,6 +140,11 @@ test.beforeAll(async () => {
     const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+    if (pathname.startsWith("/missing-asset/")) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     if (pathname === "/app.js") {
       res.writeHead(200, {
         "Content-Type": "application/javascript; charset=utf-8",
@@ -993,4 +996,38 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
     expect(result.fsoStats.created).toBe(1);
     expect(result.fsoStats.disconnected).toBe(1);
   });
+});
+
+test("rejects missing Worker and WASM assets during mount and allows retry", async ({
+  page,
+}) => {
+  await bootMinimalProject(page, "/startup");
+  const result = await page.evaluate(async () => {
+    const { project, createCompanionProject } = window as any;
+    await project.dispose();
+    const errors: string[] = [];
+    for (const key of ["workerUrl", "threadWorkerUrl", "wasmUrl"]) {
+      const failed = createCompanionProject({
+        [key]: new URL(`/missing-asset/${key}`, location.origin).href,
+      });
+      try {
+        await failed.mount();
+      } catch (error) {
+        errors.push(String(error));
+      }
+      await failed.dispose();
+      await failed.dispose();
+    }
+    const retry = createCompanionProject();
+    await retry.mount();
+    const manifest = await retry.readFile("package.json", "utf8");
+    await retry.dispose();
+    return { errors, manifest };
+  });
+  expect(result.errors).toEqual([
+    expect.stringMatching(/Worker/i),
+    expect.stringMatching(/Worker|importScripts/i),
+    expect.stringMatching(/WASM|WebAssembly|404/i),
+  ]);
+  expect(JSON.parse(result.manifest).name).toBe("dev-lifecycle-minimal");
 });
