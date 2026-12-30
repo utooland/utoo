@@ -517,4 +517,341 @@ describe("HmrServer browser logs and client message boundaries", () => {
       warnSpy.mockRestore();
     }
   });
+
+  it("drops queued partial and restart updates on unsubscribe or replacement while preserving unrelated active subscriptions", async () => {
+    for (const staleKind of ["partial", "restart"] as const) {
+      const server = new HmrServer();
+      const { clientPort, client } = server.createConnection();
+      const received: any[] = [];
+      clientPort.onmessage = (event) => {
+        received.push(JSON.parse(String(event.data)));
+      };
+
+      try {
+        await vi.waitFor(() => expect(received.length).toBeGreaterThanOrEqual(2));
+        received.length = 0;
+
+        clientPort.postMessage(
+          JSON.stringify({
+            type: "turbopack-subscribe",
+            path: "entry.js",
+            version: "v1",
+          }),
+        );
+        clientPort.postMessage(
+          JSON.stringify({
+            type: "turbopack-subscribe",
+            path: "other.js",
+            version: "v1",
+          }),
+        );
+        await vi.waitFor(() => {
+          expect(server.getSubscribedPaths().sort()).toEqual([
+            "entry.js",
+            "other.js",
+          ]);
+        });
+
+        // Queue a healthy update on `other.js` behind a blocking error + code update on `entry.js@v1`.
+        server.sendClientUpdate(
+          client,
+          "entry.js",
+          staleKind === "partial"
+            ? ({
+                type: "partial",
+                resource: { path: "entry.js" },
+                instruction: {
+                  type: "ChunkListUpdate",
+                  merged: [{ code: "STALE_V1_ENTRY" }],
+                },
+                issues: [{ severity: "error", title: "v1 syntax error" }],
+              } as any)
+            : ({
+                type: "restart",
+                resource: { path: "entry.js" },
+                issues: [{ severity: "error", title: "v1 syntax error" }],
+              } as any),
+        );
+        server.sendClientUpdate(client, "other.js", {
+          type: "partial",
+          resource: { path: "other.js" },
+          instruction: {
+            type: "ChunkListUpdate",
+            merged: [{ code: "HEALTHY_OTHER_UPDATE" }],
+          },
+          issues: [],
+        } as any);
+
+        await vi.waitFor(() => expect(received).toHaveLength(2));
+        expect(received.every((m) => m.data.type === "issues")).toBe(true);
+
+        // Replace `entry.js@v1` with `entry.js@v2` (via unsubscribe -> subscribe),
+        // then send only a healthy empty-issues baseline for `entry.js@v2`.
+        clientPort.postMessage(
+          JSON.stringify({ type: "turbopack-unsubscribe", path: "entry.js" }),
+        );
+        // Note: unsubscribing `entry.js` removes the last blocking path and immediately
+        // flushes `other.js`'s healthy partial update!
+        await vi.waitFor(() => expect(received).toHaveLength(3));
+        expect(received[2].data).toMatchObject({
+          type: "partial",
+          resource: { path: "other.js" },
+        });
+
+        received.length = 0;
+        clientPort.postMessage(
+          JSON.stringify({
+            type: "turbopack-subscribe",
+            path: "entry.js",
+            version: "v2",
+          }),
+        );
+        await new Promise((r) => setTimeout(r, 15));
+
+        server.sendClientUpdate(client, "entry.js", {
+          type: "issues",
+          resource: { path: "entry.js" },
+          issues: [],
+        } as any);
+        await vi.waitFor(() => expect(received).toHaveLength(1));
+
+        // Healthy v2 baseline must deliver ONLY empty issues — no stale v1 partial or restart!
+        expect(received).toEqual([
+          {
+            action: "turbopack-message",
+            data: {
+              type: "issues",
+              resource: { path: "entry.js" },
+              issues: [],
+            },
+          },
+        ]);
+      } finally {
+        clientPort.close();
+        server.close();
+      }
+    }
+  });
+
+  it("preserves unrelated queued updates across same-path version replacement and non-blocking notFound", async () => {
+    const server = new HmrServer();
+    const subscribedTokens: Array<{ path: string; version?: string; id?: number }> = [];
+    const serverWithTokens = new HmrServer({
+      onSubscribe: (path, _client, version, subscriptionId) => {
+        subscribedTokens.push({ path, version, id: subscriptionId });
+      },
+    });
+    server.close();
+
+    const { clientPort, client } = serverWithTokens.createConnection();
+    const received: any[] = [];
+    clientPort.onmessage = (event) => {
+      received.push(JSON.parse(String(event.data)));
+    };
+
+    try {
+      await vi.waitFor(() => expect(received.length).toBeGreaterThanOrEqual(2));
+      received.length = 0;
+
+      clientPort.postMessage(
+        JSON.stringify({ type: "turbopack-subscribe", path: "lazy.js", version: "v1" }),
+      );
+      clientPort.postMessage(
+        JSON.stringify({ type: "turbopack-subscribe", path: "main.js", version: "v1" }),
+      );
+      await vi.waitFor(() => expect(subscribedTokens).toHaveLength(2));
+      const oldLazyToken = subscribedTokens[0]!.id!;
+
+      // `lazy.js@v1` has a blocking error and queued partial; `main.js@v1` queues a healthy partial.
+      serverWithTokens.sendClientUpdate(
+        client,
+        "lazy.js",
+        {
+          type: "partial",
+          resource: { path: "lazy.js" },
+          instruction: { type: "ChunkListUpdate", merged: [{ code: "STALE_LAZY_V1" }] },
+          issues: [{ severity: "error", title: "lazy err" }],
+        } as any,
+        oldLazyToken,
+      );
+      serverWithTokens.sendClientUpdate(client, "main.js", {
+        type: "partial",
+        resource: { path: "main.js" },
+        instruction: { type: "ChunkListUpdate", merged: [{ code: "HEALTHY_MAIN_V2" }] },
+        issues: [],
+      } as any);
+      await vi.waitFor(() => expect(received).toHaveLength(2));
+      expect(received.every((m) => m.data.type === "issues")).toBe(true);
+      received.length = 0;
+
+      // Replace `lazy.js` directly with `v2` (without separate unsubscribe):
+      // `main.js` must NOT flush during replacement before `v2` baseline arrives,
+      // and a late callback carrying `oldLazyToken` must be ignored.
+      clientPort.postMessage(
+        JSON.stringify({ type: "turbopack-subscribe", path: "lazy.js", version: "v2" }),
+      );
+      await vi.waitFor(() => expect(subscribedTokens).toHaveLength(3));
+      expect(received).toEqual([]);
+
+      serverWithTokens.sendClientUpdate(
+        client,
+        "lazy.js",
+        {
+          type: "restart",
+          resource: { path: "lazy.js" },
+          issues: [],
+        } as any,
+        oldLazyToken,
+      );
+      expect(received).toEqual([]);
+
+      // Now `lazy.js@v2` emits a non-blocking `notFound` (dynamic import removed):
+      // both `main.js`'s queued healthy partial AND `lazy.js`'s `notFound` must flush,
+      // without `STALE_LAZY_V1`!
+      const newLazyToken = subscribedTokens[2]!.id!;
+      serverWithTokens.sendClientUpdate(
+        client,
+        "lazy.js",
+        {
+          type: "notFound",
+          resource: { path: "lazy.js" },
+          issues: [],
+        } as any,
+        newLazyToken,
+      );
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+      expect(received[0].data).toEqual([
+        {
+          type: "partial",
+          resource: { path: "main.js" },
+          instruction: {
+            type: "ChunkListUpdate",
+            merged: [{ code: "HEALTHY_MAIN_V2" }],
+          },
+          issues: [],
+        },
+        {
+          type: "notFound",
+          resource: { path: "lazy.js" },
+          issues: [],
+        },
+      ]);
+    } finally {
+      clientPort.close();
+      serverWithTokens.close();
+    }
+  });
+
+  it("rolls back failed sync and async onSubscribe calls so same-version retries succeed and settle ready", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onUnsubscribe = vi.fn();
+    let callCount = 0;
+
+    const server = new HmrServer({
+      onSubscribe: (path, client, version, subscriptionId) => {
+        callCount += 1;
+        if (callCount === 1) {
+          throw new Error("sync subscribe failure");
+        }
+        if (callCount === 2) {
+          return Promise.reject(new Error("async subscribe failure"));
+        }
+        server.sendClientUpdate(
+          client,
+          path,
+          {
+            type: "issues",
+            resource: { path },
+            issues: version ? [] : [],
+          } as any,
+          subscriptionId,
+        );
+      },
+      onUnsubscribe,
+    });
+
+    const { clientPort, client } = server.createConnection();
+    let readySettled = false;
+    void client.ready?.then(() => {
+      readySettled = true;
+    });
+
+    try {
+      // Attempt 1: synchronous throw in onSubscribe -> caught & rolled back; ready stays pending.
+      clientPort.postMessage({
+        type: "turbopack-subscribe",
+        path: "entry.js",
+        version: "v1",
+      });
+      await vi.waitFor(() => expect(callCount).toBe(1));
+      expect(server.getSubscribedPaths()).toEqual([]);
+      expect(readySettled).toBe(false);
+      expect(onUnsubscribe).not.toHaveBeenCalled();
+
+      // Attempt 2: same version retry triggers async rejection -> rolled back; ready stays pending.
+      clientPort.postMessage({
+        type: "turbopack-subscribe",
+        path: "entry.js",
+        version: "v1",
+      });
+      await vi.waitFor(() => expect(callCount).toBe(2));
+      await vi.waitFor(() => expect(server.getSubscribedPaths()).toEqual([]));
+      expect(readySettled).toBe(false);
+      expect(onUnsubscribe).not.toHaveBeenCalled();
+
+      // Attempt 3: same version retry succeeds (using null-prototype structured object!) and settles ready.
+      const nullProtoMsg = Object.assign(Object.create(null), {
+        type: "turbopack-subscribe",
+        path: "entry.js",
+        version: "v1",
+      });
+      clientPort.postMessage(nullProtoMsg);
+      await vi.waitFor(() => expect(callCount).toBe(3));
+      await client.ready;
+      expect(readySettled).toBe(true);
+      expect(server.getSubscribedPaths()).toEqual(["entry.js"]);
+    } finally {
+      clientPort.close();
+      server.close();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("accepts structured plain objects on MessagePort while enforcing 1 MB limit and ignoring non-plain objects", async () => {
+    const subscribed: Array<{ path: string; version?: string }> = [];
+    const server = new HmrServer({
+      onSubscribe: (path, _client, version) => {
+        subscribed.push({ path, version });
+      },
+    });
+    const { clientPort } = server.createConnection();
+
+    try {
+      // Non-plain objects (Date, Array) are ignored without closing connection.
+      clientPort.postMessage(new Date());
+      clientPort.postMessage(["not-an-object"]);
+      clientPort.postMessage({
+        type: "turbopack-subscribe",
+        path: "structured.js",
+        version: "v42",
+      });
+
+      await vi.waitFor(() => {
+        expect(subscribed).toEqual([{ path: "structured.js", version: "v42" }]);
+      });
+      expect(server.clientCount).toBe(1);
+
+      // Oversized structured object (> 1 MB) closes the connection.
+      clientPort.postMessage({
+        type: "turbopack-subscribe",
+        path: "x".repeat(1_050_000),
+      });
+      await vi.waitFor(() => {
+        expect(server.clientCount).toBe(0);
+      });
+    } finally {
+      clientPort.close();
+      server.close();
+    }
+  });
 });

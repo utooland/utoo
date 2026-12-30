@@ -165,17 +165,23 @@ test.afterAll(async () => {
   }
 });
 
+const trackedPageErrors = new WeakMap<Page, string[]>();
+
 async function bootHmrPage(page: Page, cwd: string): Promise<string[]> {
-  const pageErrors: string[] = [];
-  page.on("pageerror", (err) => {
-    pageErrors.push(err.message);
-  });
-  page.on("console", (msg) => {
-    const text = msg.text();
-    if (/ReferenceError: process is not defined|panicked at/i.test(text)) {
-      pageErrors.push(text);
-    }
-  });
+  let pageErrors = trackedPageErrors.get(page);
+  if (!pageErrors) {
+    pageErrors = [];
+    trackedPageErrors.set(page, pageErrors);
+    page.on("pageerror", (err) => {
+      pageErrors!.push(err.message);
+    });
+    page.on("console", (msg) => {
+      const text = msg.text();
+      if (/ReferenceError: process is not defined|panicked at/i.test(text)) {
+        pageErrors!.push(text);
+      }
+    });
+  }
 
   await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}&scope=/preview/`);
   await page.waitForFunction(
@@ -267,7 +273,7 @@ const WRITE_FIXTURE_SCRIPT = `
     };
   }
 
-  async function writePreviewHtml(project) {
+  async function writePreviewHtml(project, scriptPrefix = "/preview/static/") {
     const staticEntries = await project.readdir("dist/static");
     const jsFiles = staticEntries
       .filter((e) => !e.isDirectory() && e.name.endsWith(".js") && (e.name.includes("main") || e.name.includes("turbopack")))
@@ -278,11 +284,11 @@ const WRITE_FIXTURE_SCRIPT = `
         return aRuntime - bRuntime || a.localeCompare(b);
       });
     const scripts = jsFiles
-      .map((name) => '<script src="/preview/static/' + name + '"></script>')
+      .map((name) => '<script src="' + scriptPrefix + name + '"></script>')
       .join("\\n");
     await project.writeFile(
       "dist/index.html",
-      '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"><div id="marker">booting</div></div>' +
+      '<!doctype html><html><head><meta charset="utf-8"></head><body><input id="draft-input" /><div id="app"><div id="marker">booting</div></div>' +
         scripts +
         "</body></html>",
       "utf8",
@@ -291,130 +297,193 @@ const WRITE_FIXTURE_SCRIPT = `
 `;
 
 test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
-  test("preserves immediate edits occurring before initial hmrSubscribe baseline settles via expectedVersion", async ({
+  test("preserves immediate edits occurring before initial hmrSubscribe baseline settles via expectedVersion across absolute and relative script URLs", async ({
     page,
   }) => {
     const pageErrors = await bootHmrPage(page, "/hmr-early-edit-3554");
 
-    const outcome = await page.evaluate(async (helperCode) => {
-      // eslint-disable-next-line no-new-func
-      const setup = new Function(
-        "return (async () => {" +
-          helperCode +
-          "\n return { makeViewSource, writeHmrFixture, makeDevConfig, writePreviewHtml }; })()",
-      );
-      const {
-        makeViewSource,
-        writeHmrFixture,
-        makeDevConfig,
-        writePreviewHtml,
-      } = await setup();
-      const project = (window as any).project;
+    for (const scriptPrefix of ["/preview/static/", "./static/"]) {
+      const outcome = await page.evaluate(
+        async ({ helperCode, prefix }) => {
+          // eslint-disable-next-line no-new-func
+          const setup = new Function(
+            "return (async () => {" +
+              helperCode +
+              "\n return { makeViewSource, writeHmrFixture, makeDevConfig, writePreviewHtml }; })()",
+          );
+          const {
+            makeViewSource,
+            writeHmrFixture,
+            makeDevConfig,
+            writePreviewHtml,
+          } = await setup();
+          const project = (window as any).project;
 
-      // Delay initial hmrSubscribe by 300ms so the immediate file write ("immediate-v2")
-      // finishes rebuilding before WASM hmrEvents reads its initial baseline.
-      const origHmrSubscribe = project.hmrSubscribe.bind(project);
-      let delayedFirstSub = false;
-      project.hmrSubscribe = async (
-        id: string,
-        cb: (u: unknown) => void,
-        expectedVersion?: string,
-      ) => {
-        if (!delayedFirstSub) {
-          delayedFirstSub = true;
-          await new Promise((r) => setTimeout(r, 300));
-        }
-        return origHmrSubscribe(id, cb, expectedVersion);
-      };
-
-      await writeHmrFixture(project, "initial-v1");
-
-      let resolveFirstBuild!: () => void;
-      const firstBuild = new Promise<void>((r) => {
-        resolveFirstBuild = r;
-      });
-      let firstDone = false;
-      const session = await project.dev({
-        config: makeDevConfig(),
-        onUpdate: () => {
-          if (!firstDone) {
-            firstDone = true;
-            resolveFirstBuild();
+          for (const entry of await project.readdir(".")) {
+            await project.rm(entry.name, { recursive: true });
           }
+          await project.mkdir("src", { recursive: true });
+          await project.mkdir("dist", { recursive: true });
+          await project.writeFile(
+            "package.json",
+            JSON.stringify({
+              name: "hmr-pipeline-fixture",
+              private: true,
+              version: "1.0.0",
+            }),
+            "utf8",
+          );
+
+          // Delay initial hmrSubscribe by 300ms so the immediate file write ("immediate-v2")
+          // finishes rebuilding before WASM hmrEvents reads its initial baseline.
+          const origHmrSubscribe = project.hmrSubscribe.bind(project);
+          let delayedFirstSub = false;
+          project.hmrSubscribe = async (
+            id: string,
+            cb: (u: unknown) => void,
+            expectedVersion?: string,
+          ) => {
+            if (!delayedFirstSub) {
+              delayedFirstSub = true;
+              await new Promise((r) => setTimeout(r, 300));
+            }
+            return origHmrSubscribe(id, cb, expectedVersion);
+          };
+
+          await writeHmrFixture(project, "initial-v1");
+
+          let resolveFirstBuild!: () => void;
+          const firstBuild = new Promise<void>((r) => {
+            resolveFirstBuild = r;
+          });
+          let firstDone = false;
+          const session = await project.dev({
+            config: makeDevConfig(),
+            onUpdate: () => {
+              if (!firstDone) {
+                firstDone = true;
+                resolveFirstBuild();
+              }
+            },
+          });
+          await firstBuild;
+          await writePreviewHtml(project, prefix);
+
+          // Also verify ServiceWorker directory root `/preview/` resolves `dist/index.html`.
+          const dirSlashStatus = (await fetch("/preview/")).status;
+
+          const iframe = document.createElement("iframe");
+          let hmrReadyCount = 0;
+          let resolveReady!: () => void;
+          const hmrReadyPromise = new Promise<void>((r) => {
+            resolveReady = r;
+          });
+          const onMessage = (event: MessageEvent) => {
+            if (
+              event.source === iframe.contentWindow &&
+              event.data &&
+              event.data.type === "hmr-ready"
+            ) {
+              hmrReadyCount += 1;
+              if (hmrReadyCount === 1) {
+                session.connectHmrIframe(iframe);
+                resolveReady();
+              }
+            }
+          };
+          window.addEventListener("message", onMessage);
+          document.getElementById("frames")!.appendChild(iframe);
+          iframe.src = "/preview/";
+
+          await hmrReadyPromise;
+          const initialDocument = iframe.contentDocument;
+          (
+            initialDocument!.getElementById("draft-input") as HTMLInputElement
+          ).value = "unsaved-input-state";
+
+          // Write v2 immediately right after connectHmrIframe while hmrSubscribe is still delayed (300ms).
+          await project.writeFile(
+            "src/view.js",
+            makeViewSource("immediate-v2"),
+            "utf8",
+          );
+
+          const waitMarker = async (expected: string, timeoutMs = 15_000) => {
+            const deadline = performance.now() + timeoutMs;
+            while (performance.now() < deadline) {
+              const text =
+                iframe.contentDocument?.getElementById("marker")?.textContent;
+              if (text === expected) {
+                return text;
+              }
+              await new Promise((r) => setTimeout(r, 25));
+            }
+            return (
+              iframe.contentDocument?.getElementById("marker")?.textContent ??
+              null
+            );
+          };
+
+          const v2Text = await waitMarker("immediate-v2");
+          const bootAfterV2 = (iframe.contentWindow as any)?.__bootCount;
+          const sameDocAfterV2 = iframe.contentDocument === initialDocument;
+          const draftAfterV2 = (
+            iframe.contentDocument?.getElementById(
+              "draft-input",
+            ) as HTMLInputElement | null
+          )?.value;
+
+          // Subsequent normal edit v3 also applies in-place without reload.
+          await project.writeFile(
+            "src/view.js",
+            makeViewSource("steady-v3"),
+            "utf8",
+          );
+          const v3Text = await waitMarker("steady-v3");
+          const bootAfterV3 = (iframe.contentWindow as any)?.__bootCount;
+          const sameDocAfterV3 = iframe.contentDocument === initialDocument;
+          const draftAfterV3 = (
+            iframe.contentDocument?.getElementById(
+              "draft-input",
+            ) as HTMLInputElement | null
+          )?.value;
+
+          window.removeEventListener("message", onMessage);
+          iframe.remove();
+          project.hmrSubscribe = origHmrSubscribe;
+          await session.close();
+
+          return {
+            dirSlashStatus,
+            hmrReadyCount,
+            v2Text,
+            v3Text,
+            bootAfterV2,
+            bootAfterV3,
+            sameDocAfterV2,
+            sameDocAfterV3,
+            draftAfterV2,
+            draftAfterV3,
+          };
         },
-      });
-      await firstBuild;
-      await writePreviewHtml(project);
-
-      const iframe = document.createElement("iframe");
-      iframe.id = "preview-1";
-      let hmrConnected = false;
-      let resolveReady!: () => void;
-      const hmrReadyPromise = new Promise<void>((r) => {
-        resolveReady = r;
-      });
-      const onMessage = (event: MessageEvent) => {
-        if (
-          event.source === iframe.contentWindow &&
-          event.data &&
-          event.data.type === "hmr-ready" &&
-          !hmrConnected
-        ) {
-          hmrConnected = true;
-          session.connectHmrIframe(iframe);
-          resolveReady();
-        }
-      };
-      window.addEventListener("message", onMessage);
-      document.getElementById("frames")!.appendChild(iframe);
-      iframe.src = "/preview/index.html";
-
-      await hmrReadyPromise;
-      // Write v2 immediately right after connectHmrIframe while hmrSubscribe is still delayed (300ms).
-      await project.writeFile(
-        "src/view.js",
-        makeViewSource("immediate-v2"),
-        "utf8",
+        { helperCode: WRITE_FIXTURE_SCRIPT, prefix: scriptPrefix },
       );
 
-      const waitMarker = async (expected: string, timeoutMs = 15_000) => {
-        const deadline = performance.now() + timeoutMs;
-        while (performance.now() < deadline) {
-          const text =
-            iframe.contentDocument?.getElementById("marker")?.textContent;
-          if (text === expected) {
-            return text;
-          }
-          await new Promise((r) => setTimeout(r, 25));
-        }
-        return (
-          iframe.contentDocument?.getElementById("marker")?.textContent ?? null
-        );
-      };
-
-      const v2Text = await waitMarker("immediate-v2");
-      const bootAfterV2 = (iframe.contentWindow as any)?.__bootCount;
-
-      // Subsequent normal edit v3 also applies in-place without reload.
-      await project.writeFile(
-        "src/view.js",
-        makeViewSource("steady-v3"),
-        "utf8",
-      );
-      const v3Text = await waitMarker("steady-v3");
-      const bootAfterV3 = (iframe.contentWindow as any)?.__bootCount;
-
-      window.removeEventListener("message", onMessage);
-      await session.close();
-
-      return { v2Text, v3Text, bootAfterV2, bootAfterV3 };
-    }, WRITE_FIXTURE_SCRIPT);
+      expect(outcome).toEqual({
+        dirSlashStatus: 200,
+        hmrReadyCount: 1,
+        v2Text: "immediate-v2",
+        v3Text: "steady-v3",
+        bootAfterV2: 1,
+        bootAfterV3: 1,
+        sameDocAfterV2: true,
+        sameDocAfterV3: true,
+        draftAfterV2: "unsaved-input-state",
+        draftAfterV3: "unsaved-input-state",
+      });
+    }
 
     expect(pageErrors).toEqual([]);
-    expect(outcome.v2Text).toBe("immediate-v2");
-    expect(outcome.v3Text).toBe("steady-v3");
-    expect(outcome.bootAfterV2).toBe(1);
-    expect(outcome.bootAfterV3).toBe(1);
   });
 
   test("delivers syntax-error issues to dev({ onUpdate }) without process ReferenceError and preserves live preview DOM until recovery", async ({
@@ -1087,197 +1156,272 @@ test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
   test("restarts only a stale-version client and catches up delayed HMR subscriptions across persistent-cache dev() restarts", async ({
     page,
   }) => {
-    const pageErrors = await bootHmrPage(
-      page,
-      "/hmr-persistent-restart-stale-3554",
-    );
-
-    const outcome = await page.evaluate(async (helperCode) => {
-      // eslint-disable-next-line no-new-func
-      const setup = new Function(
-        "return (async () => {" +
-          helperCode +
-          "\n return { makeViewSource, writeHmrFixture, makeDevConfig, writePreviewHtml }; })()",
+    for (const [idx, scriptPrefix] of [
+      "/preview/static/",
+      "./static/",
+    ].entries()) {
+      const pageErrors = await bootHmrPage(
+        page,
+        `/hmr-persistent-cache-3554-${idx}`,
       );
-      const {
-        makeViewSource,
-        writeHmrFixture,
-        makeDevConfig,
-        writePreviewHtml,
-      } = await setup();
-      const project = (window as any).project;
 
-      await writeHmrFixture(project, "seed-v1");
+      const outcome = await page.evaluate(
+        async ({ helperCode, prefix }) => {
+          // eslint-disable-next-line no-new-func
+          const setup = new Function(
+            "return (async () => {" +
+              helperCode +
+              "\n return { makeViewSource, writeHmrFixture, makeDevConfig, writePreviewHtml }; })()",
+          );
+          const {
+            makeViewSource,
+            writeHmrFixture,
+            makeDevConfig,
+            writePreviewHtml,
+          } = await setup();
+          const project = (window as any).project;
 
-      // Phase 1: Cold seed with persistentCaching: true, then close session to flush snapshot to OPFS.
-      let resolveSeed!: () => void;
-      const seedDone = new Promise<void>((r) => {
-        resolveSeed = r;
-      });
-      let seenSeed = false;
-      const seedSession = await project.dev({
-        config: makeDevConfig(),
-        persistentCaching: true,
-        onUpdate: () => {
-          if (!seenSeed) {
-            seenSeed = true;
-            resolveSeed();
+          await writeHmrFixture(project, "seed-v1");
+
+          // Phase 1: Cold seed with persistentCaching: true, then close session to flush snapshot to OPFS.
+          let resolveSeed!: () => void;
+          const seedDone = new Promise<void>((r) => {
+            resolveSeed = r;
+          });
+          let seenSeed = false;
+          const seedSession = await project.dev({
+            config: {
+              ...makeDevConfig(),
+              devServer: { hot: true, browserToTerminal: true },
+            },
+            persistentCaching: true,
+            onUpdate: () => {
+              if (!seenSeed) {
+                seenSeed = true;
+                resolveSeed();
+              }
+            },
+          });
+          await seedDone;
+          await seedSession.close();
+
+          // Phase 2: Restart dev() hydrating from persistent cache, delay first hmrSubscribe,
+          // and edit immediately to cached-v2 before baseline settles.
+          const origHmrSubscribe = project.hmrSubscribe.bind(project);
+          let delayedFirst = false;
+          let forceStaleVersionOnce = false;
+          project.hmrSubscribe = async (
+            id: string,
+            cb: (u: unknown) => void,
+            expectedVersion?: string,
+          ) => {
+            if (!delayedFirst) {
+              delayedFirst = true;
+              await new Promise((r) => setTimeout(r, 250));
+            }
+            const effectiveVersion = forceStaleVersionOnce
+              ? "evicted-stale-version-id"
+              : expectedVersion;
+            forceStaleVersionOnce = false;
+            return origHmrSubscribe(id, cb, effectiveVersion);
+          };
+
+          let resolveCached!: () => void;
+          const cachedDone = new Promise<void>((r) => {
+            resolveCached = r;
+          });
+          let seenCached = false;
+          const session = await project.dev({
+            config: {
+              ...makeDevConfig(),
+              devServer: { hot: true, browserToTerminal: true },
+            },
+            persistentCaching: true,
+            onUpdate: () => {
+              if (!seenCached) {
+                seenCached = true;
+                resolveCached();
+              }
+            },
+          });
+          await cachedDone;
+          await writePreviewHtml(project, prefix);
+
+          const healthyFrame = document.createElement("iframe");
+          const staleFrame = document.createElement("iframe");
+          let healthyConnectCount = 0;
+          let healthyClient: any = null;
+          let resolveHealthyReady!: () => void;
+          const healthyReadyP = new Promise<void>((r) => {
+            resolveHealthyReady = r;
+          });
+          let staleConnectCount = 0;
+
+          const onMessage = (event: MessageEvent) => {
+            if (event.data?.type !== "hmr-ready") {
+              return;
+            }
+            if (event.source === healthyFrame.contentWindow) {
+              healthyConnectCount += 1;
+              if (healthyConnectCount === 1) {
+                healthyClient = session.connectHmrIframe(healthyFrame);
+                resolveHealthyReady();
+              }
+            } else if (event.source === staleFrame.contentWindow) {
+              staleConnectCount += 1;
+              session.connectHmrIframe(staleFrame);
+            }
+          };
+          window.addEventListener("message", onMessage);
+
+          const waitFrameMarker = async (
+            frame: HTMLIFrameElement,
+            expected: string,
+            timeoutMs = 15_000,
+          ) => {
+            const deadline = performance.now() + timeoutMs;
+            while (performance.now() < deadline) {
+              const text =
+                frame.contentDocument?.getElementById("marker")?.textContent;
+              if (text === expected) {
+                return text;
+              }
+              await new Promise((r) => setTimeout(r, 25));
+            }
+            return (
+              frame.contentDocument?.getElementById("marker")?.textContent ??
+              null
+            );
+          };
+
+          document.getElementById("frames")!.appendChild(healthyFrame);
+          healthyFrame.src = "/preview/index.html";
+          await healthyReadyP;
+          const initialHealthyDoc = healthyFrame.contentDocument;
+          (
+            initialHealthyDoc!.getElementById("draft-input") as HTMLInputElement
+          ).value = "cached-draft";
+
+          // Edit immediately while healthyFrame's initial hmrSubscribe is delayed 250ms.
+          await project.writeFile(
+            "src/view.js",
+            makeViewSource("cached-v2"),
+            "utf8",
+          );
+          const healthyV2 = await waitFrameMarker(healthyFrame, "cached-v2");
+          await healthyClient?.ready;
+          const healthyBootAtV2 = (healthyFrame.contentWindow as any)
+            ?.__bootCount;
+          const healthySameDocAtV2 =
+            healthyFrame.contentDocument === initialHealthyDoc;
+
+          // Also emit 40 x 9,000 CJK logs in one frame with `browserToTerminal: true`:
+          // outgoing batches must split cleanly below 1 MB, deliver all 40 entries to the
+          // host console, and keep HMR connected.
+          let forwardedBigLogCount = 0;
+          const origHostLog = console.log;
+          console.log = (...args: unknown[]) => {
+            if (
+              typeof args[0] === "string" &&
+              args[0].startsWith("[Browser] 界")
+            ) {
+              forwardedBigLogCount += 1;
+            }
+            origHostLog.apply(console, args);
+          };
+          try {
+            (healthyFrame.contentWindow as any).eval(
+              'for (let i = 0; i < 40; i++) console.log("界".repeat(9000));',
+            );
+            const logDeadline = performance.now() + 5_000;
+            while (
+              forwardedBigLogCount < 40 &&
+              performance.now() < logDeadline
+            ) {
+              await new Promise((r) => setTimeout(r, 20));
+            }
+          } finally {
+            console.log = origHostLog;
           }
+
+          // Connect staleFrame whose first subscription sends an evicted/unknown expectedVersion.
+          forceStaleVersionOnce = true;
+          document.getElementById("frames")!.appendChild(staleFrame);
+          staleFrame.src = "/preview/index.html";
+
+          const reloadDeadline = performance.now() + 10_000;
+          while (staleConnectCount < 2 && performance.now() < reloadDeadline) {
+            await new Promise((r) => setTimeout(r, 25));
+          }
+          const staleV2AfterRestart = await waitFrameMarker(
+            staleFrame,
+            "cached-v2",
+          );
+          const healthyBootAfterStaleRestart = (
+            healthyFrame.contentWindow as any
+          )?.__bootCount;
+
+          // Next edit cached-v3 delivers partial HMR to both healthyFrame (after 40 large logs!) and staleFrame.
+          await project.writeFile(
+            "src/view.js",
+            makeViewSource("cached-v3"),
+            "utf8",
+          );
+          const [healthyV3, staleV3] = await Promise.all([
+            waitFrameMarker(healthyFrame, "cached-v3"),
+            waitFrameMarker(staleFrame, "cached-v3"),
+          ]);
+          const healthyBootAtV3 = (healthyFrame.contentWindow as any)
+            ?.__bootCount;
+          const healthySameDocAtV3 =
+            healthyFrame.contentDocument === initialHealthyDoc;
+          const healthyDraftAtV3 = (
+            healthyFrame.contentDocument?.getElementById(
+              "draft-input",
+            ) as HTMLInputElement | null
+          )?.value;
+
+          window.removeEventListener("message", onMessage);
+          healthyFrame.remove();
+          staleFrame.remove();
+          project.hmrSubscribe = origHmrSubscribe;
+          await session.close();
+
+          return {
+            healthyConnectCount,
+            healthyV2,
+            healthyBootAtV2,
+            healthySameDocAtV2,
+            forwardedBigLogCount,
+            staleConnectCount,
+            staleV2AfterRestart,
+            healthyBootAfterStaleRestart,
+            healthyV3,
+            staleV3,
+            healthyBootAtV3,
+            healthySameDocAtV3,
+            healthyDraftAtV3,
+          };
         },
-      });
-      await seedDone;
-      await seedSession.close();
-
-      // Phase 2: Restart dev() hydrating from persistent cache, delay first hmrSubscribe,
-      // and edit immediately to cached-v2 before baseline settles.
-      const origHmrSubscribe = project.hmrSubscribe.bind(project);
-      let delayedFirst = false;
-      let forceStaleVersionOnce = false;
-      project.hmrSubscribe = async (
-        id: string,
-        cb: (u: unknown) => void,
-        expectedVersion?: string,
-      ) => {
-        if (!delayedFirst) {
-          delayedFirst = true;
-          await new Promise((r) => setTimeout(r, 250));
-        }
-        const effectiveVersion = forceStaleVersionOnce
-          ? "evicted-stale-version-id"
-          : expectedVersion;
-        forceStaleVersionOnce = false;
-        return origHmrSubscribe(id, cb, effectiveVersion);
-      };
-
-      let resolveCached!: () => void;
-      const cachedDone = new Promise<void>((r) => {
-        resolveCached = r;
-      });
-      let seenCached = false;
-      const session = await project.dev({
-        config: makeDevConfig(),
-        persistentCaching: true,
-        onUpdate: () => {
-          if (!seenCached) {
-            seenCached = true;
-            resolveCached();
-          }
-        },
-      });
-      await cachedDone;
-      await writePreviewHtml(project);
-
-      const healthyFrame = document.createElement("iframe");
-      const staleFrame = document.createElement("iframe");
-      let healthyReadyFired = false;
-      let resolveHealthyReady!: () => void;
-      const healthyReadyP = new Promise<void>((r) => {
-        resolveHealthyReady = r;
-      });
-      let staleConnectCount = 0;
-
-      const onMessage = (event: MessageEvent) => {
-        if (event.data?.type !== "hmr-ready") {
-          return;
-        }
-        if (event.source === healthyFrame.contentWindow) {
-          session.connectHmrIframe(healthyFrame);
-          if (!healthyReadyFired) {
-            healthyReadyFired = true;
-            resolveHealthyReady();
-          }
-        } else if (event.source === staleFrame.contentWindow) {
-          staleConnectCount += 1;
-          session.connectHmrIframe(staleFrame);
-        }
-      };
-      window.addEventListener("message", onMessage);
-
-      const waitFrameMarker = async (
-        frame: HTMLIFrameElement,
-        expected: string,
-        timeoutMs = 15_000,
-      ) => {
-        const deadline = performance.now() + timeoutMs;
-        while (performance.now() < deadline) {
-          const text =
-            frame.contentDocument?.getElementById("marker")?.textContent;
-          if (text === expected) {
-            return text;
-          }
-          await new Promise((r) => setTimeout(r, 25));
-        }
-        return (
-          frame.contentDocument?.getElementById("marker")?.textContent ?? null
-        );
-      };
-
-      document.getElementById("frames")!.appendChild(healthyFrame);
-      healthyFrame.src = "/preview/index.html";
-      await healthyReadyP;
-
-      // Edit immediately while healthyFrame's initial hmrSubscribe is delayed 250ms.
-      await project.writeFile(
-        "src/view.js",
-        makeViewSource("cached-v2"),
-        "utf8",
+        { helperCode: WRITE_FIXTURE_SCRIPT, prefix: scriptPrefix },
       );
-      const healthyV2 = await waitFrameMarker(healthyFrame, "cached-v2");
-      const healthyBootAtV2 = (healthyFrame.contentWindow as any)?.__bootCount;
 
-      // Connect staleFrame whose first subscription sends an evicted/unknown expectedVersion:
-      // WASM emits `type: "restart"` only to staleFrame (causing staleFrame to reload once and reconnect),
-      // while healthyFrame stays untouched at `__bootCount === 1`!
-      forceStaleVersionOnce = true;
-      document.getElementById("frames")!.appendChild(staleFrame);
-      staleFrame.src = "/preview/index.html";
-
-      const reloadDeadline = performance.now() + 10_000;
-      while (staleConnectCount < 2 && performance.now() < reloadDeadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      const staleV2AfterRestart = await waitFrameMarker(
-        staleFrame,
-        "cached-v2",
-      );
-      const healthyBootAfterStaleRestart = (healthyFrame.contentWindow as any)
-        ?.__bootCount;
-
-      // Next edit cached-v3 delivers partial HMR to both healthyFrame and recovered staleFrame.
-      await project.writeFile(
-        "src/view.js",
-        makeViewSource("cached-v3"),
-        "utf8",
-      );
-      const [healthyV3, staleV3] = await Promise.all([
-        waitFrameMarker(healthyFrame, "cached-v3"),
-        waitFrameMarker(staleFrame, "cached-v3"),
-      ]);
-      const healthyBootAtV3 = (healthyFrame.contentWindow as any)?.__bootCount;
-
-      window.removeEventListener("message", onMessage);
-      await session.close();
-
-      return {
-        healthyV2,
-        healthyBootAtV2,
-        staleConnectCount,
-        staleV2AfterRestart,
-        healthyBootAfterStaleRestart,
-        healthyV3,
-        staleV3,
-        healthyBootAtV3,
-      };
-    }, WRITE_FIXTURE_SCRIPT);
-
-    expect(pageErrors).toEqual([]);
-    expect(outcome.healthyV2).toBe("cached-v2");
-    expect(outcome.healthyBootAtV2).toBe(1);
-    expect(outcome.staleConnectCount).toBe(2);
-    expect(outcome.staleV2AfterRestart).toBe("cached-v2");
-    expect(outcome.healthyBootAfterStaleRestart).toBe(1);
-    expect(outcome.healthyV3).toBe("cached-v3");
-    expect(outcome.staleV3).toBe("cached-v3");
-    expect(outcome.healthyBootAtV3).toBe(1);
+      expect(pageErrors).toEqual([]);
+      expect(outcome).toEqual({
+        healthyConnectCount: 1,
+        healthyV2: "cached-v2",
+        healthyBootAtV2: 1,
+        healthySameDocAtV2: true,
+        forwardedBigLogCount: 40,
+        staleConnectCount: 2,
+        staleV2AfterRestart: "cached-v2",
+        healthyBootAfterStaleRestart: 1,
+        healthyV3: "cached-v3",
+        staleV3: "cached-v3",
+        healthyBootAtV3: 1,
+        healthySameDocAtV3: true,
+        healthyDraftAtV3: "cached-draft",
+      });
+    }
   });
 });

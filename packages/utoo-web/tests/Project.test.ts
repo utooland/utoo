@@ -1138,6 +1138,72 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
       errorSpy.mockRestore();
     }
   });
+
+  it("ignores late callbacks from a replaced subscription and tears down direct DevSession.hmrSubscribe handles on close()", async () => {
+    project = createProject();
+    const session = await project.dev();
+
+    let port!: MessagePort;
+    const received: any[] = [];
+    const client = session.connectHmrIframe({
+      isConnected: true,
+      contentWindow: {
+        postMessage: (_m: unknown, _o: string, transfer?: Transferable[]) => {
+          port = transfer![0] as MessagePort;
+          port.onmessage = (e) => received.push(JSON.parse(String(e.data)));
+        },
+      },
+    } as unknown as HTMLIFrameElement)!;
+
+    let readySettled = false;
+    void client.ready?.then(() => {
+      readySettled = true;
+    });
+    await vi.waitFor(() => expect(received.length).toBeGreaterThanOrEqual(2));
+    received.length = 0;
+
+    port.postMessage(
+      JSON.stringify({ type: "turbopack-subscribe", path: "entry.js", version: "unknown" }),
+    );
+    await vi.waitFor(() => expect(MockWorker.hmrSubscribeCalls).toHaveLength(1));
+    port.postMessage(
+      JSON.stringify({ type: "turbopack-subscribe", path: "entry.js", version: "v1" }),
+    );
+    await vi.waitFor(() => expect(MockWorker.hmrSubscribeCalls).toHaveLength(2));
+
+    // Late callback from retired subscription #0 must not deliver or settle ready.
+    await MockWorker.hmrSubscribeCalls[0].callback({
+      type: "restart",
+      resource: { path: "entry.js" },
+      issues: [],
+    });
+    expect(received).toEqual([]);
+    expect(readySettled).toBe(false);
+
+    // Active subscription #1 delivers baseline and settles ready.
+    await MockWorker.hmrSubscribeCalls[1].callback({
+      type: "issues",
+      resource: { path: "entry.js" },
+      issues: [],
+    });
+    await client.ready;
+    expect(readySettled).toBe(true);
+    expect(received).toHaveLength(1);
+
+    // Direct `session.hmrSubscribe` listener is unsubscribed and muted once `session.close()` runs.
+    const directEvents: unknown[] = [];
+    await session.hmrSubscribe("direct.js", (u) => directEvents.push(u));
+    expect(MockWorker.hmrSubscribeCalls).toHaveLength(3);
+    const directSubCall = MockWorker.hmrSubscribeCalls[2];
+
+    await session.close();
+    expect(MockWorker.hmrUnsubscribeCalls).toContain(
+      directSubCall.subscriptionId,
+    );
+    await directSubCall.callback({ type: "partial" });
+    expect(directEvents).toEqual([]);
+    port.close();
+  });
 });
 
 describe("Project persistent cache crash invalidation", () => {

@@ -316,6 +316,7 @@ export class DevTaskTracker {
   }
 
   public freeAll(): void {
+    this.activeDevSessionId = null;
     this.devGeneration += 1;
     this.rootTask?.free();
     this.rootTask = undefined;

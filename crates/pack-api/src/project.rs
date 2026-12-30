@@ -1735,8 +1735,11 @@ impl Project {
     #[turbo_tasks::function]
     async fn hmr_content(self: Vc<Self>, identifier: RcStr) -> Result<Vc<OptionVersionedContent>> {
         if let Some(map) = self.await?.versioned_content_map {
-            let content = map.get(self.client_root().await?.join(identifier.as_str())?);
-            Ok(content)
+            let client_root = self.client_root().await?;
+            let Some(resolved) = client_root.try_join(identifier.as_str()) else {
+                return Ok(Vc::cell(None));
+            };
+            Ok(map.get(resolved))
         } else {
             bail!("must be in dev mode to hmr")
         }
@@ -1762,12 +1765,21 @@ impl Project {
     ) -> Result<Vc<VersionState>> {
         // Each session owns a separate baseline. A lazy import can change the
         // chunk list between the HTTP response and the initial subscription.
+        // Normalize relative script paths (such as `./static/...`) against
+        // `client_root` so lookups match the client-relative keys recorded in
+        // `VersionedContentMap`, while callers keep the original `identifier`
+        // for `resource.path` delivery.
         if let Some(expected) = session.as_ref()
             && self.await?.dev_asset_options.remember_chunk_lists
             && let Some(map) = self.await?.versioned_content_map
-            && let Some(version) = map.await?.chunk_list_version(&identifier, expected)
         {
-            return VersionState::new(version).await;
+            let client_root = self.client_root().await?;
+            if let Some(resolved) = client_root.try_join(identifier.as_str())
+                && let Some(lookup_key) = client_root.get_path_to(&resolved)
+                && let Some(version) = map.await?.chunk_list_version(lookup_key, expected.as_str())
+            {
+                return VersionState::new(version).await;
+            }
         }
 
         #[turbo_tasks::function(operation, root)]

@@ -514,4 +514,28 @@ describe("serializeConfigForWasm", () => {
       ],
     });
   });
+
+  it("clears activeSessionId in beginDev so a stale stopSession(prevId) cannot abort an in-flight replacement dev()", () => {
+    const tracker = new DevTaskTracker();
+    const task1 = { free: vi.fn() };
+    const task2 = { free: vi.fn() };
+
+    const gen1 = tracker.beginDev();
+    const session1Id = tracker.commitDev(gen1, task1);
+    expect(tracker.activeSessionId).toBe(session1Id);
+
+    // Replacement dev() begins startup in WASM before commitDev runs.
+    const gen2 = tracker.beginDev();
+    expect(task1.free).toHaveBeenCalledTimes(1);
+    expect(tracker.activeSessionId).toBeNull();
+    expect(tracker.captureHmrSubscription()).toBeNull();
+
+    // Late stopDev(session1Id) from the retired session must no-op and leave gen2 intact.
+    expect(tracker.stopSession(session1Id)).toBe(false);
+
+    const session2Id = tracker.commitDev(gen2, task2);
+    expect(session2Id).toBeGreaterThan(session1Id);
+    expect(tracker.activeSessionId).toBe(session2Id);
+    expect(task2.free).not.toHaveBeenCalled();
+  });
 });

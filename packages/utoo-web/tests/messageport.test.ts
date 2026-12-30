@@ -232,3 +232,163 @@ describe("HMR MessagePort client transport", () => {
     transport.disconnect();
   });
 });
+
+describe("browser-logs UTF-8 batching, entry bounding, and PACK_SHARED_SHIM parity", () => {
+  it("splits multi-megabyte log bursts below 1 MB, bounds individual entries, and avoids lone surrogates", async () => {
+    const {
+      MAX_BATCH_JSON_BYTES,
+      MAX_ENTRY_JSON_BYTES,
+      boundBrowserLogEntry,
+      initializeBrowserLogForwarding,
+      serializeValue,
+      splitBrowserLogBatches,
+      truncateStringToJsonUtf8Bytes,
+      utf8ByteLength,
+    } = await import("../../../crates/pack-core/js/src/hmr/browser-logs");
+    const { HMR_CLIENT_MESSAGE_MAX_BYTES, HmrServer } = await import(
+      "../src/hmr/HmrServer"
+    );
+
+    // Surrogate-pair safety on both character truncation and JSON UTF-8 byte truncation.
+    const emojiValue = serializeValue("a" + "🚀".repeat(6_000));
+    expect(JSON.stringify(emojiValue)).not.toMatch(/\\ud[89ab][0-9a-f]{2}/i);
+    const byteTruncated = truncateStringToJsonUtf8Bytes(
+      "a" + "🚀".repeat(50),
+      35,
+    );
+    expect(utf8ByteLength(JSON.stringify(byteTruncated))).toBeLessThanOrEqual(
+      35,
+    );
+    expect(JSON.stringify(byteTruncated)).not.toMatch(/\\ud[89ab][0-9a-f]{2}/i);
+
+    // Single entry with 100 x 10k CJK args or 20 x 10k NUL chars (`\u0000` -> 6x JSON escape) stays bounded.
+    const hugeArgsEntry = boundBrowserLogEntry({
+      method: "log",
+      kind: "console",
+      args: Array.from({ length: 100 }, () => "界".repeat(10_000)),
+      stack: "at fn (app.js:1:1)\n".repeat(10_000),
+    });
+    expect(
+      Buffer.byteLength(JSON.stringify(hugeArgsEntry), "utf8"),
+    ).toBeLessThanOrEqual(MAX_ENTRY_JSON_BYTES);
+
+    const escapedNullEntry = boundBrowserLogEntry({
+      method: "error",
+      kind: "uncaught-error",
+      args: Array.from({ length: 20 }, () => "\u0000".repeat(10_000)),
+    });
+    expect(
+      Buffer.byteLength(JSON.stringify(escapedNullEntry), "utf8"),
+    ).toBeLessThanOrEqual(MAX_ENTRY_JSON_BYTES);
+
+    // Batching 40 x `"界".repeat(9000)` produces multiple batches, each strictly <= MAX_BATCH_JSON_BYTES < 1 MB.
+    const fortyEntries = Array.from({ length: 40 }, () => ({
+      method: "log" as const,
+      kind: "console" as const,
+      args: ["界".repeat(9_000)],
+    }));
+    const batches = splitBrowserLogBatches(fortyEntries);
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches.reduce((n, b) => n + b.length, 0)).toBe(40);
+    for (const batch of batches) {
+      const wireBytes = Buffer.byteLength(
+        JSON.stringify({ event: "browser-logs", entries: batch }),
+        "utf8",
+      );
+      expect(wireBytes).toBeLessThanOrEqual(MAX_BATCH_JSON_BYTES);
+      expect(wireBytes).toBeLessThan(HMR_CLIENT_MESSAGE_MAX_BYTES);
+    }
+
+    // End-to-end over HmrServer MessagePort: 40 x `"界".repeat(9000)` + huge Error does NOT disconnect HMR!
+    vi.resetModules();
+    const freshLogs = await import(
+      "../../../crates/pack-core/js/src/hmr/browser-logs"
+    );
+    const server = new HmrServer({ browserToTerminal: "error" });
+    const { clientPort } = server.createConnection();
+    const winListeners = new Map<string, (e: any) => void>();
+    const rafCallbacks: Array<() => void> = [];
+    const hmrListeners: Array<(e: any) => void> = [];
+    let allowSend = true;
+
+    vi.stubGlobal("window", {
+      addEventListener: (t: string, cb: (e: any) => void) =>
+        winListeners.set(t, cb),
+      removeEventListener: (t: string) => winListeners.delete(t),
+    });
+    vi.stubGlobal("requestAnimationFrame", (cb: () => void) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+
+    const origLog = console.log;
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    console.log = () => {};
+
+    try {
+      freshLogs.initializeBrowserLogForwarding({
+        browserToTerminal: true,
+        addMessageListener: (cb) => hmrListeners.push(cb),
+        sendMessage: (data) => {
+          if (!allowSend) return false;
+          clientPort.postMessage(JSON.stringify(data));
+          return true;
+        },
+      });
+      for (const l of hmrListeners) {
+        l({ type: "turbopack-connected", browserToTerminal: true });
+      }
+
+      // First test failed send re-queue preservation:
+      allowSend = false;
+      console.log("queued-first");
+      for (const cb of rafCallbacks.splice(0)) cb();
+
+      allowSend = true;
+      for (let i = 0; i < 40; i++) {
+        console.log("界".repeat(9_000));
+      }
+      const hugeErr = new Error("界".repeat(400_000));
+      winListeners.get("error")?.({ error: hugeErr, message: hugeErr.message });
+      for (const cb of rafCallbacks.splice(0)) cb();
+
+      await new Promise((r) => setTimeout(r, 40));
+      expect(server.clientCount).toBe(1);
+    } finally {
+      console.log = origLog;
+      errorSpy.mockRestore();
+      clientPort.close();
+      server.close();
+    }
+  });
+
+  it("keeps PACK_SHARED_SHIM exports in sync with @utoo/pack-shared runtime exports", async () => {
+    const packShared = await import("@utoo/pack-shared");
+    const { PACK_SHARED_SHIM } = await import(
+      "../../../e2e/utoo-web/pm-tar-fixture"
+    );
+    const dataUrl = `data:text/javascript;base64,${Buffer.from(PACK_SHARED_SHIM, "utf8").toString("base64")}`;
+    const shimModule = await import(/* @vite-ignore */ dataUrl);
+
+    for (const key of Object.keys(packShared)) {
+      expect(shimModule).toHaveProperty(key);
+    }
+    expect(shimModule.HMR_ACTIONS_SENT_TO_BROWSER).toEqual(
+      packShared.HMR_ACTIONS_SENT_TO_BROWSER,
+    );
+
+    // `handleIssues(issues, false)` must log rather than throw (matching `Project.ts` usage).
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() =>
+        shimModule.handleIssues(
+          [{ severity: "error", filePath: "a.ts", title: { type: "text", value: "boom" } }],
+          false,
+        ),
+      ).not.toThrow();
+      expect(errSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+});
