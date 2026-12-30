@@ -709,7 +709,7 @@ impl IssueSource {
         real_root: Option<&Path>,
     ) -> Self {
         Self {
-            source: Source::from_plain_with_root(&**source, real_root),
+            source: Source::from_plain_with_root(source, real_root),
             range: range.as_ref().map(|range| range.into()),
         }
     }
@@ -1626,7 +1626,7 @@ async fn run_entrypoints_build(
             TurbopackResult {
                 issues: issues
                     .iter()
-                    .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                    .map(|i| Issue::from_plain_with_root(i, real_root.as_deref()))
                     .collect(),
                 persistent_cache_stats: None,
             }
@@ -2033,7 +2033,7 @@ pub async fn project_entrypoints_subscribe(
                     let turbopack_result = TurbopackResult {
                         issues: issues
                             .iter()
-                            .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                            .map(|i| Issue::from_plain_with_root(i, real_root.as_deref()))
                             .collect(),
                         persistent_cache_stats: None,
                     };
@@ -2182,7 +2182,7 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
                 let turbopack_result = TurbopackResult {
                     issues: issues
                         .iter()
-                        .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                        .map(|i| Issue::from_plain_with_root(i, real_root.as_deref()))
                         .collect(),
                     persistent_cache_stats: None,
                 };
@@ -2271,9 +2271,7 @@ pub async fn project_hmr_events(
                             crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
                         let issues_json: Vec<_> = issues
                             .iter()
-                            .map(|issue| {
-                                Issue::from_plain_with_root(&**issue, real_root.as_deref())
-                            })
+                            .map(|issue| Issue::from_plain_with_root(issue, real_root.as_deref()))
                             .collect();
 
                         let result_json = match &**update {
