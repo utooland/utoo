@@ -3,7 +3,7 @@ import { on, once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import type { TurbopackUpdate } from "@utoo/pack-shared";
+import type { CssChunkingConfig, TurbopackUpdate } from "@utoo/pack-shared";
 import WebSocket from "ws";
 import { serve } from "../index";
 
@@ -27,8 +27,9 @@ function readList(code: string): ChunkList {
   return lists[0];
 }
 
-function findList(source: "entry" | "dynamic") {
+function findList(source: "entry" | "dynamic", route?: string) {
   const file = fs.readdirSync(dist).find((file) => {
+    if (route && !file.startsWith(`${route}_`)) return false;
     // The proxy list also carries the activation key in its filename.
     if (!file.endsWith(".js") || file.includes("lazy-compilation-"))
       return false;
@@ -65,10 +66,10 @@ async function* updates(origin: string, listPath: string, version: string) {
         (update) => update.resource.path === listPath,
       );
       if (!batch.length) continue;
-      yield batch.flatMap((update) => {
+      yield batch.map((update) => {
         // A restart is a failure even after the initial catch-up.
         assert.equal(update.type, "partial", JSON.stringify(update));
-        return update.instruction.merged ?? [];
+        return update.instruction;
       });
     }
     throw new Error("HMR closed before delivering the source edit");
@@ -84,8 +85,9 @@ async function checkLazyUpdates(
   after: ChunkList,
 ) {
   let caughtUp = false;
-  for await (const merged of updates(origin, listPath, before.version)) {
-    if (merged === "built") continue;
+  for await (const batch of updates(origin, listPath, before.version)) {
+    if (batch === "built") continue;
+    const merged = batch.flatMap((item) => item.merged ?? []);
     if (!caughtUp) {
       const chunks = new Map(
         merged.flatMap((item) => Object.entries(item.chunks ?? {})),
@@ -119,8 +121,8 @@ async function checkFallback(origin: string) {
   );
   assert.equal(shared.length, 1);
   let marker = "";
-  for await (const merged of updates(origin, listPath, version)) {
-    if (merged === "built") {
+  for await (const batch of updates(origin, listPath, version)) {
+    if (batch === "built") {
       // Wait until the initial subscription has established its baseline.
       if (!marker) {
         marker = "ADD_IMPORT";
@@ -128,6 +130,7 @@ async function checkFallback(origin: string) {
       }
       continue;
     }
+    const merged = batch.flatMap((item) => item.merged ?? []);
     const entries = merged.flatMap((item) => Object.values(item.entries ?? {}));
     if (!marker || !entries.some(({ code }) => code.includes(marker))) continue;
     const fallbacks = entries.filter((entry) => entry.fallback !== undefined);
@@ -142,6 +145,75 @@ async function checkFallback(origin: string) {
       assert.deepEqual(fallbacks, []);
       return;
     }
+  }
+}
+
+function writeStyles() {
+  fs.writeFileSync(path.join(project, "shared.css"), ".shared { color: red }");
+  fs.writeFileSync(path.join(project, "button.css"), ".button { color: red }");
+  for (const route of ["b", "c"]) {
+    fs.writeFileSync(
+      path.join(project, `${route}.css`),
+      `.${route} { color: blue }`,
+    );
+    fs.appendFileSync(
+      path.join(project, `${route}.js`),
+      `import "./shared.css"; import "./button.css"; import "./${route}.css";`,
+    );
+  }
+}
+
+async function checkStyles(
+  origin: string,
+  grouped: boolean,
+  activate?: (route: string) => Promise<string>,
+) {
+  const read = (file: string) => fs.readFileSync(path.join(dist, file), "utf8");
+  const selectors = (files: string[]) =>
+    files.flatMap((file) =>
+      Array.from(read(file).matchAll(/\.([a-z]+)\s*\{/g), (match) => match[1]),
+    );
+  const loaded = new Set<string>();
+  for (const route of ["b", "c"]) {
+    await activate?.(route);
+    // Track URLs at first load, as a browser would when C activates after B.
+    const { chunks } = readList(read(findList("dynamic", route)));
+    const files = Array.from(chunks).filter((file) => file.endsWith(".css"));
+    assert.deepEqual(selectors(files), ["shared", "button", route]);
+    for (const file of files) loaded.add(file);
+  }
+  assert.deepEqual(
+    selectors([...loaded]),
+    grouped
+      ? ["shared", "button", "b", "c"]
+      : ["shared", "button", "b", "shared", "button", "c"],
+  );
+  const listPath = findList("dynamic", "b");
+  const { version } = readList(read(listPath));
+  const [file] = loaded;
+  const url = `${origin}/${file}`;
+  const response = await fetch(url);
+  assert.equal(response.headers.get("cache-control"), "no-cache");
+  assert.match(await response.text(), /color:\s*red/);
+  let edited = false;
+  for await (const batch of updates(origin, listPath, version)) {
+    if (batch === "built") {
+      if (edited) continue;
+      edited = true;
+      // Crossing the production merge limit must not replace the shared
+      // stylesheet with new files appended after the route overrides.
+      fs.writeFileSync(
+        path.join(project, "shared.css"),
+        `.shared { color: green; --large: ${"x".repeat(150_000)} }`,
+      );
+      continue;
+    }
+    assert.deepEqual(batch, [
+      { type: "ChunkListUpdate", chunks: { [file]: { type: "total" } } },
+    ]);
+    const updated = await fetch(url);
+    assert.match(await updated.text(), /color:\s*green/);
+    return;
   }
 }
 
@@ -166,17 +238,23 @@ function writeProject(fallback: boolean) {
 async function main() {
   const seed = process.argv[3] === "seed";
   const fallback = process.argv[3] === "fallback";
-  if (seed || fallback) writeProject(fallback);
+  const css: { cssChunking?: CssChunkingConfig; lazy: boolean } | undefined =
+    process.argv[3] === "css" ? JSON.parse(process.argv[4]) : undefined;
+  if (seed || fallback || css) writeProject(fallback);
+  if (css) writeStyles();
   const handle = await serve(
     {
       buildId: "serve-lazy-hmr",
       config: {
         entry: [{ import: "./index.js", name: "main" }],
         output: { path: "./dist", clean: true },
-        devServer: fallback
-          ? { hot: true }
-          : { hot: true, lazyDynamicImports: true },
-        persistentCaching: !fallback,
+        devServer: {
+          hot: true,
+          lazyDynamicImports: css?.lazy ?? !fallback,
+          ...(css && { dynamicHmrChunkLists: true, shareAsyncChunks: false }),
+        },
+        optimization: { cssChunking: css?.cssChunking },
+        persistentCaching: !fallback && !css,
         cacheDirectory: path.join(project, ".cache"),
         sourceMaps: false,
         stats: false,
@@ -210,16 +288,30 @@ async function main() {
       .filter(
         (file) => file.endsWith(".js") && file.includes("lazy-compilation-"),
       );
-    const b = manifests.find((file) => file.startsWith("b_"));
-    const c = manifests.find((file) => file.startsWith("c_"));
-    assert(b && c, `Missing lazy manifests: ${manifests.join(", ")}`);
+    function activate(route: string) {
+      const file = manifests.find((file) => file.startsWith(`${route}_`));
+      assert(
+        file,
+        `Missing lazy manifest for ${route}: ${manifests.join(", ")}`,
+      );
+      return get(file);
+    }
+    if (css) {
+      await checkStyles(
+        origin,
+        Boolean(css.cssChunking),
+        css.lazy ? activate : undefined,
+      );
+      console.log("__CSS_HMR_RECEIVED__");
+      return;
+    }
 
     // Let B finish loading, then activate C before B's subscription arrives.
     // C moves the shared module from B's chunk into a new shared chunk.
-    await get(b);
+    await activate("b");
     const listPath = findList("dynamic");
     const before = readList(await get(listPath));
-    await get(c);
+    await activate("c");
     const after = readList(await get(listPath));
     assert.notEqual(before.version, after.version);
     assert.equal(before.chunks.length, 1);

@@ -1,3 +1,4 @@
+import type { CssChunkingConfig } from "@utoo/pack-shared";
 import { execFile } from "child_process";
 import fs from "fs";
 import path from "path";
@@ -15,7 +16,11 @@ function fixture() {
   fs.mkdirSync(targetDir, { recursive: true });
   const project = fs.mkdtempSync(path.join(targetDir, "serve-lazy-hmr-"));
   onTestFinished(() => fs.rmSync(project, { recursive: true, force: true }));
-  const run = (phase: "seed" | "restart" | "fallback") =>
+  const run = (
+    phase: "seed" | "restart" | "fallback" | "css",
+    cssChunking?: CssChunkingConfig,
+    lazy = false,
+  ) =>
     promisify(execFile)(
       process.execPath,
       [
@@ -23,6 +28,7 @@ function fixture() {
         path.join(testDir, "serveLazyHmrChild.ts"),
         project,
         phase,
+        JSON.stringify({ cssChunking, lazy }),
       ],
       {
         cwd: packageRoot,
@@ -39,6 +45,24 @@ function fixture() {
   return { project, run };
 }
 
+it.each([
+  [undefined, false],
+  [false, false],
+  ["strict", false],
+  ["graph", false],
+  ["loose", false],
+  [true, false],
+  [{ type: "strict" }, true],
+  [{ type: "graph" }, true],
+] satisfies [CssChunkingConfig | undefined, boolean][])(
+  "preserves route CSS order and HMR with cssChunking=%j and lazy=%s",
+  async (cssChunking, lazy) => {
+    const { stdout } = await fixture().run("css", cssChunking, lazy);
+    expect(stdout).toContain("__CSS_HMR_RECEIVED__");
+  },
+  30_000,
+);
+
 it("sends a fallback factory only when a route starts using an existing shared chunk", async () => {
   const { stdout } = await fixture().run("fallback");
   expect(stdout).toContain("__HMR_FALLBACK_RECEIVED__");
@@ -49,6 +73,7 @@ it("catches up a delayed lazy HMR subscription and delivers the next edit after 
   // A fresh process must restore the dev server's state from disk.
   await run("seed");
   const files = fs.readdirSync(path.join(project, ".cache"), {
+    encoding: "utf8",
     recursive: true,
   });
   expect(files.some((file) => path.basename(file) === "CURRENT")).toBe(true);

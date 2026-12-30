@@ -321,8 +321,8 @@
         {
           "featureLevel2": "`cssChunking`",
           "featureStatus": "✅",
-          "featureDetails": "[Pack configuration](../config_schema.json)",
-          "remarks": "Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported."
+          "featureDetails": "[Share CSS across routes](../README.md#share-css-across-routes-in-development)",
+          "remarks": "CSS grouping is opt-in in development. Both development and production support `true`, `loose`, `strict` and `graph`. Strict preserves import order and scope. Graph supports `requestCost` and `weightDistribution`. Only development accepts `false`."
         },
         {
           "featureLevel2": "`inferModuleSideEffects`",

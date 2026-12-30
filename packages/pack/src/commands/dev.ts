@@ -108,6 +108,9 @@ function serveDevFile(
     ...options,
     onFound(file, context: Context) {
       if (context.req.method === "HEAD") context.set("devFile", file);
+      // HMR reloads the same stylesheet URL after edits. Last-Modified alone
+      // lets browsers reuse a stale copy without contacting the dev server.
+      if (/\.css$/i.test(file)) context.header("Cache-Control", "no-cache");
       return options?.onFound?.(file, context);
     },
   });

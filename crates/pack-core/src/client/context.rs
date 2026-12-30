@@ -51,7 +51,7 @@ use crate::{
         import_map::{get_client_fallback_import_map, get_client_import_map},
         runtime_entry::RuntimeEntries,
     },
-    config::{Config, OptionCompressOptions, ProviderConfig},
+    config::{Config, CssChunkingConfig, OptionCompressOptions, ProviderConfig},
     embed_js::embed_file_path,
     import_map::get_postcss_package_mapping,
     mode::Mode,
@@ -808,6 +808,7 @@ pub async fn get_client_chunking_context(
         builder = builder.asset_module_filename(asset_module_filename.clone());
     }
 
+    let optimization = config.optimization().await?;
     if mode.is_development() {
         builder = builder
             .hot_module_replacement()
@@ -822,6 +823,23 @@ pub async fn get_client_chunking_context(
             builder = builder.dynamic_hmr_chunk_lists();
         }
         builder = builder.manifest_chunks(lazy);
+        if !matches!(
+            optimization.css_chunking,
+            None | Some(CssChunkingConfig::Boolean(false))
+        ) {
+            // The dev splitter only handles JS. Opt into style groups independently.
+            builder = builder.chunking_config(
+                Vc::<CssChunkType>::default().to_resolved().await?,
+                ChunkingConfig {
+                    style_groups_algorithm: optimization.css_chunking_algorithm()?,
+                    // Keep CSS URLs stable across edits. Lazy routes can introduce new
+                    // consumers, so keep their styles separate from the first load.
+                    // Graph treats zero as unlimited, hence the one-byte limit.
+                    max_merge_chunk_size: if lazy { 1 } else { usize::MAX },
+                    ..Default::default()
+                },
+            );
+        }
         if dev_server.share_async_chunks_enabled() {
             // Grouping by consumers can trade a larger first route for fewer repeated downloads.
             builder = builder.dev_chunking_config(
@@ -838,7 +856,6 @@ pub async fn get_client_chunking_context(
             );
         }
     } else {
-        let optimization = config.optimization().await?;
         let minify_before_chunking = minify && optimization.minify_before_chunking.unwrap_or(true);
         let split_chunks = optimization.split_chunks.as_ref();
         let style_groups_algorithm = optimization.client_css_chunking_algorithm()?;

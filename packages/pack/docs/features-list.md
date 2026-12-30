@@ -54,7 +54,7 @@ Generated from [features-list.json](./features-list.json). After editing the JSO
 |  | `packageImports` | ✅ | [Next.js `optimizePackageImports`](https://nextjs.org/docs/app/api-reference/config/next-config-js/optimizePackageImports) | Configured packages are merged with the built-in optimization list |
 |  | `transpilePackages` | ✅ | [Next.js `transpilePackages`](https://nextjs.org/docs/app/api-reference/config/next-config-js/transpilePackages) |  |
 |  | `removeConsole` | ✅ | [terser `drop_console`](https://github.com/terser/terser/blob/da1e6fb2acd90e62bac69967718b89d6f00aab79/README.md?plain=1#L734) |  |
-|  | `cssChunking` | ✅ | [Pack configuration](../config_schema.json) | Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported. |
+|  | `cssChunking` | ✅ | [Share CSS across routes](../README.md#share-css-across-routes-in-development) | CSS grouping is opt-in in development. Both development and production support `true`, `loose`, `strict` and `graph`. Strict preserves import order and scope. Graph supports `requestCost` and `weightDistribution`. Only development accepts `false`. |
 |  | `inferModuleSideEffects` | ✅ | [Pack configuration](../config_schema.json) | Infer side-effect-free modules when package metadata is absent; enabled by default |
 |  | `removeUnusedExports` & `removeUnusedImports` | ✅ | [Pack configuration](../config_schema.json) | Remove unused exports and imports across modules; enabled by default in production |
 |  | `compress` & `noMangling` | ✅ | [Pack configuration](../config_schema.json) | Compression options and control over local/export name mangling |

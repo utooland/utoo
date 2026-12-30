@@ -398,7 +398,11 @@ export interface ConfigComplete {
       };
       css?: SplitChunkConfig;
     };
-    /** Use "strict" to preserve per-entry stylesheet order and scope. The boolean false is unsupported. */
+    /**
+     * Use "strict" to share styles while preserving import order and scope.
+     * In development, omit or set false for per-group CSS.
+     * Production builds do not support false.
+     */
     cssChunking?: CssChunkingConfig;
     modularizeImports?: Record<
       string,
