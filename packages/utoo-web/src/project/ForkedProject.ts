@@ -1,4 +1,8 @@
-import { type CompilationError, formatIssue } from "@utoo/pack-shared";
+import {
+  type CompilationError,
+  formatIssue,
+  HMR_ACTIONS_SENT_TO_BROWSER,
+} from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import { HmrServer } from "../hmr";
 import {
@@ -103,6 +107,11 @@ export class ForkedProject implements ProjectEndpoint {
             }
             if (!entry.cancelled && !closed) {
               console.error("[ForkedProject] Failed to subscribe HMR:", err);
+              client.send({
+                action: HMR_ACTIONS_SENT_TO_BROWSER.RELOAD,
+                data: `error in HMR event subscription for ${path}: ${err}`,
+              });
+              client.close();
             }
           });
       },

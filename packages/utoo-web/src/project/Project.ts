@@ -1,6 +1,7 @@
 import {
   type CompilationError,
   formatIssue,
+  HMR_ACTIONS_SENT_TO_BROWSER,
   handleIssues,
   type UpdateMessage,
 } from "@utoo/pack-shared";
@@ -674,6 +675,11 @@ export class Project implements ProjectEndpoint {
                 path,
                 err,
               );
+              client.send({
+                action: HMR_ACTIONS_SENT_TO_BROWSER.RELOAD,
+                data: `error in HMR event subscription for ${path}: ${err}`,
+              });
+              client.close();
             }
           });
       },

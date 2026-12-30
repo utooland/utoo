@@ -10,6 +10,7 @@
 
 import type {
   BrowserLogEntry,
+  BrowserLogMethod,
   BrowserLogsMessage,
   BrowserToTerminal,
   CompilationError,
@@ -20,6 +21,50 @@ import type {
   TurbopackUpdate,
 } from "@utoo/pack-shared";
 import { HMR_ACTIONS_SENT_TO_BROWSER } from "@utoo/pack-shared";
+
+export const HMR_CLIENT_MESSAGE_MAX_BYTES = 1_000_000;
+
+export type ParsedHmrClientMessage =
+  | { status: "ok"; value: Record<string, unknown> }
+  | { status: "malformed" }
+  | { status: "too-large" };
+
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
+export function parseHmrClientMessage(data: unknown): ParsedHmrClientMessage {
+  let serializedData: string;
+  if (typeof data === "string") {
+    if (utf8Encoder.encode(data).byteLength > HMR_CLIENT_MESSAGE_MAX_BYTES) {
+      return { status: "too-large" };
+    }
+    serializedData = data;
+  } else if (data instanceof ArrayBuffer) {
+    if (data.byteLength > HMR_CLIENT_MESSAGE_MAX_BYTES) {
+      return { status: "too-large" };
+    }
+    serializedData = utf8Decoder.decode(data);
+  } else if (ArrayBuffer.isView(data)) {
+    if (data.byteLength > HMR_CLIENT_MESSAGE_MAX_BYTES) {
+      return { status: "too-large" };
+    }
+    serializedData = utf8Decoder.decode(
+      new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+    );
+  } else {
+    return { status: "malformed" };
+  }
+
+  try {
+    const value: unknown = JSON.parse(serializedData);
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return { status: "malformed" };
+    }
+    return { status: "ok", value: value as Record<string, unknown> };
+  } catch {
+    return { status: "malformed" };
+  }
+}
 
 export interface HmrServerOptions {
   /** Session ID for this HMR server instance */
@@ -45,7 +90,7 @@ export interface HmrClient {
    * Resolves when the client's first HMR subscription baseline settles
    * (or when the client connection is closed).
    */
-  readonly ready: Promise<void>;
+  readonly ready?: Promise<void>;
   /** Send a message to this client */
   send(message: HMR_ACTION_TYPES): void;
   /** Close the connection to this client */
@@ -78,15 +123,64 @@ function hasBlockingClientIssues(state: ClientHmrState): boolean {
   return false;
 }
 
-function isBrowserLogsEvent(
-  message: unknown,
-): message is BrowserLogsMessage & { entries: BrowserLogEntry[] } {
-  return (
-    typeof message === "object" &&
-    message !== null &&
-    (message as { event?: unknown }).event === "browser-logs" &&
-    Array.isArray((message as { entries?: unknown }).entries)
+const BROWSER_LOG_METHODS = new Set<BrowserLogMethod>([
+  "assert",
+  "debug",
+  "dir",
+  "dirxml",
+  "error",
+  "group",
+  "groupCollapsed",
+  "groupEnd",
+  "info",
+  "log",
+  "table",
+  "trace",
+  "warn",
+]);
+
+export function isBrowserLogsMessage(
+  value: unknown,
+): value is BrowserLogsMessage {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const message = value as Partial<BrowserLogsMessage>;
+  if (message.event !== "browser-logs" || !Array.isArray(message.entries)) {
+    return false;
+  }
+  if (message.entries.length > 1_000) {
+    return false;
+  }
+  return message.entries.every(
+    (entry) =>
+      Boolean(entry) &&
+      typeof entry === "object" &&
+      BROWSER_LOG_METHODS.has(entry.method) &&
+      (entry.kind === "console" ||
+        entry.kind === "uncaught-error" ||
+        entry.kind === "unhandled-rejection") &&
+      Array.isArray(entry.args) &&
+      entry.args.length <= 100 &&
+      entry.args.every((arg) => typeof arg === "string") &&
+      (entry.stack === undefined || typeof entry.stack === "string"),
   );
+}
+
+export function shouldForwardBrowserLog(
+  level: BrowserToTerminal | undefined,
+  method: BrowserLogMethod,
+): boolean {
+  if (!level) {
+    return false;
+  }
+  if (level === true) {
+    return true;
+  }
+  if (level === "warn") {
+    return method === "warn" || method === "error" || method === "assert";
+  }
+  return method === "error" || method === "assert";
 }
 
 function forwardBrowserLogsToConsole(
@@ -97,26 +191,16 @@ function forwardBrowserLogsToConsole(
     return;
   }
   for (const entry of entries) {
-    if (!entry || !Array.isArray(entry.args)) {
+    if (!shouldForwardBrowserLog(level, entry.method)) {
       continue;
     }
-    if (level === "error" && entry.method !== "error") {
-      continue;
-    }
-    if (
-      level === "warn" &&
-      entry.method !== "error" &&
-      entry.method !== "warn"
-    ) {
-      continue;
-    }
-    const text = `[Browser] ${entry.args.join(" ")}`;
-    if (entry.method === "error") {
-      console.error(text);
-    } else if (entry.method === "warn") {
-      console.warn(text);
+    const formatted = `[Browser] ${entry.args.join(" ")}`;
+    if (entry.method === "assert") {
+      console.assert(false, formatted);
+    } else if (entry.method === "trace") {
+      console.log(formatted);
     } else {
-      console.log(text);
+      (console[entry.method] as (message: string) => void)(formatted);
     }
   }
 }
@@ -265,52 +349,70 @@ export class HmrServer {
     return client;
   }
 
-  private handleClientMessage(client: HmrClient, data: string) {
+  private handleClientMessage(client: HmrClient, data: unknown) {
     if (!this.clients.has(client)) {
       return;
     }
-    try {
-      const message: HmrClientMessage =
-        typeof data === "string" ? JSON.parse(data) : data;
+    const parsed = parseHmrClientMessage(data);
+    if (parsed.status === "too-large") {
+      client.close();
+      return;
+    }
+    if (parsed.status === "malformed") {
+      return;
+    }
+    const message = parsed.value as unknown as HmrClientMessage &
+      Record<string, unknown>;
 
-      if ("type" in message) {
-        switch (message.type) {
-          case "turbopack-subscribe": {
-            const sub = message as TurbopackSubscribeMessage;
+    if ("type" in message && typeof message.type === "string") {
+      switch (message.type) {
+        case "turbopack-subscribe": {
+          const sub = message as TurbopackSubscribeMessage;
+          if (typeof sub.path === "string") {
             const version =
               typeof sub.version === "string" ? sub.version : undefined;
             this.subscribe(client, sub.path, version);
-            break;
           }
-          case "turbopack-unsubscribe":
-            this.unsubscribe(client, (message as { path: string }).path);
-            break;
+          break;
         }
+        case "turbopack-unsubscribe":
+          if (typeof (message as { path?: unknown }).path === "string") {
+            this.unsubscribe(client, (message as { path: string }).path);
+          }
+          break;
       }
+    }
 
-      if (isBrowserLogsEvent(message)) {
+    if (message.event === "browser-logs") {
+      if (isBrowserLogsMessage(message)) {
         forwardBrowserLogsToConsole(
           message.entries,
           this.options.browserToTerminal,
         );
-        return;
       }
+      return;
+    }
 
-      // Handle other client events (client-error, client-success, etc.)
-      if ("event" in message) {
-        this.handleClientEvent(
-          client,
-          message as { event: string; hadRuntimeError?: unknown },
-        );
-      }
-    } catch (e) {
-      console.error("[HmrServer] Failed to parse client message:", e);
+    // Handle other client events (client-error, client-warning, client-success, client-full-reload)
+    if ("event" in message && typeof message.event === "string") {
+      this.handleClientEvent(
+        client,
+        message as {
+          event: string;
+          hadRuntimeError?: unknown;
+          dependencyChain?: unknown;
+        },
+      );
     }
   }
 
   private handleClientEvent(
     _client: HmrClient,
-    message: { event: string; hadRuntimeError?: unknown },
+    message: {
+      event: string;
+      hadRuntimeError?: unknown;
+      dependencyChain?: unknown;
+    },
   ) {
     switch (message.event) {
       case "client-error":
@@ -322,6 +424,17 @@ export class HmrServer {
         if (message.hadRuntimeError) {
           console.warn(
             "[HmrServer] Fast Refresh had to perform a full reload due to a runtime error.",
+          );
+        }
+        if (
+          Array.isArray(message.dependencyChain) &&
+          typeof message.dependencyChain[0] === "string"
+        ) {
+          const cleanedModulePath = message.dependencyChain[0]
+            .replace(/^\[project\]/, ".")
+            .replace(/ \[.*\] \(.*\)$/, "");
+          console.warn(
+            `[HmrServer] Fast Refresh had to perform a full reload when ${cleanedModulePath} changed.`,
           );
         }
         break;

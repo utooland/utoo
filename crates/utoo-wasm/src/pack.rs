@@ -2241,93 +2241,111 @@ pub async fn project_hmr_events(
                     let tx = tx.clone();
                     let project_root_for_issues = project_root_for_issues.clone();
                     async move {
-                        tracing::debug!("hmrSubscribe root task executing for {}", identifier);
+                        let err_identifier = identifier.clone();
+                        let res: Result<Vc<Completion>> = async move {
+                            tracing::debug!("hmrSubscribe root task executing for {}", identifier);
 
-                        let should_check_expected_version =
-                            check_expected_version.load(Ordering::Acquire);
-                        let subscription = hmr_subscription_state_operation(
-                            container,
-                            identifier.clone(),
-                            session,
-                            should_check_expected_version,
-                        )
-                        .read_strongly_consistent()
-                        .await?;
-                        let state = subscription.state;
+                            let should_check_expected_version =
+                                check_expected_version.load(Ordering::Acquire);
+                            let subscription = hmr_subscription_state_operation(
+                                container,
+                                identifier.clone(),
+                                session,
+                                should_check_expected_version,
+                            )
+                            .read_strongly_consistent()
+                            .await?;
+                            let state = subscription.state;
 
-                        let update_op = hmr_update_with_issues_operation(
-                            subscription.project,
-                            identifier.clone(),
-                            state,
-                        );
-                        let update =
-                            read_strongly_consistent_and_apply_effects(update_op, |v| &v.effects)
+                            let update_op = hmr_update_with_issues_operation(
+                                subscription.project,
+                                identifier.clone(),
+                                state,
+                            );
+                            let update =
+                                read_strongly_consistent_and_apply_effects(update_op, |v| {
+                                    &v.effects
+                                })
                                 .await?;
-                        let HmrUpdateWithIssues {
-                            update,
-                            issues,
-                            effects: _,
-                        } = &*update;
+                            let HmrUpdateWithIssues {
+                                update,
+                                issues,
+                                effects: _,
+                            } = &*update;
 
-                        // Advancing the baseline can immediately re-run this task,
-                        // before the JS callback receives the initial catch-up.
-                        check_expected_version.store(false, Ordering::Release);
+                            // Advancing the baseline can immediately re-run this task,
+                            // before the JS callback receives the initial catch-up.
+                            check_expected_version.store(false, Ordering::Release);
 
-                        // Update the version state (same as NAPI)
-                        match &**update {
-                            Update::Missing | Update::None => {}
-                            Update::Total(TotalUpdate { to }) => {
-                                state.set(to.clone()).await?;
+                            // Update the version state (same as NAPI)
+                            match &**update {
+                                Update::Missing | Update::None => {}
+                                Update::Total(TotalUpdate { to }) => {
+                                    state.set(to.clone()).await?;
+                                }
+                                Update::Partial(PartialUpdate { to, .. }) => {
+                                    state.set(to.clone()).await?;
+                                }
                             }
-                            Update::Partial(PartialUpdate { to, .. }) => {
-                                state.set(to.clone()).await?;
-                            }
-                        }
 
-                        // Convert issues to JSON (matching NAPI's NapiIssue format)
-                        let real_root =
-                            crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
-                        let issues_json: Vec<_> = issues
-                            .iter()
-                            .map(|issue| Issue::from_plain_with_root(issue, real_root.as_deref()))
-                            .collect();
+                            // Convert issues to JSON (matching NAPI's NapiIssue format)
+                            let real_root =
+                                crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
+                            let issues_json: Vec<_> = issues
+                                .iter()
+                                .map(|issue| {
+                                    Issue::from_plain_with_root(issue, real_root.as_deref())
+                                })
+                                .collect();
 
-                        let result_json = match &**update {
-                            Update::Partial(PartialUpdate { instruction, .. })
-                                if !subscription.version_mismatch =>
-                            {
-                                serde_json::json!({
-                                    "type": "partial",
+                            let result_json = match &**update {
+                                Update::Partial(PartialUpdate { instruction, .. })
+                                    if !subscription.version_mismatch =>
+                                {
+                                    serde_json::json!({
+                                        "type": "partial",
+                                        "resource": { "path": identifier.to_string() },
+                                        "instruction": *instruction,
+                                        "issues": issues_json
+                                    })
+                                }
+                                Update::None if !subscription.version_mismatch => {
+                                    serde_json::json!({
+                                        "type": "issues",
+                                        "resource": { "path": identifier.to_string() },
+                                        "issues": issues_json
+                                    })
+                                }
+                                Update::Missing if !subscription.version_mismatch => {
+                                    serde_json::json!({
+                                        "type": "notFound",
+                                        "resource": { "path": identifier.to_string() },
+                                        "issues": []
+                                    })
+                                }
+                                _ => serde_json::json!({
+                                    "type": "restart",
                                     "resource": { "path": identifier.to_string() },
-                                    "instruction": *instruction,
                                     "issues": issues_json
-                                })
-                            }
-                            Update::None if !subscription.version_mismatch => serde_json::json!({
-                                "type": "issues",
-                                "resource": { "path": identifier.to_string() },
-                                "issues": issues_json
-                            }),
-                            Update::Missing if !subscription.version_mismatch => {
-                                serde_json::json!({
-                                    "type": "notFound",
-                                    "resource": { "path": identifier.to_string() },
-                                    "issues": []
-                                })
-                            }
-                            _ => serde_json::json!({
-                                "type": "restart",
-                                "resource": { "path": identifier.to_string() },
-                                "issues": issues_json
-                            }),
-                        };
+                                }),
+                            };
 
-                        tracing::debug!("hmrSubscribe sending update for {}", identifier);
-                        if let Ok(json_str) = serde_json::to_string(&result_json) {
-                            let _ = tx.send(json_str);
+                            tracing::debug!("hmrSubscribe sending update for {}", identifier);
+                            if let Ok(json_str) = serde_json::to_string(&result_json) {
+                                let _ = tx.send(json_str);
+                            }
+
+                            Ok(Completion::new())
                         }
-
-                        Ok(Completion::new())
+                        .await;
+                        if let Err(ref err) = res {
+                            tracing::error!(
+                                "hmrSubscribe root task failed for {}: {:?}",
+                                err_identifier,
+                                err
+                            );
+                        }
+                        res
                     }
                 })
             }

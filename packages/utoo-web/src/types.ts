@@ -262,7 +262,7 @@ export interface DevSession {
     identifier: string,
     callback: (update: unknown) => void,
     expectedVersion?: string,
-  ): Promise<() => void>;
+  ): Promise<(() => void) | void>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }

@@ -643,9 +643,10 @@ test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
       await firstBuild;
       await writePreviewHtml(project);
 
-      // Verify ServiceWorker trailing-slash scope (`/preview/`) + SVG MIME (`image/svg+xml`).
+      // Verify ServiceWorker trailing-slash scope (`/preview/`), SVG MIME (`image/svg+xml`), and `Cache-Control: no-store`.
       const svgResp = await fetch("/preview/logo.svg");
       const svgContentType = svgResp.headers.get("content-type");
+      const svgCacheControl = svgResp.headers.get("cache-control");
       const svgNaturalWidth = await new Promise<number>((resolve) => {
         const img = new Image();
         img.onload = () => resolve(img.naturalWidth);
@@ -774,6 +775,7 @@ test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
       return {
         svgStatus: svgResp.status,
         svgContentType,
+        svgCacheControl,
         svgNaturalWidth,
         eventsBeforeUnsub,
         eventsAfterUnsub,
@@ -788,6 +790,7 @@ test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
     expect(pageErrors).toEqual([]);
     expect(outcome.svgStatus).toBe(200);
     expect(outcome.svgContentType).toBe("image/svg+xml");
+    expect(outcome.svgCacheControl).toBe("no-store");
     expect(outcome.svgNaturalWidth).toBe(24);
     expect(outcome.eventsBeforeUnsub).toBeGreaterThan(0);
     expect(outcome.eventsAfterUnsub).toBe(outcome.eventsBeforeUnsub);
@@ -796,5 +799,485 @@ test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
     expect(outcome.frame1V4).toBe("multi-v4");
     expect(outcome.frame1AppliesAfterReload).toBe(1);
     expect(outcome.frame2AfterClose).toBe("multi-v3");
+  });
+
+  test("delivers shared-chunk fallback factories, CSS updates, and dynamic async chunk additions in-place during HMR", async ({
+    page,
+  }) => {
+    const pageErrors = await bootHmrPage(page, "/hmr-lazy-fallback-css-3554");
+
+    const outcome = await page.evaluate(async () => {
+      const project = (window as any).project;
+
+      const observedFallbacks: Array<{
+        step: string;
+        fallbacks: Array<{ id: string; chunk: string }>;
+      }> = [];
+      let currentEditStep = "init";
+      const origHmrSubscribe = project.hmrSubscribe.bind(project);
+      project.hmrSubscribe = async (
+        id: string,
+        cb: (u: unknown) => void,
+        expectedVersion?: string,
+      ) => {
+        return origHmrSubscribe(
+          id,
+          (u: any) => {
+            if (u?.type === "partial" && Array.isArray(u?.instruction?.merged)) {
+              const fallbacks = u.instruction.merged.flatMap((item: any) =>
+                Object.entries(item.entries ?? {})
+                  .filter(([, entry]: [string, any]) => entry?.fallback != null)
+                  .map(([moduleId, entry]: [string, any]) => ({
+                    id: moduleId,
+                    chunk: String(entry.fallback),
+                  })),
+              );
+              observedFallbacks.push({ step: currentEditStep, fallbacks });
+            }
+            cb(u);
+          },
+          expectedVersion,
+        );
+      };
+
+      const makeRouteASource = (expr: string) =>
+        [
+          expr,
+          'document.getElementById("marker").textContent = routeA;',
+          "if (import.meta.turbopackHot) {",
+          "  import.meta.turbopackHot.accept();",
+          "}",
+        ].join("\n") + "\n";
+
+      await project.writeFile(
+        "src/shared.js",
+        'export const sharedValue = "SHARED_FACTORY";\n',
+        "utf8",
+      );
+      await project.writeFile(
+        "src/a.js",
+        makeRouteASource('export const routeA = "ONLY_A";'),
+        "utf8",
+      );
+      await project.writeFile(
+        "src/b.js",
+        'import { sharedValue } from "./shared.js";\nexport const routeB = sharedValue + ":B";\n',
+        "utf8",
+      );
+      await project.writeFile(
+        "src/c.js",
+        'import { sharedValue } from "./shared.js";\nexport const routeC = sharedValue + ":C";\n',
+        "utf8",
+      );
+      await project.writeFile(
+        "src/styles.css",
+        "#marker { color: rgb(255, 0, 0); }\n",
+        "utf8",
+      );
+      await project.writeFile(
+        "src/main.js",
+        [
+          'import "./styles.css";',
+          "window.__bootCount = (window.__bootCount || 0) + 1;",
+          'window.routes = [() => import("./a.js"), () => import("./b.js"), () => import("./c.js")];',
+          "void window.routes[0]();",
+        ].join("\n"),
+        "utf8",
+      );
+
+      let resolveFirst!: () => void;
+      const firstBuild = new Promise<void>((r) => {
+        resolveFirst = r;
+      });
+      let firstDone = false;
+      const session = await project.dev({
+        config: {
+          entry: [{ import: "./src/main.js" }],
+          output: {
+            path: "dist",
+            publicPath: "/preview/",
+            filename: "static/[name].js",
+            chunkFilename: "static/[name].js",
+          },
+          mode: "development",
+          devServer: { hot: true },
+          sourceMaps: false,
+        },
+        onUpdate: () => {
+          if (!firstDone) {
+            firstDone = true;
+            resolveFirst();
+          }
+        },
+      });
+      await firstBuild;
+
+      const staticEntries = await project.readdir("dist/static");
+      let sharedChunkPath = "";
+      for (const entry of staticEntries) {
+        if (!entry.isDirectory() && entry.name.endsWith(".js")) {
+          const code = await project.readFile(
+            `dist/static/${entry.name}`,
+            "utf8",
+          );
+          if (code.includes("SHARED_FACTORY")) {
+            sharedChunkPath = `static/${entry.name}`;
+            break;
+          }
+        }
+      }
+      const cssTags = staticEntries
+        .filter((e: any) => !e.isDirectory() && e.name.endsWith(".css"))
+        .map(
+          (e: any) =>
+            `<link rel="stylesheet" href="/preview/static/${e.name}">`,
+        )
+        .join("\n");
+      const jsTags = staticEntries
+        .filter(
+          (e: any) =>
+            !e.isDirectory() &&
+            e.name.endsWith(".js") &&
+            (e.name.includes("main") || e.name.includes("turbopack")),
+        )
+        .map((e: any) => e.name)
+        .sort((a: string, b: string) => {
+          const aR = a.includes("turbopack") ? 0 : 1;
+          const bR = b.includes("turbopack") ? 0 : 1;
+          return aR - bR || a.localeCompare(b);
+        })
+        .map((name: string) => `<script src="/preview/static/${name}"></script>`)
+        .join("\n");
+      await project.writeFile(
+        "dist/index.html",
+        `<!doctype html><html><head><meta charset="utf-8">${cssTags}</head><body><div id="marker">init</div>${jsTags}</body></html>`,
+        "utf8",
+      );
+
+      const iframe = document.createElement("iframe");
+      let client: any = null;
+      const onMessage = (event: MessageEvent) => {
+        if (
+          event.source === iframe.contentWindow &&
+          event.data?.type === "hmr-ready"
+        ) {
+          client = session.connectHmrIframe(iframe);
+        }
+      };
+      window.addEventListener("message", onMessage);
+      document.getElementById("frames")!.appendChild(iframe);
+      iframe.src = "/preview/index.html";
+
+      const waitMarker = async (expected: string, timeoutMs = 15_000) => {
+        const deadline = performance.now() + timeoutMs;
+        while (performance.now() < deadline) {
+          const text =
+            iframe.contentDocument?.getElementById("marker")?.textContent;
+          if (text === expected) {
+            return text;
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return (
+          iframe.contentDocument?.getElementById("marker")?.textContent ?? null
+        );
+      };
+
+      await waitMarker("ONLY_A");
+      while (!client) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      await client.ready;
+
+      const initialColor = iframe.contentWindow!.getComputedStyle(
+        iframe.contentDocument!.getElementById("marker")!,
+      ).color;
+
+      // 1. Pure async route A starts importing `./shared.js` (already shared by unvisited B and C).
+      // Mirrors Node `serveLazyHmrChild.ts` `checkFallback`: delivers `entry.fallback` factory for `shared.js`
+      // without changing or reloading `sharedChunkPath`.
+      currentEditStep = "add-shared-import";
+      await project.writeFile(
+        "src/a.js",
+        makeRouteASource(
+          'import { sharedValue } from "./shared.js";\nexport const routeA = sharedValue + ":ADD_IMPORT";',
+        ),
+        "utf8",
+      );
+      const afterFallback = await waitMarker("SHARED_FACTORY:ADD_IMPORT");
+
+      // 2. Subsequent edit adding brand-new async chunk `./extra.js` + CSS edit both apply in-place,
+      // and do not re-emit fallback entries for `./shared.js`.
+      currentEditStep = "ordinary-and-extra";
+      await project.writeFile(
+        "src/extra.js",
+        'export const extraSuffix = "NEW_ASYNC";\n',
+        "utf8",
+      );
+      await project.writeFile(
+        "src/styles.css",
+        "#marker { color: rgb(0, 128, 0); }\n",
+        "utf8",
+      );
+      await project.writeFile(
+        "src/a.js",
+        makeRouteASource(
+          'import { sharedValue } from "./shared.js";\nexport const routeA = await import("./extra.js").then((m) => sharedValue + ":" + m.extraSuffix);',
+        ),
+        "utf8",
+      );
+      const afterExtraAsync = await waitMarker("SHARED_FACTORY:NEW_ASYNC");
+
+      const colorDeadline = performance.now() + 10_000;
+      let updatedColor = "";
+      while (performance.now() < colorDeadline) {
+        updatedColor = iframe.contentWindow!.getComputedStyle(
+          iframe.contentDocument!.getElementById("marker")!,
+        ).color;
+        if (updatedColor === "rgb(0, 128, 0)") {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+
+      const routesBC = await Promise.all([
+        (iframe.contentWindow as any).routes[1]().then((m: any) => m.routeB),
+        (iframe.contentWindow as any).routes[2]().then((m: any) => m.routeC),
+      ]);
+      const bootCount = (iframe.contentWindow as any)?.__bootCount;
+
+      window.removeEventListener("message", onMessage);
+      await session.close();
+
+      return {
+        sharedChunkPath,
+        observedFallbacks,
+        initialColor,
+        updatedColor,
+        afterFallback,
+        afterExtraAsync,
+        routesBC,
+        bootCount,
+      };
+    });
+
+    expect(pageErrors).toEqual([]);
+    expect(outcome.sharedChunkPath).not.toBe("");
+    const addImportFallbacks = outcome.observedFallbacks
+      .filter((item) => item.step === "add-shared-import")
+      .flatMap((item) => item.fallbacks);
+    expect(addImportFallbacks).toEqual([
+      {
+        id: "[project]/src/shared.js [client] (ecmascript)",
+        chunk: outcome.sharedChunkPath,
+      },
+    ]);
+    const ordinaryFallbacks = outcome.observedFallbacks
+      .filter((item) => item.step === "ordinary-and-extra")
+      .flatMap((item) => item.fallbacks);
+    expect(ordinaryFallbacks).toEqual([]);
+    expect(outcome.initialColor).toBe("rgb(255, 0, 0)");
+    expect(outcome.updatedColor).toBe("rgb(0, 128, 0)");
+    expect(outcome.afterFallback).toBe("SHARED_FACTORY:ADD_IMPORT");
+    expect(outcome.afterExtraAsync).toBe("SHARED_FACTORY:NEW_ASYNC");
+    expect(outcome.routesBC).toEqual(["SHARED_FACTORY:B", "SHARED_FACTORY:C"]);
+    expect(outcome.bootCount).toBe(1);
+  });
+
+  test("restarts only a stale-version client and catches up delayed HMR subscriptions across persistent-cache dev() restarts", async ({
+    page,
+  }) => {
+    const pageErrors = await bootHmrPage(
+      page,
+      "/hmr-persistent-restart-stale-3554",
+    );
+
+    const outcome = await page.evaluate(async (helperCode) => {
+      // eslint-disable-next-line no-new-func
+      const setup = new Function(
+        "return (async () => {" +
+          helperCode +
+          "\n return { makeViewSource, writeHmrFixture, makeDevConfig, writePreviewHtml }; })()",
+      );
+      const {
+        makeViewSource,
+        writeHmrFixture,
+        makeDevConfig,
+        writePreviewHtml,
+      } = await setup();
+      const project = (window as any).project;
+
+      await writeHmrFixture(project, "seed-v1");
+
+      // Phase 1: Cold seed with persistentCaching: true, then close session to flush snapshot to OPFS.
+      let resolveSeed!: () => void;
+      const seedDone = new Promise<void>((r) => {
+        resolveSeed = r;
+      });
+      let seenSeed = false;
+      const seedSession = await project.dev({
+        config: makeDevConfig(),
+        persistentCaching: true,
+        onUpdate: () => {
+          if (!seenSeed) {
+            seenSeed = true;
+            resolveSeed();
+          }
+        },
+      });
+      await seedDone;
+      await seedSession.close();
+
+      // Phase 2: Restart dev() hydrating from persistent cache, delay first hmrSubscribe,
+      // and edit immediately to cached-v2 before baseline settles.
+      const origHmrSubscribe = project.hmrSubscribe.bind(project);
+      let delayedFirst = false;
+      let forceStaleVersionOnce = false;
+      project.hmrSubscribe = async (
+        id: string,
+        cb: (u: unknown) => void,
+        expectedVersion?: string,
+      ) => {
+        if (!delayedFirst) {
+          delayedFirst = true;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+        const effectiveVersion = forceStaleVersionOnce
+          ? "evicted-stale-version-id"
+          : expectedVersion;
+        forceStaleVersionOnce = false;
+        return origHmrSubscribe(id, cb, effectiveVersion);
+      };
+
+      let resolveCached!: () => void;
+      const cachedDone = new Promise<void>((r) => {
+        resolveCached = r;
+      });
+      let seenCached = false;
+      const session = await project.dev({
+        config: makeDevConfig(),
+        persistentCaching: true,
+        onUpdate: () => {
+          if (!seenCached) {
+            seenCached = true;
+            resolveCached();
+          }
+        },
+      });
+      await cachedDone;
+      await writePreviewHtml(project);
+
+      const healthyFrame = document.createElement("iframe");
+      const staleFrame = document.createElement("iframe");
+      let healthyReadyFired = false;
+      let resolveHealthyReady!: () => void;
+      const healthyReadyP = new Promise<void>((r) => {
+        resolveHealthyReady = r;
+      });
+      let staleConnectCount = 0;
+
+      const onMessage = (event: MessageEvent) => {
+        if (event.data?.type !== "hmr-ready") {
+          return;
+        }
+        if (event.source === healthyFrame.contentWindow) {
+          session.connectHmrIframe(healthyFrame);
+          if (!healthyReadyFired) {
+            healthyReadyFired = true;
+            resolveHealthyReady();
+          }
+        } else if (event.source === staleFrame.contentWindow) {
+          staleConnectCount += 1;
+          session.connectHmrIframe(staleFrame);
+        }
+      };
+      window.addEventListener("message", onMessage);
+
+      const waitFrameMarker = async (
+        frame: HTMLIFrameElement,
+        expected: string,
+        timeoutMs = 15_000,
+      ) => {
+        const deadline = performance.now() + timeoutMs;
+        while (performance.now() < deadline) {
+          const text =
+            frame.contentDocument?.getElementById("marker")?.textContent;
+          if (text === expected) {
+            return text;
+          }
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return (
+          frame.contentDocument?.getElementById("marker")?.textContent ?? null
+        );
+      };
+
+      document.getElementById("frames")!.appendChild(healthyFrame);
+      healthyFrame.src = "/preview/index.html";
+      await healthyReadyP;
+
+      // Edit immediately while healthyFrame's initial hmrSubscribe is delayed 250ms.
+      await project.writeFile(
+        "src/view.js",
+        makeViewSource("cached-v2"),
+        "utf8",
+      );
+      const healthyV2 = await waitFrameMarker(healthyFrame, "cached-v2");
+      const healthyBootAtV2 = (healthyFrame.contentWindow as any)?.__bootCount;
+
+      // Connect staleFrame whose first subscription sends an evicted/unknown expectedVersion:
+      // WASM emits `type: "restart"` only to staleFrame (causing staleFrame to reload once and reconnect),
+      // while healthyFrame stays untouched at `__bootCount === 1`!
+      forceStaleVersionOnce = true;
+      document.getElementById("frames")!.appendChild(staleFrame);
+      staleFrame.src = "/preview/index.html";
+
+      const reloadDeadline = performance.now() + 10_000;
+      while (staleConnectCount < 2 && performance.now() < reloadDeadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const staleV2AfterRestart = await waitFrameMarker(
+        staleFrame,
+        "cached-v2",
+      );
+      const healthyBootAfterStaleRestart = (healthyFrame.contentWindow as any)
+        ?.__bootCount;
+
+      // Next edit cached-v3 delivers partial HMR to both healthyFrame and recovered staleFrame.
+      await project.writeFile(
+        "src/view.js",
+        makeViewSource("cached-v3"),
+        "utf8",
+      );
+      const [healthyV3, staleV3] = await Promise.all([
+        waitFrameMarker(healthyFrame, "cached-v3"),
+        waitFrameMarker(staleFrame, "cached-v3"),
+      ]);
+      const healthyBootAtV3 = (healthyFrame.contentWindow as any)?.__bootCount;
+
+      window.removeEventListener("message", onMessage);
+      await session.close();
+
+      return {
+        healthyV2,
+        healthyBootAtV2,
+        staleConnectCount,
+        staleV2AfterRestart,
+        healthyBootAfterStaleRestart,
+        healthyV3,
+        staleV3,
+        healthyBootAtV3,
+      };
+    }, WRITE_FIXTURE_SCRIPT);
+
+    expect(pageErrors).toEqual([]);
+    expect(outcome.healthyV2).toBe("cached-v2");
+    expect(outcome.healthyBootAtV2).toBe(1);
+    expect(outcome.staleConnectCount).toBe(2);
+    expect(outcome.staleV2AfterRestart).toBe("cached-v2");
+    expect(outcome.healthyBootAfterStaleRestart).toBe(1);
+    expect(outcome.healthyV3).toBe("cached-v3");
+    expect(outcome.staleV3).toBe("cached-v3");
+    expect(outcome.healthyBootAtV3).toBe(1);
   });
 });
