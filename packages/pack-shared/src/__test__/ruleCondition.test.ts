@@ -99,8 +99,23 @@ describe("serializeRuleCondition", () => {
     expect(second).toEqual(preSerialized);
   });
 
+  it("preserves a literal __proto__ glob through a JSON round trip", () => {
+    const serialized = serializeModuleRules({
+      ["__proto__"]: { type: "raw", condition: { path: "./__proto__" } },
+      "*.txt": ["text-loader"],
+    });
+
+    const rules = JSON.parse(JSON.stringify(serialized));
+    expect(Object.keys(rules)).toEqual(["__proto__", "*.txt"]);
+    expect(rules["__proto__"]).toEqual({
+      type: "raw",
+      condition: { path: { type: "glob", value: "./__proto__" } },
+    });
+  });
+
   it("serializes compatOptionsFromWebpack() rules without producing empty RegExp objects", () => {
     const { config: compat } = compatOptionsFromWebpack({
+      webpackMode: true,
       module: {
         rules: [
           {

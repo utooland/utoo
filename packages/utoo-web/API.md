@@ -115,6 +115,14 @@ To use loaders, add them to `devDependencies` in your `package.json` along with 
 
 After these steps, your project is fully initialized and ready for interaction.
 
+#### Matching loader rules
+
+When you pass `config` to `project.build()` or `project.dev()`, you can use JavaScript regular expressions in `module.rules` conditions. The worker serializes them for WASM.
+
+* Rule keys and string `condition.path` patterns without `/` match the filename. Patterns with `/` match a project-relative request. For example, `./src/*.tsx` and `**/*.tsx` both match `./src/main.tsx`, while `src/*.tsx` misses the leading `./`.
+* Escape literal glob characters. To match `./src/pages/[id].tsx`, write `"./src/pages/\\[id\\].tsx"` in JavaScript. A regular expression in `condition.path` sees the filesystem path without a leading `./`.
+* Rules run in key insertion order until a rule sets the module `type`. Within one rule, `loaders: [A, B]` runs B first. Each `condition.content` tests the source as it was before any loader in that pass ran. If `as` changes the module identity, matching restarts on the transformed source.
+
 ---
 
 ## Switching Projects During Install or Build
