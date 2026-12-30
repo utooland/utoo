@@ -74,7 +74,10 @@ async function* updates(origin: string, listPath: string, version: string) {
     }
     throw new Error("HMR closed before delivering the source edit");
   } finally {
-    ws.terminate();
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.close();
+      await once(ws, "close");
+    }
   }
 }
 
@@ -160,7 +163,7 @@ function writeStyles() {
       path.join(project, `${route}.css`),
       `.${route} { color: blue }${override}`,
     );
-    fs.appendFileSync(
+    fs.writeFileSync(
       path.join(project, `${route}.js`),
       `import "./shared.css"; import "./button.css"; import "./${route}.css";`,
     );
@@ -235,7 +238,7 @@ async function checkStyles(
   }
 }
 
-function writeProject(fallback: boolean) {
+function writeProject(fallback: boolean, css: boolean) {
   if (fallback) {
     fs.writeFileSync(path.join(project, "a.js"), 'export const a = "A";');
   }
@@ -245,6 +248,7 @@ function writeProject(fallback: boolean) {
       ? 'globalThis.routes = [() => import("./a"), () => import("./b"), () => import("./c")];'
       : 'globalThis.routes = [() => import("./b"), () => import("./c")];',
   );
+  if (css) return writeStyles();
   fs.writeFileSync(
     path.join(project, "shared.js"),
     'export const value = "SHARED_FACTORY";',
@@ -256,10 +260,18 @@ function writeProject(fallback: boolean) {
 async function main() {
   const seed = process.argv[3] === "seed";
   const fallback = process.argv[3] === "fallback";
+  const cachedCss = process.argv[3] === "css-cache";
   const css: Pick<ConfigComplete, "devServer" | "optimization"> | undefined =
-    process.argv[3] === "css" ? JSON.parse(process.argv[4]) : undefined;
-  if (seed || fallback || css) writeProject(fallback);
-  if (css) writeStyles();
+    process.argv[3] === "css" || cachedCss
+      ? JSON.parse(process.argv[4])
+      : undefined;
+  if (
+    seed ||
+    fallback ||
+    (css && !fs.existsSync(path.join(project, "index.js")))
+  ) {
+    writeProject(fallback, !!css);
+  }
   const handle = await serve(
     {
       buildId: "serve-lazy-hmr",
@@ -268,11 +280,12 @@ async function main() {
         output: { path: "./dist", clean: true },
         devServer: {
           hot: true,
-          lazyDynamicImports: !css && !fallback,
-          ...(css && { dynamicHmrChunkLists: true, ...css.devServer }),
+          ...(css
+            ? { dynamicHmrChunkLists: !cachedCss, ...css.devServer }
+            : { lazyDynamicImports: !fallback }),
         },
         optimization: css?.optimization,
-        persistentCaching: !fallback && !css,
+        persistentCaching: css ? cachedCss : !fallback,
         cacheDirectory: path.join(project, ".cache"),
         sourceMaps: false,
         stats: false,
@@ -300,6 +313,22 @@ async function main() {
       const response = await fetch(`${origin}/${file}`);
       assert.equal(response.status, 200, file);
       return response.text();
+    }
+    if (cachedCss) {
+      // Subscribe before shutdown so the old session has tracked the CSS paths.
+      // Only the sharing flag changes between processes.
+      const listPath = findList("entry");
+      const { chunks, version } = readList(await get(listPath));
+      for await (const batch of updates(origin, listPath, version)) {
+        if (batch === "built") break;
+      }
+      const styles = await Promise.all(
+        chunks.filter((file) => file.endsWith(".css")).map(get),
+      );
+      const copies = styles.filter((style) => style.includes(".button"));
+      assert.equal(copies.length, css?.devServer?.shareAsyncCss ? 1 : 2);
+      console.log("__CSS_CACHE_READY__");
+      return;
     }
     const manifests = fs
       .readdirSync(dist)

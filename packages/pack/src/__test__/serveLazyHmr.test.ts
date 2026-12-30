@@ -19,7 +19,7 @@ function fixture() {
   const project = fs.mkdtempSync(path.join(targetDir, "serve-lazy-hmr-"));
   onTestFinished(() => fs.rmSync(project, { recursive: true, force: true }));
   const run = (
-    phase: "seed" | "restart" | "fallback" | "css",
+    phase: "seed" | "restart" | "fallback" | "css" | "css-cache",
     config: CssTestConfig = {},
   ) =>
     promisify(execFile)(
@@ -77,21 +77,38 @@ it.each([
   30_000,
 );
 
+it("rebuilds the HMR asset map when CSS sharing changes across cached restarts", async () => {
+  const { project, run } = fixture();
+  for (const shareAsyncCss of [undefined, true, false]) {
+    const { stdout, stderr } = await run("css-cache", {
+      devServer: { shareAsyncCss },
+      optimization: { cssChunking: "strict" },
+    });
+    expect(stderr).not.toContain("panicked at");
+    expect(stdout).toContain("__CSS_CACHE_READY__");
+    expectPersistentCache(project);
+  }
+}, 80_000);
+
 it("sends a fallback factory only when a route starts using an existing shared chunk", async () => {
   const { stdout } = await fixture().run("fallback");
   expect(stdout).toContain("__HMR_FALLBACK_RECEIVED__");
 }, 30_000);
 
-it("catches up a delayed lazy HMR subscription and delivers the next edit after a cached restart", async () => {
-  const { project, run } = fixture();
-  // A fresh process must restore the dev server's state from disk.
-  await run("seed");
+function expectPersistentCache(project: string) {
   const files = fs.readdirSync(path.join(project, ".cache"), {
     encoding: "utf8",
     recursive: true,
   });
   expect(files.some((file) => path.basename(file) === "CURRENT")).toBe(true);
   expect(files.some((file) => file.endsWith(".sst"))).toBe(true);
+}
+
+it("catches up a delayed lazy HMR subscription and delivers the next edit after a cached restart", async () => {
+  const { project, run } = fixture();
+  // A fresh process must restore the dev server's state from disk.
+  await run("seed");
+  expectPersistentCache(project);
   const { stdout } = await run("restart");
   expect(stdout).toContain("__LAZY_HMR_EDIT_RECEIVED__");
 }, 55_000);
