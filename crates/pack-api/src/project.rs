@@ -644,10 +644,10 @@ impl ProjectContainer {
         let owner = project_container_operation_hack(source_owner)
             .read_strongly_consistent()
             .await?;
-        let shared_sources = if let Some(shared) = *owner.shared_source_file_systems.get() {
+        let shared_sources = if let Some(shared) = owner.shared_source_file_systems.get() {
             shared
         } else {
-            let owner_options = owner.options_state.get().clone().context(
+            let owner_options = owner.options_state.get().context(
                 "source_owner ProjectContainer need to be initialized with initialize()",
             )?;
             prepare_source_file_systems(&owner_options)
@@ -663,13 +663,13 @@ impl ProjectContainer {
         let this = project_container_operation_hack(self)
             .read_strongly_consistent()
             .await?;
-        let sources_op = if let Some(shared) = *this.shared_source_file_systems.get() {
+        let sources_op = if let Some(shared) = this.shared_source_file_systems.get() {
             shared
         } else {
-            let Some(options) = this.options_state.get().clone() else {
+            let Some(options) = this.options_state.get() else {
                 return Ok(());
             };
-            if !*this.watcher_started.get() {
+            if !this.watcher_started.get() {
                 return Ok(());
             }
             prepare_source_file_systems(&options)
@@ -705,10 +705,9 @@ impl ProjectContainer {
             let mut new_options = this
                 .options_state
                 .get()
-                .clone()
                 .context("ProjectContainer need to be initialized with initialize()")?;
             let uses_shared_sources = this.shared_source_file_systems.get().is_some();
-            let previous_watch = *this.watcher_started.get();
+            let previous_watch = this.watcher_started.get();
             let previous_sources = prepare_source_file_systems(&new_options);
             let previous_root = new_options.root_path.clone();
 
@@ -804,7 +803,7 @@ impl ProjectContainer {
             watch = options.watch.clone();
             build_id = options.build_id.clone();
             pack_path = options.pack_path.clone();
-            source_file_systems = if let Some(shared) = *self.shared_source_file_systems.get() {
+            source_file_systems = if let Some(shared) = self.shared_source_file_systems.get() {
                 shared
             } else {
                 prepare_source_file_systems(options)

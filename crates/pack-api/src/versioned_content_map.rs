@@ -5,8 +5,8 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    Completion, NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State,
-    TraitRef, TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
+    NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, TraitRef,
+    TransientState, TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
 use turbopack_browser::ecmascript::EcmascriptDevChunkList;
@@ -88,17 +88,18 @@ fn remember_version<T>(recent: &mut Vec<(RcStr, T)>, id: RcStr, version: T) {
     recent.push((id, version));
 }
 
-#[turbo_tasks::value(evict = "never", eq = "manual", cell = "new")]
+#[turbo_tasks::value(evict = "never", serialization = "skip", eq = "manual", cell = "new")]
 pub struct VersionedContentMap {
+    // Rebuild the map and its subscriptions each session. Tasks that access it
+    // directly must run again even if their other inputs were restored.
     // TODO: turn into a bi-directional multimap, OutputAssets -> FxIndexSet<FileSystemPath>
-    map_path_to_op: State<PathToOutputOperation>,
-    map_op_to_compute_entry: State<OutputOperationToComputeEntry>,
+    map_path_to_op: TransientState<PathToOutputOperation>,
+    map_op_to_compute_entry: TransientState<OutputOperationToComputeEntry>,
     // Lazy imports can repartition an already served list before its WebSocket
     // subscription arrives. Retain immutable versions for that short window.
     // This cache is only consulted at subscription time. It must neither
     // invalidate active subscriptions nor require a task context to restore.
     #[turbo_tasks(debug_ignore)]
-    #[bincode(skip)]
     chunk_list_history: Mutex<ChunkListHistory>,
 }
 
@@ -113,8 +114,8 @@ impl VersionedContentMap {
     // should be a singleton for each project.
     pub fn new() -> ResolvedVc<Self> {
         VersionedContentMap {
-            map_path_to_op: State::new(PathToOutputOperation(FxHashMap::default())),
-            map_op_to_compute_entry: State::new(FxHashMap::default()),
+            map_path_to_op: TransientState::new(PathToOutputOperation(FxHashMap::default())),
+            map_op_to_compute_entry: TransientState::new(FxHashMap::default()),
             chunk_list_history: Mutex::default(),
         }
         .resolved_cell()
@@ -145,7 +146,7 @@ impl VersionedContentMap {
 impl VersionedContentMap {
     /// Inserts output assets into the map and returns a completion that when
     /// awaited will emit the assets that were inserted.
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(session_dependent)]
     pub async fn insert_output_assets(
         self: ResolvedVc<Self>,
         // Output assets to emit
@@ -172,7 +173,7 @@ impl VersionedContentMap {
 
     /// Creates a [`MapEntry`] (a pre-computed map for optimized lookup) for an output assets
     /// operation. When assets change, map_path_to_op is updated.
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(session_dependent)]
     async fn compute_entry(
         &self,
         assets_operation: OperationVc<ExpandedOutputAssets>,
@@ -188,8 +189,6 @@ impl VersionedContentMap {
             .ok();
 
         let versions = if options.remember_chunk_lists {
-            // Refill the in-memory history even when the asset graph is restored.
-            Completion::session_dependent().await?;
             entries
                 .iter()
                 .flatten()
@@ -322,7 +321,7 @@ impl VersionedContentMap {
         Ok(Vc::cell(None))
     }
 
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(session_dependent)]
     pub async fn keys_in_path(&self, root: FileSystemPath) -> Result<Vc<Vec<RcStr>>> {
         let keys = {
             let map = &self.map_path_to_op.get().0;
@@ -339,7 +338,7 @@ impl VersionedContentMap {
         Ok(Vc::cell(keys))
     }
 
-    #[turbo_tasks::function]
+    #[turbo_tasks::function(session_dependent)]
     fn raw_get(&self, path: FileSystemPath) -> Vc<OptionMapEntry> {
         let assets = {
             let map = &self.map_path_to_op.get().0;

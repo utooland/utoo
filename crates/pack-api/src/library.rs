@@ -168,6 +168,7 @@ impl LibraryEndpoint {
         match &*project.platform().await? {
             Platform::Node => Ok(get_server_module_options_context(
                 project.project_path().owned().await?,
+                project.dist_root().owned().await?,
                 project.execution_context(),
                 project.server_compile_time_info().environment(),
                 project.mode(),
@@ -175,6 +176,7 @@ impl LibraryEndpoint {
             )),
             Platform::Web => Ok(get_client_module_options_context(
                 project.project_path().owned().await?,
+                project.dist_root().owned().await?,
                 project.execution_context(),
                 project.client_compile_time_info().environment(),
                 project.mode(),
@@ -258,6 +260,7 @@ impl LibraryEndpoint {
         Ok(Vc::cell(
             asset_context
                 .resolve_asset(origin_path, entry_request, resolve_options, ty)
+                .await?
                 .await?
                 .primary_modules()
                 .await?

@@ -3,15 +3,19 @@ use std::{collections::BTreeSet, str::FromStr};
 use anyhow::Result;
 use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
-use turbo_rcstr::rcstr;
+use serde_json::{Map, Value};
+use turbo_rcstr::{RcStr, rcstr};
 use turbo_tasks::{OperationValue, ResolvedVc, Vc};
 use turbo_tasks_fs::FileSystemPath;
 use turbopack::module_options::{
     WebpackLoaderBuiltinConditionSet, WebpackLoaderBuiltinConditionSetMatch, WebpackLoadersOptions,
 };
 use turbopack_core::{
+    emitted_output::EmittedFilesLocation,
     file_source::FileSource,
-    resolve::{ResolveResult, ResolveResultItem, options::ImportMapping},
+    resolve::{
+        ExternalTraced, ExternalType, ResolveResult, ResolveResultItem, options::ImportMapping,
+    },
 };
 
 use crate::{
@@ -129,10 +133,22 @@ impl WebpackLoaderBuiltinConditionSet for UtooWebpackLoaderBuiltinConditionSet {
 #[turbo_tasks::value(transparent)]
 pub struct OptionWebpackLoadersOptions(Option<ResolvedVc<WebpackLoadersOptions>>);
 
+/// Loader output names are relative to the current compiler's output directory.
+#[turbo_tasks::function]
+pub fn emitted_files_location(root: FileSystemPath) -> Vc<EmittedFilesLocation> {
+    EmittedFilesLocation {
+        boundary: root.clone(),
+        root,
+        rebase: None,
+    }
+    .cell()
+}
+
 #[turbo_tasks::function]
 pub async fn webpack_loader_options(
     project_path: FileSystemPath,
     config: Vc<Config>,
+    emitted_files_location: ResolvedVc<EmittedFilesLocation>,
     builtin_conditions: BTreeSet<WebpackLoaderBuiltinCondition>,
 ) -> Result<Vc<OptionWebpackLoadersOptions>> {
     let mut rules = config.webpack_rules(project_path.clone()).owned().await?;
@@ -165,7 +181,13 @@ pub async fn webpack_loader_options(
     Ok(Vc::cell(Some(
         WebpackLoadersOptions {
             rules: ResolvedVc::cell(rules),
+            emitted_files_location: Some(emitted_files_location),
             loader_runner_package: Some(loader_runner_package_mapping().to_resolved().await?),
+            schema_utils_package: Some(
+                schema_utils_package_mapping(config.await?.schema_utils_path.clone())
+                    .to_resolved()
+                    .await?,
+            ),
             builtin_conditions: UtooWebpackLoaderBuiltinConditionSet::new(builtin_conditions)
                 .to_resolved()
                 .await?,
@@ -174,6 +196,24 @@ pub async fn webpack_loader_options(
         }
         .resolved_cell(),
     )))
+}
+
+// Loader conditions vary by module. Keep their package mappings stable so
+// the resulting execution contexts can share a worker pool.
+#[turbo_tasks::function]
+fn schema_utils_package_mapping(path: Option<RcStr>) -> Vc<ImportMapping> {
+    ImportMapping::External(
+        Some(path.unwrap_or_else(|| {
+            if cfg!(target_family = "wasm") {
+                rcstr!("@utoo/pack/schema-utils")
+            } else {
+                rcstr!("schema-utils")
+            }
+        })),
+        ExternalType::CommonJs,
+        ExternalTraced::Untraced,
+    )
+    .cell()
 }
 
 #[turbo_tasks::function]
@@ -192,4 +232,21 @@ async fn loader_runner_package_mapping() -> Result<Vc<ImportMapping>> {
         .resolved_cell(),
     )
     .cell())
+}
+
+// getOptions(schema) distinguishes a missing option from an explicit null.
+fn style_loader_options(key: &str, options: Map<String, Value>) -> Map<String, Value> {
+    let mut loader = Map::new();
+    loader.insert("sourceMap".into(), Value::Bool(true));
+    if let Some(value) = options.get("implementation") {
+        loader.insert("implementation".into(), value.clone());
+    }
+    if let Some(value) = options
+        .get("prependData")
+        .or_else(|| options.get("additionalData"))
+    {
+        loader.insert("additionalData".into(), value.clone());
+    }
+    loader.insert(key.into(), Value::Object(options));
+    loader
 }

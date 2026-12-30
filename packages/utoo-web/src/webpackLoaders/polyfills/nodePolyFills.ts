@@ -139,6 +139,25 @@ function getVmPolyfill() {
   return cachedVmPolyfill;
 }
 
+// The browser util package throws for isModuleNamespaceObject. Loader
+// dependency tracing needs to recognize ESM namespaces in require.cache.
+const util = require("util");
+const loaderUtil = {
+  ...util,
+  types: {
+    ...util.types,
+    isModuleNamespaceObject(value: unknown) {
+      return (
+        typeof value === "object" &&
+        value !== null &&
+        Object.getPrototypeOf(value) === null &&
+        Object.getOwnPropertyDescriptor(value, Symbol.toStringTag)?.value ===
+          "Module"
+      );
+    },
+  },
+};
+
 // Registry for loader require() calls, covering both bare and node: names.
 // build-loaderWorker bundles this file into esm/loaderWorkerInline.js via cli/umd.js.
 // Webpack aliases resolve the static require() calls below to node-stdlib-browser
@@ -344,10 +363,10 @@ const nodePolyFills = {
   },
 
   get sys() {
-    return require("util");
+    return loaderUtil;
   },
   get "node:sys"() {
-    return require("util");
+    return loaderUtil;
   },
 
   get timers() {
@@ -406,17 +425,17 @@ const nodePolyFills = {
   },
 
   get util() {
-    return require("util");
+    return loaderUtil;
   },
   get "node:util"() {
-    return require("util");
+    return loaderUtil;
   },
 
   get "util/types"() {
-    return require("util").types;
+    return loaderUtil.types;
   },
   get "node:util/types"() {
-    return require("util").types;
+    return loaderUtil.types;
   },
 
   get perf_hooks() {

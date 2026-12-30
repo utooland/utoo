@@ -30,7 +30,7 @@ import { resolveRootPath } from "../utils/findRoot";
 import { processHtmlEntry } from "../utils/htmlEntry";
 import { acquirePersistentCacheLock } from "../utils/lockfile";
 import { normalizePath } from "../utils/normalizePath";
-import { useWorkerThreads } from "../utils/runtimePluginStratety";
+import { resolvePluginRuntimeStrategy } from "../utils/runtimePluginStrategy";
 import {
   formatDuration,
   formatTaskCount,
@@ -174,9 +174,9 @@ export async function analyze(
       {
         config: {
           ...config,
-          pluginRuntimeStrategy:
-            config.pluginRuntimeStrategy ??
-            (useWorkerThreads() ? "workerThreads" : "childProcesses"),
+          pluginRuntimeStrategy: resolvePluginRuntimeStrategy(
+            config.pluginRuntimeStrategy,
+          ),
         },
         projectPath: normalizePath(resolvedProjectPath),
         rootPath: resolveRootPath(resolvedProjectPath, rootPath),

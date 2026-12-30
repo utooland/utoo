@@ -1,56 +1,51 @@
 import { Worker } from "worker_threads";
 
-const loaderWorkers: Record<string, Map<number, Worker>> = {};
-
-function getPoolId(cwd: string, filename: string) {
-  return `${cwd}:${filename}`;
-}
-
 let workerSchedulerRegistered = false;
+
+function describeError(error: unknown) {
+  return error instanceof Error
+    ? (error.stack ?? error.message)
+    : String(error);
+}
 
 export async function runLoaderWorkerPool(
   binding: typeof import("../binding"),
   bindingPath: string,
 ) {
-  if (workerSchedulerRegistered) {
-    return;
-  }
+  if (workerSchedulerRegistered) return;
 
+  // Rust allocates the ID before launching the worker. Threads can start in
+  // any order, and a failed start must settle only that worker's request.
+  const workers = new Map<number, Worker>();
   binding.registerWorkerScheduler(
-    (creation) => {
-      const {
-        options: { filename, cwd },
-      } = creation;
-
-      let poolId = getPoolId(cwd, filename);
-
-      const worker = new Worker(filename, {
-        workerData: {
-          bindingPath,
-          cwd,
-        },
-      });
+    ({ workerId, options: { filename, cwd } }) => {
+      let worker: Worker;
+      try {
+        worker = new Worker(filename, {
+          workerData: { workerId, bindingPath, cwd },
+        });
+      } catch (error) {
+        binding.workerCreationFailed(workerId, describeError(error));
+        return;
+      }
 
       worker.unref();
-
-      const workers =
-        loaderWorkers[poolId] || (loaderWorkers[poolId] = new Map());
-
-      workers.set(worker.threadId, worker);
+      workers.set(workerId, worker);
+      const onFailure = (reason: string) => {
+        if (!workers.delete(workerId)) return;
+        if (!binding.workerCreationFailed(workerId, reason)) {
+          binding.workerExited(workerId);
+        }
+      };
+      worker.once("error", (error) => onFailure(describeError(error)));
+      worker.once("exit", (code) =>
+        onFailure(`Worker exited with code ${code}`),
+      );
     },
-    (termination) => {
-      const {
-        options: { filename, cwd },
-        workerId,
-      } = termination;
-
-      let poolId = getPoolId(cwd, filename);
-
-      const workers = loaderWorkers[poolId];
-
-      workers.get(workerId)?.terminate();
-
+    ({ workerId }) => {
+      const worker = workers.get(workerId);
       workers.delete(workerId);
+      void worker?.terminate();
     },
   );
 

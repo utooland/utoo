@@ -438,6 +438,7 @@ impl ExternalsPlugin {
 
 #[turbo_tasks::value_impl]
 impl BeforeResolvePlugin for ExternalsPlugin {
+    #[turbo_tasks::plain_function]
     fn before_resolve_condition(&self) -> Vc<BeforeResolvePluginCondition> {
         *self.before_condition
     }
@@ -468,6 +469,7 @@ impl BeforeResolvePlugin for ExternalsPlugin {
 
 #[turbo_tasks::value_impl]
 impl AfterResolvePlugin for ExternalsPlugin {
+    #[turbo_tasks::plain_function]
     fn after_resolve_condition(&self) -> Vc<AfterResolvePluginCondition> {
         *self.after_condition
     }

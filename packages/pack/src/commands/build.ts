@@ -19,7 +19,7 @@ import { HtmlGenerationManager } from "../utils/HtmlGenerationManager";
 import { processHtmlEntry } from "../utils/htmlEntry";
 import { acquirePersistentCacheLock } from "../utils/lockfile";
 import { normalizePath } from "../utils/normalizePath";
-import { useWorkerThreads } from "../utils/runtimePluginStratety";
+import { resolvePluginRuntimeStrategy } from "../utils/runtimePluginStrategy";
 import {
   formatDuration,
   formatTaskCount,
@@ -97,9 +97,9 @@ async function buildInternal(
         config: {
           ...bundleOptions.config,
           stats: shouldCreateWebpackStats,
-          pluginRuntimeStrategy:
-            bundleOptions?.config?.pluginRuntimeStrategy ??
-            (useWorkerThreads() ? "workerThreads" : "childProcesses"),
+          pluginRuntimeStrategy: resolvePluginRuntimeStrategy(
+            bundleOptions?.config?.pluginRuntimeStrategy,
+          ),
         },
         projectPath: normalizePath(resolvedProjectPath),
         rootPath: resolvedRootPath,

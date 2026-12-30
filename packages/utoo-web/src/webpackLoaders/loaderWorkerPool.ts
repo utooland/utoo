@@ -4,11 +4,11 @@ import {
   registerWorkerScheduler,
   WebWorkerCreation,
   WebWorkerTermination,
+  workerCreationFailed,
+  workerExited,
 } from "../utoo";
 import { createWorkerFromDataUri } from "../workers/inline";
 import { LoaderRunnerMeta } from "./types";
-
-let nextWorkerId = 0;
 
 const loaderWorkers: Record<string, Map<number, Worker>> = {};
 
@@ -18,12 +18,11 @@ export const runLoaderWorkerPool = async (
   loadersImportMap?: Record<string, string>,
 ) => {
   registerWorkerScheduler(
-    async (creation: WebWorkerCreation) => {
+    (creation: WebWorkerCreation) => {
       const {
+        workerId,
         options: { filename, cwd },
       } = creation;
-      nextWorkerId += 1;
-      const workerId = nextWorkerId;
 
       const worker = loaderWorkerUrl.startsWith("data:")
         ? createWorkerFromDataUri(loaderWorkerUrl, { name: filename })
@@ -60,24 +59,47 @@ export const runLoaderWorkerPool = async (
         }
       }
 
-      worker.postMessage([
-        getWasmModule(),
-        getWasmMemory(),
-        {
-          workerData: {
-            cwd: finalCwd,
-            projectRoot: projectCwd,
-            threadId: workerId,
-          },
-          loaderAssets: {
-            importMaps: loadersImportMap ?? {},
-            entrypoint: finalFilename,
-          },
-        } as LoaderRunnerMeta,
-      ]);
       const workers =
         loaderWorkers[filename] || (loaderWorkers[filename] = new Map());
       workers.set(workerId, worker);
+      worker.addEventListener(
+        "error",
+        (event) => {
+          if (!workers.delete(workerId)) return;
+          if (
+            !workerCreationFailed(
+              workerId,
+              event.message || "Loader worker failed",
+            )
+          ) {
+            workerExited(workerId);
+          }
+          worker.terminate();
+        },
+        { once: true },
+      );
+
+      try {
+        worker.postMessage([
+          getWasmModule(),
+          getWasmMemory(),
+          {
+            workerData: {
+              cwd: finalCwd,
+              projectRoot: projectCwd,
+              threadId: workerId,
+            },
+            loaderAssets: {
+              importMaps: loadersImportMap ?? {},
+              entrypoint: finalFilename,
+            },
+          } as LoaderRunnerMeta,
+        ]);
+      } catch (error) {
+        workers.delete(workerId);
+        worker.terminate();
+        throw error;
+      }
     },
     (termination: WebWorkerTermination) => {
       const { workerId, options } = termination;
@@ -96,7 +118,9 @@ export const runLoaderWorkerPool = async (
 
 export function disposeLoaderWorkerPool(): void {
   for (const workers of Object.values(loaderWorkers)) {
-    for (const worker of workers.values()) {
+    for (const [id, worker] of workers) {
+      if (!workerCreationFailed(id, "Loader worker pool disposed"))
+        workerExited(id);
       worker.terminate();
     }
     workers.clear();
@@ -105,5 +129,4 @@ export function disposeLoaderWorkerPool(): void {
   for (const entrypoint of Object.keys(loaderWorkers)) {
     delete loaderWorkers[entrypoint];
   }
-  nextWorkerId = 0;
 }

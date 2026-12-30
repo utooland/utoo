@@ -1,8 +1,6 @@
-import semver from "semver";
+import { resolvePluginRuntimeStrategy } from "./runtimePluginStrategy";
 
-export function useWorkerThreads(): boolean {
-  const WORKER_THREADS_SAFE_RANGE = ">=24.13.1 <25.0.0 || >=25.4.0";
-  return semver.satisfies(process.version, WORKER_THREADS_SAFE_RANGE, {
-    includePrerelease: true,
-  });
+// EVJS loads this misspelled path directly from @utoo/pack/cjs.
+export function useWorkerThreads(version = process.versions.node): boolean {
+  return resolvePluginRuntimeStrategy(undefined, version) === "workerThreads";
 }

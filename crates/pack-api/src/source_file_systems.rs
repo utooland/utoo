@@ -235,13 +235,11 @@ pub(crate) async fn source_file_systems(
         })
         .map_err(|error| RcStr::from(format!("{error:#}")));
     let holder = holder.await?;
-    holder.roots.update_conditionally(|state| {
-        if state.is_some() {
-            return false;
-        }
-        *state = Some(roots);
-        true
-    });
+    // This task is the sole writer for its options. Keep the first set of
+    // filesystem identities when the holder was restored from disk.
+    if holder.roots.get_untracked().is_none() {
+        holder.roots.set_unconditionally(Some(roots));
+    }
     holder.ready.notify_waiters();
     Ok(result?.cell())
 }
@@ -303,7 +301,6 @@ async fn disk_file_system_map(
     let roots = holder
         .roots
         .get_untracked()
-        .clone()
         .expect("filesystem map bootstrap was notified before publication")
         .map_err(|error| anyhow!("{error}"))?;
     let roots = roots

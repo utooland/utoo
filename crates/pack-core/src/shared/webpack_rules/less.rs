@@ -1,5 +1,3 @@
-use std::mem::take;
-
 use anyhow::{Result, bail};
 use serde_json::Value as JsonValue;
 use turbo_rcstr::{RcStr, rcstr};
@@ -24,26 +22,9 @@ pub async fn get_less_loader_rules(
     };
     let loader = get_less_loader_name(&mut less_options)?;
 
-    // additionalData is a loader option but utoopack has it under `lessOptions` in
-    // `project.json`
-    let empty_additional_data = serde_json::Value::String("".to_string());
-    let additional_data = less_options.get("prependData").or(less_options
-        .get("additionalData")
-        .or(Some(&empty_additional_data)));
-
     let less_loader = WebpackLoaderItem {
         loader,
-        options: take(
-            serde_json::json!({
-                "implementation": less_options.get("implementation"),
-                "sourceMap": true,
-                "lessOptions": less_options,
-                "additionalData": additional_data
-            })
-            .as_object_mut()
-            .unwrap(),
-        )
-        .into(),
+        options: super::style_loader_options("lessOptions", less_options).into(),
     };
 
     let loaders = ResolvedVc::cell(vec![less_loader]);

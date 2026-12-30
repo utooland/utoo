@@ -31,7 +31,7 @@ import { HtmlGenerationManager } from "../utils/HtmlGenerationManager";
 import { processHtmlEntry } from "../utils/htmlEntry";
 import { acquirePersistentCacheLock } from "../utils/lockfile";
 import { normalizePath } from "../utils/normalizePath";
-import { useWorkerThreads } from "../utils/runtimePluginStratety";
+import { resolvePluginRuntimeStrategy } from "../utils/runtimePluginStrategy";
 import { isNodeTarget } from "../utils/target";
 import {
   formatDuration,
@@ -325,9 +325,9 @@ export async function createHotReloader(
             moduleIds: "named",
           },
           persistentCaching,
-          pluginRuntimeStrategy:
-            bundleOptions?.config?.pluginRuntimeStrategy ??
-            (useWorkerThreads() ? "workerThreads" : "childProcesses"),
+          pluginRuntimeStrategy: resolvePluginRuntimeStrategy(
+            bundleOptions?.config?.pluginRuntimeStrategy,
+          ),
         },
         projectPath: normalizePath(resolvedProjectPath),
         rootPath: resolvedRootPath,
@@ -846,6 +846,9 @@ export async function createHotReloader(
 
     const subscription = project!.hmrEvents(id, expectedVersion);
     state.subscriptions.set(id, subscription);
+    const isCurrent = () =>
+      clientStates.get(client) === state &&
+      state.subscriptions.get(id) === subscription;
     const issueKey = getClientIssueKey(id);
 
     try {
@@ -854,8 +857,10 @@ export async function createHotReloader(
         (data) =>
           processIssues(state.clientIssues, issueKey, data, false, true),
         (data) => sendTurbopackMessage(client, data),
+        isCurrent,
       );
     } catch (e) {
+      if (!isCurrent()) return;
       // The client might be using an HMR session from a previous server, tell them
       // to fully reload the page to resolve the issue. We can't use
       // `hotReloader.send` since that would force every connected client to
@@ -866,7 +871,8 @@ export async function createHotReloader(
       };
       sendToClient(client, reloadAction);
       client.close();
-      return;
+    } finally {
+      if (isCurrent()) state.subscriptions.delete(id);
     }
   }
 
@@ -877,7 +883,8 @@ export async function createHotReloader(
     }
 
     const subscription = state.subscriptions.get(id);
-    subscription?.return!();
+    state.subscriptions.delete(id);
+    void subscription?.return?.();
     state.clientIssues.delete(getClientIssueKey(id));
   }
 
