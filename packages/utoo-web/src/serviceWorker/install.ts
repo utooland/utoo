@@ -3,6 +3,14 @@ import { SWMessageType } from "../message";
 const HEARTBEAT_INTERVAL = 10000;
 
 let stopHeartbeat: (() => void) | undefined;
+let stopListening: (() => void) | undefined;
+const pendingInstalls: Array<() => void> = [];
+
+function settleInstalls() {
+  for (const settle of pendingInstalls.splice(0)) {
+    settle();
+  }
+}
 
 function startHeartbeat(sw: ServiceWorker, signal: AbortSignal) {
   // The page talks to one Service Worker at a time.
@@ -55,45 +63,59 @@ export async function installServiceWorker(
     },
   );
 
+  if (signal.aborted) {
+    return;
+  }
+
   return new Promise<void>((resolve) => {
+    // Only the latest install listens. Earlier ones settle together with it.
+    stopListening?.();
+    pendingInstalls.push(resolve);
+
+    const listeners = new AbortController();
+    stopListening = () => listeners.abort();
+    signal.addEventListener(
+      "abort",
+      () => {
+        listeners.abort();
+        settleInstalls();
+      },
+      { signal: listeners.signal },
+    );
+
     function sendMessage(sw: ServiceWorker) {
-      if (signal.aborted) {
-        return;
-      }
       sw.postMessage({
         [SWMessageType.HandShake]: true,
       });
       startHeartbeat(sw, signal);
-      resolve();
+      settleInstalls();
     }
 
-    function listenForActivation(sw: ServiceWorker) {
-      sw.addEventListener(
-        "statechange",
-        () => {
-          if (sw.state === "activated") {
-            sendMessage(sw);
-          }
-        },
-        { signal },
-      );
+    function onStateChange(event: Event) {
+      const sw = event.target as ServiceWorker;
+      if (sw.state === "activated") {
+        sendMessage(sw);
+      }
+    }
+
+    // Adding the same listener to a worker again has no effect.
+    function listenForActivation(sw: ServiceWorker | null) {
+      sw?.addEventListener("statechange", onStateChange, {
+        signal: listeners.signal,
+      });
     }
 
     function checkSWState(registration: ServiceWorkerRegistration) {
       if (registration.active) {
         sendMessage(registration.active);
-      } else if (registration.installing) {
-        listenForActivation(registration.installing);
       }
+      listenForActivation(registration.waiting);
+      listenForActivation(registration.installing);
 
       registration.addEventListener(
         "updatefound",
-        () => {
-          if (registration.installing) {
-            listenForActivation(registration.installing);
-          }
-        },
-        { signal },
+        () => listenForActivation(registration.installing),
+        { signal: listeners.signal },
       );
     }
 

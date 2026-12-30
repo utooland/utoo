@@ -3,6 +3,7 @@ import * as comlink from "comlink";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SWMessageType } from "../src/message";
 import { Project } from "../src/project/Project";
+import { installServiceWorker } from "../src/serviceWorker/install";
 import type { ServiceWorkerOptions } from "../src/types";
 
 class MockWorker extends EventTarget {
@@ -316,7 +317,11 @@ describe("Project preview heartbeat", () => {
   const { HandShake, HeartbeatPing } = SWMessageType;
   const options = { url: "/sw.js", scope: "/preview" };
   let sent: number[];
-  let registration: EventTarget & { active?: unknown; installing?: unknown };
+  let registration: EventTarget & {
+    active?: unknown;
+    installing?: unknown;
+    waiting?: unknown;
+  };
 
   const createServiceWorker = (state: string) =>
     Object.assign(new EventTarget(), {
@@ -374,6 +379,25 @@ describe("Project preview heartbeat", () => {
       getEventListeners(registration.installing as EventTarget, "statechange"),
     ).toEqual([]);
     expect(getEventListeners(navigator.serviceWorker, "message")).toEqual([]);
+
+    startUpdate()();
+    expect(sent).toEqual([]);
+    expect(messagesInOneInterval()).toEqual([]);
+  });
+
+  it("settles an install that is aborted before activation", async () => {
+    registration.active = undefined;
+    const controller = new AbortController();
+    const install = installServiceWorker(
+      options.url,
+      options.scope,
+      undefined,
+      controller.signal,
+    );
+    await new Promise((resolve) => setTimeout(resolve));
+
+    controller.abort();
+    await install;
   });
 
   it("keeps one heartbeat across reinstalls and updates", async () => {
@@ -382,9 +406,44 @@ describe("Project preview heartbeat", () => {
     await project.installServiceWorker();
     expect(messagesInOneInterval()).toEqual([HeartbeatPing]);
 
+    sent = [];
     startUpdate()();
-    expect(sent).toContain(HandShake);
+    expect(sent).toEqual([HandShake]);
     expect(messagesInOneInterval()).toEqual([HeartbeatPing]);
+  });
+
+  it("connects overlapping first installs once the worker is active", async () => {
+    project = createProject(options);
+    registration.active = undefined;
+    const activate = startUpdate();
+    const connected = vi.fn();
+    const installs = [
+      project.installServiceWorker().then(connected),
+      project.installServiceWorker().then(connected),
+    ];
+    await new Promise((resolve) => setTimeout(resolve));
+    registration.dispatchEvent(new Event("updatefound"));
+    expect(connected).not.toHaveBeenCalled();
+
+    activate();
+    await Promise.all(installs);
+    expect(sent).toEqual([HandShake]);
+  });
+
+  it("connects a pending update once after a reinstall", async () => {
+    project = createProject(options);
+    await project.installServiceWorker();
+
+    for (const state of ["installing", "waiting"] as const) {
+      const finishUpdate = startUpdate();
+      const worker = registration.installing;
+      registration.installing = undefined;
+      registration[state] = worker;
+      await project.installServiceWorker();
+      sent = [];
+      finishUpdate();
+      expect(sent).toEqual([HandShake]);
+    }
   });
 
   it("does not start when disposed during registration", async () => {
