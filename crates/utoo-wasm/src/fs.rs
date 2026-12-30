@@ -1,6 +1,7 @@
 //! OPFS filesystem API and Glob implementation.
 //!
-//! Fuse-aware reads go through `OpfsProject`. All other ops use `tokio_fs_ext` directly.
+//! All project OPFS reads and mutations go through `OpfsProject` so fuse links
+//! and `.pack` caches stay coherent.
 
 use std::path::{Path, PathBuf};
 use std::str;
@@ -12,7 +13,7 @@ use utoo_ruborist::service::Glob;
 use wasm_bindgen::prelude::*;
 
 use crate::errors::to_js_error;
-use crate::pm::OPFS_PROJECT;
+use crate::pm;
 use crate::tokio_runtime::runtime;
 use crate::virtual_root::resolve_virtual_path;
 
@@ -37,10 +38,10 @@ impl Glob for OpfsGlob {
 
 /// Check if a path exists in OPFS.
 async fn exists(path: &Path) -> Result<bool, anyhow::Error> {
-    match tokio_fs_ext::metadata(path).await {
-        Ok(_) => Ok(true),
-        Err(_) => Ok(false),
-    }
+    let Ok(project) = pm::project() else {
+        return Ok(false);
+    };
+    Ok(project.metadata(path).await.is_ok())
 }
 
 /// Simple glob pattern matching for OPFS.
@@ -72,13 +73,9 @@ async fn glob_match(_glob: &OpfsGlob, pattern: &Path) -> Result<Vec<PathBuf>, an
                 current_path.clone()
             };
 
-            let project = OPFS_PROJECT.read().as_ref().cloned();
-            let read_result = if let Some(project) = project {
-                project.read_dir(&dir_path).await
-            } else {
-                tokio_fs_ext::read_dir(&dir_path)
-                    .await
-                    .and_then(|rd| rd.collect())
+            let read_result = match pm::project() {
+                Ok(project) => project.read_dir(&dir_path).await,
+                Err(err) => Err(err),
             };
             match read_result {
                 Ok(entries) => {
@@ -119,11 +116,7 @@ impl Fs {
 
     #[wasm_bindgen]
     pub async fn read(path: &str) -> Result<js_sys::Uint8Array, JsError> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("not initialised"))?;
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         let bytes = project
             .read(real_path)
@@ -135,11 +128,7 @@ impl Fs {
 
     #[wasm_bindgen(js_name = readToString)]
     pub async fn read_to_string(path: &str) -> Result<String, JsError> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("not initialised"))?;
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         let buf = project
             .read(real_path)
@@ -151,9 +140,11 @@ impl Fs {
 
     #[wasm_bindgen]
     pub async fn write(path: &str, content: js_sys::Uint8Array) -> Result<(), JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let content = content.to_vec();
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::write(real_path, &content)
+        project
+            .write(&real_path, &content)
             .await
             .with_context(|| format!("Failed to write file: {}", path))
             .map_err(to_js_error)?;
@@ -163,8 +154,10 @@ impl Fs {
 
     #[wasm_bindgen(js_name = "writeString")]
     pub async fn write_string(path: &str, content: &str) -> Result<(), JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::write(real_path, content)
+        project
+            .write(&real_path, content)
             .await
             .with_context(|| format!("Failed to write file: {}", path))
             .map_err(to_js_error)?;
@@ -174,11 +167,7 @@ impl Fs {
 
     #[wasm_bindgen(js_name = readDir)]
     pub async fn read_dir(path: &str) -> Result<Vec<DirEntry>, JsError> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| JsError::new("not initialised"))?;
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         let read_dir = project
             .read_dir(real_path)
@@ -198,8 +187,10 @@ impl Fs {
 
     #[wasm_bindgen(js_name = createDir)]
     pub async fn create_dir(path: &str) -> Result<(), JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::create_dir(real_path)
+        project
+            .create_dir(&real_path)
             .await
             .with_context(|| format!("Failed to create directory: {}", path))
             .map_err(to_js_error)?;
@@ -209,8 +200,10 @@ impl Fs {
 
     #[wasm_bindgen(js_name = createDirAll)]
     pub async fn create_dir_all(path: &str) -> Result<(), JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::create_dir_all(real_path)
+        project
+            .create_dir_all(&real_path)
             .await
             .with_context(|| format!("Failed to create directory recursively: {}", path))
             .map_err(to_js_error)?;
@@ -220,9 +213,11 @@ impl Fs {
 
     #[wasm_bindgen(js_name = copyFile)]
     pub async fn copy_file(src: &str, dst: &str) -> Result<(), JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_src = resolve_virtual_path(src);
         let real_dst = resolve_virtual_path(dst);
-        tokio_fs_ext::copy(real_src, real_dst)
+        project
+            .copy(&real_src, &real_dst)
             .await
             .with_context(|| format!("Failed to copy file from {} to {}", src, dst))
             .map_err(to_js_error)?;
@@ -232,8 +227,10 @@ impl Fs {
 
     #[wasm_bindgen(js_name = removeFile)]
     pub async fn remove_file(path: &str) -> Result<(), JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::remove_file(real_path)
+        project
+            .remove_file(&real_path)
             .await
             .with_context(|| format!("Failed to remove file: {}", path))
             .map_err(to_js_error)?;
@@ -243,14 +240,17 @@ impl Fs {
 
     #[wasm_bindgen(js_name = removeDir)]
     pub async fn remove_dir(path: &str, recursive: bool) -> Result<(), JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
         if recursive {
-            tokio_fs_ext::remove_dir_all(real_path)
+            project
+                .remove_dir_all(&real_path)
                 .await
                 .with_context(|| format!("Failed to remove directory recursively: {}", path))
                 .map_err(to_js_error)?;
         } else {
-            tokio_fs_ext::remove_dir(real_path)
+            project
+                .remove_dir(&real_path)
                 .await
                 .with_context(|| format!("Failed to remove directory: {}", path))
                 .map_err(to_js_error)?;
@@ -262,8 +262,10 @@ impl Fs {
 
     #[wasm_bindgen(js_name = metadata)]
     pub async fn metadata(path: &str) -> Result<Metadata, JsError> {
+        let project = pm::project().map_err(|e| JsError::new(&e.to_string()))?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::metadata(real_path)
+        project
+            .metadata(real_path)
             .await
             .and_then(Metadata::try_from)
             .with_context(|| format!("Failed to get metadata: {}", path))

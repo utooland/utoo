@@ -1,6 +1,7 @@
 import { ConfigComplete, Issue, type UpdateMessage } from "@utoo/pack-shared";
 import type { HmrClient } from "./hmr";
-import initWasm, { DirEntryType } from "./utoo";
+import type initWasm from "./utoo";
+import type { DirEntryType } from "./utoo";
 
 export {
   type Issue,

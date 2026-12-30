@@ -4,6 +4,21 @@ import { describe, expect, it, vi } from "vitest";
 import { DevTaskTracker } from "../src/project/devTaskTracker";
 import { serializeConfigForWasm } from "../src/project/serializeConfig";
 
+const installSpy = vi.hoisted(() => vi.fn(async () => {}));
+
+vi.mock("../src/utoo", () => ({
+  default: vi.fn(async () => {}),
+  BuildOptions: class {},
+  DirEntryType: {},
+  Fs: {},
+  initLogFilter: vi.fn(),
+  Project: {
+    install: installSpy,
+  },
+}));
+
+import { internalEndpoint } from "../src/project/InternalProject";
+
 describe("DevTaskTracker lifecycle", () => {
   it("frees a delayed HMR RootTask that resolves after stopSession() and preserves the newer session", () => {
     const tracker = new DevTaskTracker();
@@ -358,5 +373,32 @@ describe("serializeConfigForWasm", () => {
         { content: /foo/i },
       ],
     });
+  });
+});
+
+describe("InternalEndpoint.install", () => {
+  it("forwards maxConcurrentDownloads and omit options to wasm Project.install", async () => {
+    installSpy.mockClear();
+    const prevWasmInit = internalEndpoint.wasmInit;
+    internalEndpoint.wasmInit = Promise.resolve({} as never);
+
+    try {
+      await internalEndpoint.install("{}", {
+        maxConcurrentDownloads: 6,
+        omit: ["dev"],
+      });
+      expect(installSpy).toHaveBeenCalledWith("{}", 6, ["dev"]);
+
+      await internalEndpoint.install("{}", { omit: ["dev", "optional"] });
+      expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, [
+        "dev",
+        "optional",
+      ]);
+
+      await internalEndpoint.install("{}");
+      expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, undefined);
+    } finally {
+      internalEndpoint.wasmInit = prevWasmInit;
+    }
   });
 });

@@ -189,4 +189,27 @@ describe("ForkedProject", () => {
       expect(hmrUnsubscribe).toHaveBeenCalledWith(301);
     });
   });
+
+  it("forwards install options including omit", async () => {
+    const install = vi.fn(async () => undefined);
+    const forked = createForkedPair({ install });
+
+    await forked.install("{}", { maxConcurrentDownloads: 4, omit: ["dev"] });
+    expect(install).toHaveBeenCalledWith("{}", {
+      maxConcurrentDownloads: 4,
+      omit: ["dev"],
+    });
+
+    await forked.install("{}", { omit: ["dev", "optional"] });
+    expect(install).toHaveBeenLastCalledWith("{}", {
+      maxConcurrentDownloads: undefined,
+      omit: ["dev", "optional"],
+    });
+
+    await forked.install("{}");
+    expect(install).toHaveBeenLastCalledWith("{}", {
+      maxConcurrentDownloads: undefined,
+      omit: undefined,
+    });
+  });
 });

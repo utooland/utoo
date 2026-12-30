@@ -926,13 +926,8 @@ async fn reserve_output_paths_waiting(
 }
 
 async fn resolve_project_root() -> Result<String> {
-    let cwd = crate::pm::with_project(|p| p.cwd().to_string_lossy().to_string());
-    let resolved = if cwd.starts_with('/') {
-        PathBuf::from(cwd)
-    } else {
-        tokio_fs_ext::current_dir()?.join(cwd)
-    };
-    Ok(normalize_opfs_path(&resolved).to_string_lossy().to_string())
+    let cwd = crate::pm::with_project(|p| p.cwd());
+    Ok(normalize_opfs_path(&cwd).to_string_lossy().to_string())
 }
 
 struct EffectivePackConfig {
@@ -1070,7 +1065,8 @@ async fn load_effective_config(
         serde_json::from_str(&cfg).context("Invalid JSON configuration provided")?
     } else {
         let config_path = PathBuf::from(project_root).join("utoopack.json");
-        if tokio_fs_ext::metadata(&config_path).await.is_ok() {
+        let project = crate::pm::project()?;
+        if project.metadata(&config_path).await.is_ok() {
             let config_str = Fs::read_to_string(&config_path.to_string_lossy())
                 .await
                 .ok()
@@ -1218,14 +1214,14 @@ fn validate_clean_output_dir(project_root: &Path, output_path: &Path) -> Result<
 
 async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()> {
     let normalized_output = validate_clean_output_dir(project_root, output_path)?;
+    let project = crate::pm::project()?;
 
-    let read_dir = match tokio_fs_ext::read_dir(&normalized_output).await {
-        Ok(rd) => rd,
+    let entries = match project.read_dir(&normalized_output).await {
+        Ok(entries) => entries,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err.into()),
     };
 
-    let entries = read_dir.collect::<std::io::Result<Vec<_>>>()?;
     if entries.is_empty() {
         return Ok(());
     }
@@ -1233,11 +1229,12 @@ async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()>
     bump_fs_mutation_version();
     futures::future::try_join_all(entries.into_iter().map(|entry| {
         let entry_path = normalized_output.join(entry.file_name());
+        let project = project.clone();
         async move {
             if entry.file_type()?.is_dir() {
-                tokio_fs_ext::remove_dir_all(&entry_path).await?;
+                project.remove_dir_all(&entry_path).await?;
             } else {
-                tokio_fs_ext::remove_file(&entry_path).await?;
+                project.remove_file(&entry_path).await?;
             }
             Ok::<(), std::io::Error>(())
         }
@@ -1509,12 +1506,13 @@ async fn sync_expected_output_assets(
     sync_mode: OutputAssetSyncMode,
 ) -> Result<()> {
     let real_root = Path::new(&pack_project.project_root);
+    let project = crate::pm::project()?;
     let mut targets: Vec<(PathBuf, ResolvedVc<Box<dyn OutputAsset>>)> = Vec::new();
     for (path_str, asset) in expected_assets {
         let path = virtual_to_real_with_root(Path::new(path_str.as_str()), real_root);
         let should_write = match sync_mode {
             OutputAssetSyncMode::None => false,
-            OutputAssetSyncMode::MissingOnly => tokio_fs_ext::metadata(&path).await.is_err(),
+            OutputAssetSyncMode::MissingOnly => project.metadata(&path).await.is_err(),
         };
         if should_write {
             targets.push((path, *asset));
@@ -1548,9 +1546,9 @@ async fn sync_expected_output_assets(
     if !file_contents.is_empty() {
         for (path, bytes) in file_contents {
             if let Some(parent) = path.parent() {
-                tokio_fs_ext::create_dir_all(parent).await?;
+                project.create_dir_all(parent).await?;
             }
-            tokio_fs_ext::write(&path, &bytes).await?;
+            project.write(&path, &bytes).await?;
         }
         bump_fs_mutation_version();
     }

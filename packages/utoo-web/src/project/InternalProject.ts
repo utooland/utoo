@@ -72,7 +72,8 @@ class InternalEndpoint implements RemoteProjectEndpoint {
   async install(packageLock: string, options?: InstallOptions) {
     await this.wasmInit!;
     const concurrency = options?.maxConcurrentDownloads ?? undefined;
-    await ProjectInternal.install(packageLock, concurrency);
+    const omit = options?.omit ?? undefined;
+    await ProjectInternal.install(packageLock, concurrency, omit);
     return;
   }
 
