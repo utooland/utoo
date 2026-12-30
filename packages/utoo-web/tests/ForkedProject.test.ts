@@ -18,6 +18,23 @@ afterEach(() => {
   }
 });
 
+describe("ForkedProject.readdir", () => {
+  it("restores recursive dirents after the worker transfer", async () => {
+    const readdir = vi.fn(async () => [
+      { name: "nested", parentPath: "src", type: "directory" },
+      { name: "view.js", parentPath: "src/nested", type: "file" },
+    ]);
+    const forked = createForkedPair({ readdir });
+    const [directory, file] = await forked.readdir("src", { recursive: true });
+
+    expect(readdir).toHaveBeenCalledWith("src", { recursive: true });
+    expect(directory.isDirectory()).toBe(true);
+    expect(file.isFile()).toBe(true);
+    expect(file.name).toBe("view.js");
+    expect(file.parentPath).toBe("src/nested");
+  });
+});
+
 describe("ForkedProject", () => {
   it("forwards build options including persistent cache flags", async () => {
     const buildOutput: BuildOutput = { issues: [] };

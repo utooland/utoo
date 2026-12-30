@@ -201,17 +201,23 @@ class InternalEndpoint implements RemoteProjectEndpoint {
 
   async readdir(path: string, options?: { recursive?: boolean }) {
     await this.wasmInit!;
-    const dirEntries = options?.recursive
-      ? await Fs.readDir(path)
-      : // TODO: support recursive readDirAll
-        await Fs.readDir(path);
-    const rawDirents: RawDirent[] = dirEntries.map((e: any) => {
-      const dir = e.toJSON() as any;
-      return {
-        name: dir.name as string,
-        type: dir.type as DirEntryType,
-      };
-    });
+    const rawDirents: RawDirent[] = [];
+    const pending = [path];
+    while (pending.length) {
+      const parentPath = pending.pop()!;
+      for (const { name, type } of await Fs.readDir(parentPath)) {
+        const entry: RawDirent = { name, type };
+        if (options?.recursive) {
+          entry.parentPath = parentPath;
+          if (type === "directory") {
+            const separator =
+              !parentPath || parentPath.endsWith("/") ? "" : "/";
+            pending.push(parentPath + separator + name);
+          }
+        }
+        rawDirents.push(entry);
+      }
+    }
     // WARN: This is a hack, functions can not be structurally cloned
     return rawDirents as any;
   }

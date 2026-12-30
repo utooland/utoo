@@ -14,11 +14,11 @@ import {
   PackFile,
   ProjectEndpoint,
   ProjectOptions,
-  RawDirent,
   RawStats,
   RemoteProjectEndpoint,
   ServiceWorkerOptions,
   Stats,
+  toDirents,
 } from "../types";
 import { createWorkerFromDataUri } from "../workers/inline";
 import { checkCompatibility } from "./checkCompatibility";
@@ -730,10 +730,8 @@ export class Project implements ProjectEndpoint {
     path: string,
     options?: { recursive?: boolean },
   ): Promise<Dirent[]> {
-    const dirEntry = (await this.#call(() =>
-      this.remote.readdir(path, options),
-    )) as any as RawDirent[];
-    return dirEntry.map((e) => new Dirent(e));
+    const entries = await this.#call(() => this.remote.readdir(path, options));
+    return toDirents(entries);
   }
 
   public async mkdir(path: string, options?: { recursive?: boolean }) {

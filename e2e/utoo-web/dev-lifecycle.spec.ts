@@ -174,6 +174,40 @@ test.afterAll(async () => {
   }
 });
 
+test("recursive readdir preserves parent paths and dirent types", async ({
+  page,
+}) => {
+  const pageErrors = await bootMinimalProject(page, "/recursive-readdir");
+  const result = await page.evaluate(async () => {
+    const project = (window as any).project;
+    await project.mkdir("src/nested/deeper", { recursive: true });
+    await project.mkdir("src/empty", { recursive: true });
+    await project.writeFile("src/nested/view.js", "export default 1");
+    await project.writeFile("src/nested/deeper/view.js", "export default 2");
+    const direct = await project.readdir("src");
+    const recursive = await project.readdir("src", { recursive: true });
+    await project.dispose();
+    return {
+      direct: direct.map((entry: any) => entry.name).sort(),
+      paths: recursive
+        .map((entry: any) => {
+          const path = `${entry.parentPath}/${entry.name}`;
+          return entry.isDirectory() ? `${path}/` : path;
+        })
+        .sort(),
+    };
+  });
+  expect(result.direct).toEqual(["empty", "nested"]);
+  expect(result.paths).toEqual([
+    "src/empty/",
+    "src/nested/",
+    "src/nested/deeper/",
+    "src/nested/deeper/view.js",
+    "src/nested/view.js",
+  ]);
+  expect(pageErrors).toEqual([]);
+});
+
 const makeHeavyModule = (seed: number, count = 40) => {
   const lines = [`export const seed = ${seed};`];
   for (let i = 0; i < count; i += 1) {
