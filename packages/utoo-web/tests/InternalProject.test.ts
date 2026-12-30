@@ -5,6 +5,8 @@ import { DevTaskTracker } from "../src/project/devTaskTracker";
 import { serializeConfigForWasm } from "../src/project/serializeConfig";
 
 const installSpy = vi.hoisted(() => vi.fn(async () => {}));
+const disposeSpy = vi.hoisted(() => vi.fn(async () => {}));
+const registerWorkerSchedulerSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("../src/utoo", () => ({
   default: vi.fn(async () => {}),
@@ -12,12 +14,17 @@ vi.mock("../src/utoo", () => ({
   DirEntryType: {},
   Fs: {},
   initLogFilter: vi.fn(),
+  getWasmMemory: vi.fn(() => ({})),
+  getWasmModule: vi.fn(() => ({})),
+  registerWorkerScheduler: registerWorkerSchedulerSpy,
   Project: {
     install: installSpy,
+    dispose: disposeSpy,
   },
 }));
 
-import { internalEndpoint } from "../src/project/InternalProject";
+import { InternalEndpoint, internalEndpoint } from "../src/project/InternalProject";
+import * as loaderWorkerPool from "../src/webpackLoaders/loaderWorkerPool";
 
 describe("DevTaskTracker lifecycle", () => {
   it("frees a delayed HMR RootTask that resolves after stopSession() and preserves the newer session", () => {
@@ -232,6 +239,109 @@ describe("InternalEndpoint.install", () => {
     } finally {
       internalEndpoint.wasmInit = prevWasmInit;
     }
+  });
+});
+
+describe("InternalEndpoint.dispose and loaderWorkerPool lifecycle", () => {
+  it("disposes Rust project before terminating loader workers and stops dev session first", async () => {
+    const order: string[] = [];
+    const endpoint = new InternalEndpoint();
+    endpoint.wasmInit = Promise.resolve({} as never);
+    endpoint.loaderWorkerPoolInitialized = true;
+    endpoint.options = {
+      cwd: "/project",
+      threadWorkerUrl: "",
+    };
+
+    const devTasks = (endpoint as unknown as { devTasks: DevTaskTracker })
+      .devTasks;
+    const stopSessionSpy = vi
+      .spyOn(devTasks, "stopSession")
+      .mockImplementation(() => {
+        order.push("stopSession");
+        return true;
+      });
+    disposeSpy.mockImplementationOnce(async () => {
+      order.push("ProjectInternal.dispose");
+    });
+    const disposePoolSpy = vi
+      .spyOn(loaderWorkerPool, "disposeLoaderWorkerPool")
+      .mockImplementation(() => {
+        order.push("disposeLoaderWorkerPool");
+      });
+
+    try {
+      await endpoint.dispose();
+      expect(order).toEqual([
+        "stopSession",
+        "ProjectInternal.dispose",
+        "disposeLoaderWorkerPool",
+      ]);
+      expect(endpoint.loaderWorkerPoolInitialized).toBe(false);
+      expect(endpoint.options).toBeUndefined();
+    } finally {
+      stopSessionSpy.mockRestore();
+      disposePoolSpy.mockRestore();
+    }
+  });
+
+  it("still terminates loader workers in finally when ProjectInternal.dispose rejects", async () => {
+    const endpoint = new InternalEndpoint();
+    endpoint.wasmInit = Promise.resolve({} as never);
+    endpoint.loaderWorkerPoolInitialized = true;
+    disposeSpy.mockRejectedValueOnce(new Error("dispose boom"));
+    const disposePoolSpy = vi
+      .spyOn(loaderWorkerPool, "disposeLoaderWorkerPool")
+      .mockImplementation(() => {});
+
+    try {
+      await expect(endpoint.dispose()).rejects.toThrow("dispose boom");
+      expect(disposePoolSpy).toHaveBeenCalledTimes(1);
+      expect(endpoint.loaderWorkerPoolInitialized).toBe(false);
+      expect(endpoint.options).toBeUndefined();
+    } finally {
+      disposePoolSpy.mockRestore();
+    }
+  });
+
+  it("skips ProjectInternal.dispose when called before mount or after rejected wasmInit", async () => {
+    disposeSpy.mockClear();
+    const disposePoolSpy = vi
+      .spyOn(loaderWorkerPool, "disposeLoaderWorkerPool")
+      .mockImplementation(() => {});
+
+    try {
+      const unmounted = new InternalEndpoint();
+      await unmounted.dispose();
+      expect(disposeSpy).not.toHaveBeenCalled();
+      expect(disposePoolSpy).toHaveBeenCalledTimes(1);
+
+      const failedMount = new InternalEndpoint();
+      failedMount.wasmInit = Promise.reject(new Error("wasm failed"));
+      await failedMount.dispose();
+      expect(disposeSpy).not.toHaveBeenCalled();
+      expect(disposePoolSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      disposePoolSpy.mockRestore();
+    }
+  });
+
+  it("throws synchronously from the worker creator after disposeLoaderWorkerPool()", async () => {
+    registerWorkerSchedulerSpy.mockClear();
+    await loaderWorkerPool.runLoaderWorkerPool(
+      "/project",
+      "data:text/javascript,",
+    );
+    expect(registerWorkerSchedulerSpy).toHaveBeenCalledTimes(1);
+    const creator = registerWorkerSchedulerSpy.mock.calls[0][0] as (
+      creation: unknown,
+    ) => unknown;
+
+    loaderWorkerPool.disposeLoaderWorkerPool();
+
+    expect(() =>
+      creator({ options: { filename: "loader.js", cwd: "." } }),
+    ).toThrow(/Loader worker pool has been disposed/);
   });
 });
 
