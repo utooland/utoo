@@ -12,6 +12,7 @@ const utooWebDir = path.join(repoRoot, "packages/utoo-web");
 let server: http.Server | undefined;
 let serverUrl = "";
 let tempBundleDir = "";
+let missingThreadRequests = 0;
 
 async function bundleMinimalHarness(): Promise<string> {
   // Resolve webpack from @utoo/web's direct devDependencies so CI never relies on unlisted globals.
@@ -58,6 +59,7 @@ async function bundleMinimalHarness(): Promise<string> {
     "});",
     'await project.mkdir(".", { recursive: true });',
     "window.project = project;",
+    "window.threadWorkerUrl = threadWorkerUrl;",
     "window.createCompanionProject = (overrides) => new Project({",
     "  cwd, workerUrl, threadWorkerUrl, loaderWorkerUrl, logFilter,",
     '  wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
@@ -141,6 +143,9 @@ test.beforeAll(async () => {
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
     if (pathname.startsWith("/missing-asset/")) {
+      if (pathname === "/missing-asset/threadWorkerUrl") {
+        missingThreadRequests++;
+      }
       res.writeHead(404);
       res.end();
       return;
@@ -1045,6 +1050,13 @@ test("rejects missing Worker and WASM assets during mount and allows retry", asy
   page,
 }) => {
   await bootMinimalProject(page, "/startup");
+  missingThreadRequests = 0;
+  const script = await page.evaluate(async () =>
+    (await fetch((window as any).threadWorkerUrl)).text(),
+  );
+  await page.route("**/thread-worker.js", (route) =>
+    route.fulfill({ contentType: "application/javascript", body: script }),
+  );
   const result = await page.evaluate(async () => {
     const { project, createCompanionProject } = window as any;
     await project.dispose();
@@ -1061,16 +1073,29 @@ test("rejects missing Worker and WASM assets during mount and allows retry", asy
       await failed.dispose();
       await failed.dispose();
     }
-    const retry = createCompanionProject();
+    const retry = createCompanionProject({
+      threadWorkerUrl: new URL("/thread-worker.js", location.origin).href,
+    });
     await retry.mount();
     const manifest = await retry.readFile("package.json", "utf8");
+    await retry.writeFile("src/main.js", 'console.log("retry")');
+    const { issues } = await retry.build({
+      config: {
+        entry: [{ import: "./src/main.js", name: "main" }],
+        output: { path: "dist", filename: "[name].js" },
+      },
+    });
+    const output = await retry.readFile("dist/main.js", "utf8");
     await retry.dispose();
-    return { errors, manifest };
+    return { errors, manifest, issues, output };
   });
+  expect(missingThreadRequests).toBe(1);
   expect(result.errors).toEqual([
     expect.stringMatching(/Worker/i),
-    expect.stringMatching(/Worker|importScripts/i),
+    expect.stringMatching(/Thread Worker.*404/i),
     expect.stringMatching(/WASM|WebAssembly|404/i),
   ]);
   expect(JSON.parse(result.manifest).name).toBe("dev-lifecycle-minimal");
+  expect(result.issues).toEqual([]);
+  expect(result.output).toContain("retry");
 });

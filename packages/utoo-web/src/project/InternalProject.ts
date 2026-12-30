@@ -28,6 +28,7 @@ import { DevTaskTracker } from "./devTaskTracker";
 
 class InternalEndpoint implements RemoteProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
+  private threadWorker?: Promise<string>;
   options?: Omit<ProjectOptions, "workerUrl" | "serviceWorker">;
   loaderWorkerPoolInitialized = false;
 
@@ -48,7 +49,10 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     initLogFilter(filter);
 
     const absoluteCwd = cwd.startsWith("/") ? cwd : "/" + cwd;
-    await ProjectInternal.init(threadWorkerUrl || "");
+    if (threadWorkerUrl) {
+      this.threadWorker ??= prepareThreadWorker(threadWorkerUrl);
+    }
+    await ProjectInternal.init((await this.threadWorker) ?? "");
     ProjectInternal.setCwd(absoluteCwd);
     return;
   }
@@ -311,6 +315,25 @@ class InternalEndpoint implements RemoteProjectEndpoint {
   ) {
     ProjectInternal.updateInfoSubscribe(aggregationMs, callback);
   }
+}
+
+// wasm_thread calls importScripts from every pool thread. Check a same-origin
+// script once before starting the pool so a missing file cannot leave other
+// requests in flight when the first failed thread tears the runtime down.
+async function prepareThreadWorker(url: string) {
+  if (!/^https?:/i.test(url) || new URL(url).origin !== self.origin) {
+    return url;
+  }
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(
+      `Thread Worker failed to load (HTTP ${response.status}): ${url}`,
+    );
+  }
+  // Populate the HTTP cache, retaining the original script URL for CSP, MIME
+  // checks and imports. Inline and cross-origin scripts keep their native path.
+  await response.arrayBuffer();
+  return url;
 }
 
 const internalEndpoint = new InternalEndpoint();
