@@ -420,7 +420,14 @@ export class Project implements ProjectEndpoint {
     if (this.serviceWorkerOptions) {
       const { url, scope, targetDirToCwd } = this.serviceWorkerOptions;
       // Should add "Service-Worker-Allowed": "/" in page root response headers,
-      return await installServiceWorker(url, scope, targetDirToCwd);
+      return await this.#raceDisposal(
+        installServiceWorker(
+          url,
+          scope,
+          targetDirToCwd,
+          this.#disposeController.signal,
+        ),
+      );
     }
   }
 
