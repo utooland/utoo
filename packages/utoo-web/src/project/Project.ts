@@ -14,11 +14,11 @@ import {
   PackFile,
   ProjectEndpoint,
   ProjectOptions,
-  RawDirent,
   RawStats,
   RemoteProjectEndpoint,
   ServiceWorkerOptions,
   Stats,
+  toDirents,
 } from "../types";
 import { createWorkerFromDataUri } from "../workers/inline";
 import { checkCompatibility } from "./checkCompatibility";
@@ -239,6 +239,8 @@ async function waitForRustDisposal(disposal: Promise<void>): Promise<void> {
 export class Project implements ProjectEndpoint {
   #mount: Promise<void>;
 
+  #mounted = false;
+
   #disposed = false;
 
   readonly #disposeController = new AbortController();
@@ -296,31 +298,50 @@ export class Project implements ProjectEndpoint {
       ProjectWorker = workerUrl.startsWith("data:")
         ? createWorkerFromDataUri(workerUrl)
         : new Worker(workerUrl);
-      ProjectWorker.addEventListener("error", () => {
-        for (const project of ActiveProjects) {
-          void project.#invalidatePersistentCaches();
-        }
-      });
+      ProjectWorker.addEventListener(
+        "error",
+        (event) => {
+          if (event.currentTarget !== ProjectWorker) {
+            return;
+          }
+          // Includes uncaught importScripts errors from nested Tokio workers.
+          // Comlink cannot reject a pending RPC if the worker never starts.
+          const detail =
+            event.message ||
+            (workerUrl.startsWith("data:") ? "inline script" : workerUrl);
+          const failure = new Error(`Project Worker failed: ${detail}`);
+          for (const project of ActiveProjects) {
+            project.#disposeController.abort(failure);
+            void project.#invalidatePersistentCaches();
+          }
+        },
+        { once: true },
+      );
     }
     listenForWorkerConnections(Boolean(this.serviceWorkerOptions));
     ActiveProjects.add(this);
 
     ProjectWorker.postMessage(WorkerMessageType.InitConnection, [port2]);
 
-    this.#mount ??= this.remote.mount({
-      cwd,
-      wasmUrl,
-      threadWorkerUrl,
-      loaderWorkerUrl: this.options.loaderWorkerUrl,
-      loadersImportMap,
-      logFilter,
-    });
+    this.#mount = this.remote
+      .mount({
+        cwd,
+        wasmUrl,
+        threadWorkerUrl,
+        loaderWorkerUrl: this.options.loaderWorkerUrl,
+        loadersImportMap,
+        logFilter,
+      })
+      .then(
+        () => {
+          this.#mounted = true;
+        },
+        (error) => this.#disposeController.abort(error),
+      );
   }
 
   #throwIfDisposed() {
-    if (this.#disposed) {
-      throw createAbortError();
-    }
+    this.#disposeController.signal.throwIfAborted();
   }
 
   async #raceDisposal<T>(promise: Promise<T>): Promise<T> {
@@ -328,7 +349,7 @@ export class Project implements ProjectEndpoint {
 
     const { signal } = this.#disposeController;
     return await new Promise<T>((resolve, reject) => {
-      const onDispose = () => reject(createAbortError());
+      const onDispose = () => reject(signal.reason);
       signal.addEventListener("abort", onDispose, { once: true });
 
       promise.then(
@@ -356,7 +377,7 @@ export class Project implements ProjectEndpoint {
     }
 
     this.#disposed = true;
-    this.#disposeController.abort();
+    this.#disposeController.abort(createAbortError());
     this.#activeDevSession?.markClosedLocally();
     this.#activeDevSession = undefined;
     this.hmrServer?.close();
@@ -397,12 +418,20 @@ export class Project implements ProjectEndpoint {
     // @utoo/web currently has one shared Worker/WASM runtime. Disposing it
     // invalidates every proxy connected to that runtime, not just this proxy.
     const projects = Array.from(ActiveProjects);
+    // Before mount succeeds there may be no WASM exports to call. Terminating
+    // the worker also cancels a pending initialization or a failed script load.
+    const ready = projects.some(
+      (project) =>
+        project.#mounted && !project.#disposeController.signal.aborted,
+    );
     for (const project of projects) {
       project.#beginDisposal();
     }
 
     try {
-      await waitForRustDisposal(this.remote.dispose());
+      if (ready) {
+        await waitForRustDisposal(this.remote.dispose());
+      }
     } finally {
       for (const project of projects) {
         project.#releaseConnection();
@@ -467,6 +496,11 @@ export class Project implements ProjectEndpoint {
   }
 
   async #invalidatePersistentCaches() {
+    // A queued build may already have registered a cache, but a worker that
+    // failed to load cannot have touched it.
+    if (!this.#mounted) {
+      return;
+    }
     const dirs = new Set(this.#activePersistentCacheDirs);
     if (this.#configlessPersistentForce || this.#configlessPersistentProbe) {
       const diskConfig = await readDiskPackConfigOpfs(this.cwd);
@@ -737,10 +771,8 @@ export class Project implements ProjectEndpoint {
     path: string,
     options?: { recursive?: boolean },
   ): Promise<Dirent[]> {
-    const dirEntry = (await this.#call(() =>
-      this.remote.readdir(path, options),
-    )) as any as RawDirent[];
-    return dirEntry.map((e) => new Dirent(e));
+    const entries = await this.#call(() => this.remote.readdir(path, options));
+    return toDirents(entries);
   }
 
   public async mkdir(path: string, options?: { recursive?: boolean }) {

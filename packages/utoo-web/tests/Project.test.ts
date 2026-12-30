@@ -266,6 +266,51 @@ afterEach(async () => {
 });
 
 describe("Project.dispose", () => {
+  it("cancels a pending mount without calling uninitialized WASM", async () => {
+    const dispose = vi.fn(async () => {});
+    MockWorker.dispose = dispose;
+    project = createProject();
+    const mounting = project.mount();
+    const closing = project.dispose();
+    await expect(mounting).rejects.toMatchObject({ name: "AbortError" });
+    await closing;
+    await project.dispose();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(MockWorker.instances[0].terminateCalls).toBe(1);
+  });
+
+  it("rejects a queued build without invalidating an untouched cache", async () => {
+    const opfs = createMockOpfs({});
+    opfs.install();
+    const getDirectory = vi.spyOn(navigator.storage, "getDirectory");
+    project = createProject();
+    const build = project.build({ persistentCaching: true });
+    MockWorker.instances[0].dispatchEvent(new Event("error"));
+    await expect(build).rejects.toThrow(/Worker.*worker\.js/);
+    expect(getDirectory).not.toHaveBeenCalled();
+    expect(MockWorker.buildCalls).toHaveLength(0);
+  });
+
+  it("rejects pending and subsequent calls on worker failure, then remounts", async () => {
+    project = createProject();
+    await project.mount();
+    const worker = MockWorker.instances[0];
+    const build = project.build();
+    await vi.waitFor(() => expect(MockWorker.buildCalls).toHaveLength(1));
+    const event = Object.assign(new Event("error"), {
+      message: "importScripts failed",
+    });
+    worker.dispatchEvent(event);
+    await expect(build).rejects.toThrow(/Worker.*importScripts failed/);
+    await expect(project.mount()).rejects.toThrow(/importScripts failed/);
+    await project.dispose();
+    expect(worker.terminateCalls).toBe(1);
+
+    project = createProject();
+    await project.mount();
+    await expect(project.deps()).resolves.toBe("{}");
+  });
+
   it("aborts active install and build calls", async () => {
     project = createProject();
     await project.mount();
