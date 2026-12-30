@@ -2,17 +2,40 @@ import { SWMessageType } from "../message";
 
 const HEARTBEAT_INTERVAL = 10000;
 
+let activeHeartbeatWorker: ServiceWorker | null = null;
+let lastHeartbeat = 0;
+let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+let attachedContainer: ServiceWorkerContainer | null = null;
+
+function onServiceWorkerMessage(event: MessageEvent) {
+  if (event.data && event.data[SWMessageType.HeartbeatPong] === true) {
+    lastHeartbeat = Date.now();
+  }
+}
+
 function startHeartbeat(sw: ServiceWorker) {
-  let lastHeartbeat = Date.now();
+  activeHeartbeatWorker = sw;
+  lastHeartbeat = Date.now();
 
-  navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data && event.data[SWMessageType.HeartbeatPong] === true) {
-      lastHeartbeat = Date.now();
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.serviceWorker &&
+    attachedContainer !== navigator.serviceWorker
+  ) {
+    attachedContainer?.removeEventListener("message", onServiceWorkerMessage);
+    navigator.serviceWorker.addEventListener("message", onServiceWorkerMessage);
+    attachedContainer = navigator.serviceWorker;
+  }
+
+  if (heartbeatTimer !== undefined) {
+    return;
+  }
+
+  heartbeatTimer = setInterval(() => {
+    if (!activeHeartbeatWorker) {
+      return;
     }
-  });
-
-  setInterval(() => {
-    sw.postMessage({
+    activeHeartbeatWorker.postMessage({
       [SWMessageType.HeartbeatPing]: true,
     });
 
@@ -20,6 +43,18 @@ function startHeartbeat(sw: ServiceWorker) {
       console.error("Service Worker Heartbeat Timeout");
     }
   }, HEARTBEAT_INTERVAL);
+}
+
+export function stopServiceWorkerHeartbeat() {
+  if (heartbeatTimer !== undefined) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = undefined;
+  }
+  if (attachedContainer) {
+    attachedContainer.removeEventListener("message", onServiceWorkerMessage);
+    attachedContainer = null;
+  }
+  activeHeartbeatWorker = null;
 }
 
 export async function installServiceWorker(
