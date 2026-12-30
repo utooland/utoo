@@ -1,4 +1,4 @@
-import { getAnsiPalette } from "./ansi";
+import picocolors from "picocolors";
 import {
   decodeMagicIdentifier,
   MAGIC_IDENTIFIER_REGEX,
@@ -30,7 +30,8 @@ export function renderStyledStringToErrorAnsi(
   string: StyledString,
   forceColor?: boolean,
 ): string {
-  const { bold, green, magenta, red } = getAnsiPalette(forceColor);
+  const { bold, green, magenta, red } =
+    forceColor === undefined ? picocolors : picocolors.createColors(forceColor);
 
   function decodeMagicIdentifiers(str: string): string {
     return str.replaceAll(MAGIC_IDENTIFIER_REGEX, (ident) => {

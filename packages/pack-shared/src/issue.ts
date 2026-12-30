@@ -1,4 +1,4 @@
-import { formatCodeFrame } from "./ansi";
+import { codeFrameColumns } from "@babel/code-frame";
 import {
   renderStyledStringToErrorAnsi,
   type StyledString,
@@ -73,7 +73,7 @@ export function formatIssue(issue: Issue, forceColor = true) {
     const { start, end } = source.range;
 
     message +=
-      formatCodeFrame(
+      codeFrameColumns(
         source.source.content,
         {
           start: {
