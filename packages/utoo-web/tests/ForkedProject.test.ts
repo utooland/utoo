@@ -113,4 +113,80 @@ describe("ForkedProject", () => {
       undefined,
     ]);
   });
+
+  it("returns a DevSession that wires HMR version subscriptions and stopDev", async () => {
+    const dev = vi.fn(async () => ({ sessionId: 19 }));
+    const stopDev = vi.fn(async () => {});
+    const hmrSubscribe = vi.fn(
+      async (
+        _identifier: string,
+        callback: (update: unknown) => void,
+        _expectedVersion?: string,
+      ) => {
+        await callback({
+          type: "partial",
+          resource: { path: "app.js" },
+          instruction: { type: "ChunkListUpdate" },
+          issues: [],
+        });
+        return 301;
+      },
+    );
+    const hmrUnsubscribe = vi.fn(async () => true);
+
+    const forked = createForkedPair({
+      dev,
+      stopDev,
+      hmrSubscribe,
+      hmrUnsubscribe,
+    });
+
+    const session = await forked.dev();
+    expect(session.closed).toBe(false);
+
+    let clientPort!: MessagePort;
+    const received: any[] = [];
+    const iframe = {
+      isConnected: true,
+      contentWindow: {
+        postMessage: (
+          _msg: unknown,
+          _origin: string,
+          transfer?: Transferable[],
+        ) => {
+          clientPort = transfer![0] as MessagePort;
+          portsToClose.push(clientPort);
+          clientPort.onmessage = (e) => {
+            received.push(JSON.parse(String(e.data)));
+          };
+        },
+      },
+    } as unknown as HTMLIFrameElement;
+
+    const client = session.connectHmrIframe(iframe)!;
+    clientPort.postMessage(
+      JSON.stringify({
+        type: "turbopack-subscribe",
+        path: "app.js",
+        version: "ver-0",
+      }),
+    );
+
+    await client.ready;
+    await vi.waitFor(() => {
+      expect(hmrSubscribe).toHaveBeenCalledTimes(1);
+      expect(
+        received.some((m) => m.action === "turbopack-message"),
+      ).toBe(true);
+    });
+    expect(hmrSubscribe.mock.calls[0]?.[0]).toBe("app.js");
+    expect(hmrSubscribe.mock.calls[0]?.[2]).toBe("ver-0");
+
+    await session.close();
+    expect(session.closed).toBe(true);
+    expect(stopDev).toHaveBeenCalledWith(19);
+    await vi.waitFor(() => {
+      expect(hmrUnsubscribe).toHaveBeenCalledWith(301);
+    });
+  });
 });

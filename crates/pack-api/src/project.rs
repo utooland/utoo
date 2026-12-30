@@ -897,8 +897,8 @@ fn dev_asset_options(server: &DevServer) -> DevAssetOptions {
     let lazy_dynamic_imports = server.lazy_dynamic_imports.unwrap_or_default();
     DevAssetOptions {
         lazy_dynamic_imports,
-        remember_chunk_lists: server.dynamic_hmr_enabled()
-            && lazy_dynamic_imports
+        remember_chunk_lists: server.hot.unwrap_or_default()
+            && server.dynamic_hmr_chunk_lists.unwrap_or(true)
             && server.share_async_chunks_enabled(),
     }
 }
@@ -2191,7 +2191,7 @@ mod tests {
     use turbo_unix_path::unix_to_sys;
 
     #[test]
-    fn only_keep_chunk_list_history_for_shared_lazy_hmr() {
+    fn keep_chunk_list_history_for_active_hmr_unless_disabled() {
         let mut server = DevServer {
             hot: Some(true),
             lazy_dynamic_imports: Some(true),
@@ -2209,12 +2209,14 @@ mod tests {
         assert!(dev_asset_options(&server).remember_chunk_lists);
         server.dynamic_hmr_chunk_lists = Some(false);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
-        server.dynamic_hmr_chunk_lists = Some(true);
+        server.dynamic_hmr_chunk_lists = None;
         server.hot = Some(false);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
         server.hot = Some(true);
         server.lazy_dynamic_imports = Some(false);
         assert!(!dev_asset_options(&server).lazy_dynamic_imports);
+        assert!(dev_asset_options(&server).remember_chunk_lists);
+        server.dynamic_hmr_chunk_lists = Some(false);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
     }
 
