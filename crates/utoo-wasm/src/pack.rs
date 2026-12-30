@@ -1497,10 +1497,11 @@ async fn collect_expected_output_assets_operation(
 enum OutputAssetSyncMode {
     None,
     MissingOnly,
+    Verify,
 }
 
-// Restores OPFS output files deleted by `output.clean: true` when reusing a cached build slot
-// whose `EffectStateStorage` write-dedup skips unchanged assets.
+// EffectStateStorage remembers what we emitted, not what another OPFS writer
+// may have removed or replaced since then. Only reconcile compiler-owned files.
 async fn sync_expected_output_assets(
     pack_project: &PackProject,
     expected_assets: &[(RcStr, ResolvedVc<Box<dyn OutputAsset>>)],
@@ -1511,6 +1512,7 @@ async fn sync_expected_output_assets(
     for (path_str, asset) in expected_assets {
         let path = virtual_to_real_with_root(Path::new(path_str.as_str()), real_root);
         let should_write = match sync_mode {
+            OutputAssetSyncMode::Verify => true,
             OutputAssetSyncMode::None => false,
             OutputAssetSyncMode::MissingOnly => tokio_fs_ext::metadata(&path).await.is_err(),
         };
@@ -1524,7 +1526,7 @@ async fn sync_expected_output_assets(
     }
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
-    let file_contents: Vec<(PathBuf, Vec<u8>)> = runtime()
+    let file_contents = runtime()
         .spawn(async move {
             turbo_tasks
                 .run(async move {
@@ -1534,7 +1536,7 @@ async fn sync_expected_output_assets(
                             continue;
                         };
                         if let FileContent::Content(file) = &*file_content.await? {
-                            contents.push((path, file.content().to_bytes().into_owned()));
+                            contents.push((path, file.content().clone()));
                         }
                     }
                     Ok::<_, anyhow::Error>(contents)
@@ -1544,13 +1546,30 @@ async fn sync_expected_output_assets(
         .await??;
 
     if !file_contents.is_empty() {
-        for (path, bytes) in file_contents {
+        let output_fs = crate::pm::OPFS_PROJECT
+            .read()
+            .clone()
+            .context("OpfsProject not initialised")?;
+        let mut wrote = false;
+        for (path, content) in file_contents {
+            let bytes = content.to_bytes();
+            if sync_mode == OutputAssetSyncMode::Verify {
+                match output_fs.read(&path).await {
+                    Ok(current) if current.as_ref() == bytes.as_ref() => continue,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            wrote = true;
             if let Some(parent) = path.parent() {
                 tokio_fs_ext::create_dir_all(parent).await?;
             }
             tokio_fs_ext::write(&path, &bytes).await?;
         }
-        bump_fs_mutation_version();
+        if wrote {
+            bump_fs_mutation_version();
+        }
     }
 
     Ok(())
@@ -1836,7 +1855,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                     if effective.output_clean {
                         OutputAssetSyncMode::MissingOnly
                     } else {
-                        OutputAssetSyncMode::None
+                        OutputAssetSyncMode::Verify
                     },
                 )
             }

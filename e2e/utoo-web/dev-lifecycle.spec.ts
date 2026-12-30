@@ -325,6 +325,49 @@ const bootMinimalProject = async (
   return pageErrors;
 };
 
+test("rebuild repairs missing and modified assets without removing user files", async ({
+  page,
+}) => {
+  const errors = await bootMinimalProject(page, "/output-repair");
+  const result = await page.evaluate(async () => {
+    const project = (window as any).project;
+    await project.writeFile("src/main.js", 'console.log("required-asset")');
+    const config = {
+      entry: [{ import: "./src/main.js", name: "main" }],
+      output: { path: "dist", filename: "[name].js", clean: false },
+    };
+    const build = async () => {
+      const { issues } = await project.build({ config });
+      const files: Record<string, string> = {};
+      for (const { name } of await project.readdir("dist")) {
+        if (name.endsWith(".js")) {
+          files[name] = await project.readFile(`dist/${name}`, "utf8");
+        }
+      }
+      return { issues, files };
+    };
+    const first = await build();
+    await project.writeFile("dist/notes.txt", "keep me");
+    await project.writeFile("dist/main.js", "x".repeat(first.files["main.js"].length));
+    const overwritten = await build();
+    await project.rm("dist/main.js");
+    const missing = await build();
+    const notes = await project.readFile("dist/notes.txt", "utf8");
+    await project.rm("dist", { recursive: true });
+    const removed = await build();
+    await project.dispose();
+    return { first, overwritten, missing, notes, removed };
+  });
+  expect(result.first.issues).toEqual([]);
+  expect(result.first.files["main.js"].length).toBeGreaterThan(0);
+  expect(Object.values(result.first.files).join("")).toContain("required-asset");
+  expect(result.overwritten).toEqual(result.first);
+  expect(result.missing).toEqual(result.first);
+  expect(result.removed).toEqual(result.first);
+  expect(result.notes).toBe("keep me");
+  expect(errors).toEqual([]);
+});
+
 test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
   test("disconnects FileSystemObserver on DevSession.close() and emits per-edit aggregated updateInfoSubscribe events across dev() restarts", async ({
     page,
