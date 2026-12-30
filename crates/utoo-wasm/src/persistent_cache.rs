@@ -199,6 +199,10 @@ pub(crate) struct PersistentCacheOpenStats {
 pub(crate) struct PersistentCacheSaveStats {
     pub(crate) save_status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) generation: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) snapshot_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) compress_ms: Option<f64>,
@@ -208,12 +212,56 @@ pub(crate) struct PersistentCacheSaveStats {
     pub(crate) saved_raw_bytes: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) saved_compressed_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) attempted_raw_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) attempted_compressed_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) budget_limit_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) save_reason: Option<String>,
 }
 
 impl PersistentCacheSaveStats {
     pub(crate) fn status_only(status: impl Into<String>) -> Self {
         Self {
             save_status: status.into(),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn failed(reason: impl Into<String>) -> Self {
+        Self {
+            save_status: "failed".into(),
+            save_reason: Some(reason.into()),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn invalidated(reason: impl Into<String>) -> Self {
+        Self {
+            save_status: "invalidated".into(),
+            save_reason: Some(reason.into()),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn budget_exceeded(
+        attempted_raw_bytes: Option<usize>,
+        attempted_compressed_bytes: Option<usize>,
+        budget_limit_bytes: usize,
+        save_reason: String,
+        snapshot_ms: Option<f64>,
+        compress_ms: Option<f64>,
+    ) -> Self {
+        Self {
+            save_status: "budget-exceeded".into(),
+            snapshot_ms,
+            compress_ms,
+            attempted_raw_bytes,
+            attempted_compressed_bytes,
+            budget_limit_bytes: Some(budget_limit_bytes),
+            save_reason: Some(save_reason),
             ..Default::default()
         }
     }
@@ -253,6 +301,14 @@ pub(crate) struct PersistentCacheStats {
     pub(crate) saved_raw_bytes: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) saved_compressed_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) attempted_raw_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) attempted_compressed_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) budget_limit_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) save_reason: Option<String>,
 }
 
 impl PersistentCacheStats {
@@ -279,7 +335,77 @@ impl PersistentCacheStats {
             write_ms: save.and_then(|s| s.write_ms),
             saved_raw_bytes: save.and_then(|s| s.saved_raw_bytes),
             saved_compressed_bytes: save.and_then(|s| s.saved_compressed_bytes),
+            attempted_raw_bytes: save.and_then(|s| s.attempted_raw_bytes),
+            attempted_compressed_bytes: save.and_then(|s| s.attempted_compressed_bytes),
+            budget_limit_bytes: save.and_then(|s| s.budget_limit_bytes),
+            save_reason: save.and_then(|s| s.save_reason.clone()),
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct BudgetCircuitRecord {
+    limits: PersistentCacheLimits,
+    attempted_raw_bytes: Option<usize>,
+    attempted_compressed_bytes: Option<usize>,
+    budget_limit_bytes: usize,
+    save_reason: String,
+}
+
+impl BudgetCircuitRecord {
+    fn raw_limit_exceeded(limits: PersistentCacheLimits, raw_bytes: usize) -> Self {
+        let limit_bytes = limits.max_raw_bytes;
+        Self {
+            limits,
+            attempted_raw_bytes: Some(raw_bytes),
+            attempted_compressed_bytes: None,
+            budget_limit_bytes: limit_bytes,
+            save_reason: CacheEncodeError::RawLimitExceeded {
+                raw_bytes,
+                limit_bytes,
+            }
+            .to_string(),
+        }
+    }
+
+    fn from_encode_error(limits: PersistentCacheLimits, err: &CacheEncodeError) -> Option<Self> {
+        match err {
+            CacheEncodeError::RawLimitExceeded { raw_bytes, .. } => {
+                Some(Self::raw_limit_exceeded(limits, *raw_bytes))
+            }
+            CacheEncodeError::CompressedLimitExceeded {
+                raw_bytes,
+                compressed_bytes,
+                limit_bytes,
+            } => Some(Self {
+                limits,
+                attempted_raw_bytes: Some(*raw_bytes),
+                attempted_compressed_bytes: Some(*compressed_bytes),
+                budget_limit_bytes: *limit_bytes,
+                save_reason: err.to_string(),
+            }),
+            CacheEncodeError::Other(_) => None,
+        }
+    }
+
+    fn matches(&self, limits: PersistentCacheLimits) -> bool {
+        limits.max_raw_bytes <= self.limits.max_raw_bytes
+            && limits.max_compressed_bytes <= self.limits.max_compressed_bytes
+    }
+
+    fn to_save_stats(
+        &self,
+        snapshot_ms: Option<f64>,
+        compress_ms: Option<f64>,
+    ) -> PersistentCacheSaveStats {
+        PersistentCacheSaveStats::budget_exceeded(
+            self.attempted_raw_bytes,
+            self.attempted_compressed_bytes,
+            self.budget_limit_bytes,
+            self.save_reason.clone(),
+            snapshot_ms,
+            compress_ms,
+        )
     }
 }
 
@@ -318,9 +444,9 @@ pub(crate) struct PersistentCacheStore {
     /// Tracks the last committed `(slot, generation, epoch)`.
     active_slot: Mutex<Option<(CacheSlot, u64, u64)>>,
     io_circuit_open: AtomicBool,
-    /// Last limits that tripped the budget circuit breaker; retrying with strictly higher
+    /// Last budget violation that tripped the circuit breaker; retrying with strictly higher
     /// raw/compressed limits is allowed, while equal or tighter limits skip persistence.
-    budget_circuit_limits: Mutex<Option<PersistentCacheLimits>>,
+    budget_circuit_limits: Mutex<Option<BudgetCircuitRecord>>,
 }
 
 impl PersistentCacheStore {
@@ -895,7 +1021,7 @@ impl PersistentCacheStore {
 
         if let Err(err) = write_res {
             self.remove_file_quietly(&next_slot_path).await;
-            self.io_circuit_open.store(true, Ordering::Relaxed);
+            self.io_circuit_open.store(true, Ordering::Release);
             tracing::warn!(
                 "[persistent-cache] circuit opened after write failure (previous slot preserved): \
                  {err:?}"
@@ -917,11 +1043,30 @@ impl PersistentCacheStore {
         Ok(Some(write_ms))
     }
 
+    pub(crate) fn budget_circuit_save_stats(
+        &self,
+        limits: PersistentCacheLimits,
+    ) -> Option<PersistentCacheSaveStats> {
+        self.budget_circuit_limits
+            .lock()
+            .as_ref()
+            .filter(|rec| rec.matches(limits))
+            .map(|rec| rec.to_save_stats(None, None))
+    }
+
+    pub(crate) fn open_circuit_save_stats(
+        &self,
+        limits: PersistentCacheLimits,
+    ) -> Option<PersistentCacheSaveStats> {
+        if self.io_circuit_open.load(Ordering::Acquire) {
+            return Some(PersistentCacheSaveStats::status_only("io-circuit-open"));
+        }
+        self.budget_circuit_save_stats(limits)
+    }
+
+    #[cfg(test)]
     fn is_budget_circuit_open(&self, limits: PersistentCacheLimits) -> bool {
-        self.budget_circuit_limits.lock().is_some_and(|prev| {
-            limits.max_raw_bytes <= prev.max_raw_bytes
-                && limits.max_compressed_bytes <= prev.max_compressed_bytes
-        })
+        self.budget_circuit_save_stats(limits).is_some()
     }
 
     #[cfg(test)]
@@ -931,15 +1076,29 @@ impl PersistentCacheStore {
         expected_epoch: u64,
         limits: PersistentCacheLimits,
     ) -> Result<bool> {
+        Ok(self
+            .save_raw_with_stats_for_test(raw, expected_epoch, limits)
+            .await?
+            .save_status
+            == "written")
+    }
+
+    #[cfg(test)]
+    async fn save_raw_with_stats_for_test(
+        &self,
+        raw: &[u8],
+        expected_epoch: u64,
+        limits: PersistentCacheLimits,
+    ) -> Result<PersistentCacheSaveStats> {
         let guard = self.save_lock.lock().await;
         if expected_epoch < self.min_valid_epoch.load(Ordering::Acquire) {
-            return Ok(false);
+            return Ok(PersistentCacheSaveStats::status_only("skipped"));
         }
         if self.read_invalidation_marker().await.is_some() {
-            return Ok(false);
+            return Ok(PersistentCacheSaveStats::status_only("invalidated"));
         }
-        if self.io_circuit_open.load(Ordering::Relaxed) || self.is_budget_circuit_open(limits) {
-            return Ok(false);
+        if let Some(stats) = self.open_circuit_save_stats(limits) {
+            return Ok(stats);
         }
         let prev_committed = *self.active_slot.lock();
         let next_slot = prev_committed.map_or(CacheSlot::A, |(slot, _, _)| slot.other());
@@ -948,15 +1107,19 @@ impl PersistentCacheStore {
             match encode_wasm_cache_blob(raw, self.fingerprint, next_generation, limits) {
                 Ok(pair) => pair,
                 Err(err) => {
-                    *self.budget_circuit_limits.lock() = Some(limits);
-                    tracing::warn!(
+                    if let Some(record) = BudgetCircuitRecord::from_encode_error(limits, &err) {
+                        let stats = record.to_save_stats(None, None);
+                        *self.budget_circuit_limits.lock() = Some(record);
+                        tracing::warn!(
                         "[persistent-cache] circuit opened (budget exceeded); skipping persist: \
-                         {err}"
+                             {err}"
                     );
-                    return Ok(false);
+                        return Ok(stats);
+                    }
+                    return Err(anyhow::anyhow!(err));
                 }
             };
-        Ok(self
+        let Some(write_ms) = self
             .commit_prepared_blob(
                 &guard,
                 expected_epoch,
@@ -967,7 +1130,18 @@ impl PersistentCacheStore {
                 checksum,
             )
             .await?
-            .is_some())
+        else {
+            return Ok(PersistentCacheSaveStats::status_only("skipped"));
+        };
+        Ok(PersistentCacheSaveStats {
+            save_status: "written".to_string(),
+            slot: Some(next_slot.as_str().to_string()),
+            generation: Some(next_generation),
+            write_ms: Some(write_ms),
+            saved_raw_bytes: Some(raw.len()),
+            saved_compressed_bytes: Some(blob.len()),
+            ..Default::default()
+        })
     }
 
     #[cfg(all(target_family = "wasm", target_os = "unknown", feature = "utoopack"))]
@@ -988,24 +1162,22 @@ impl PersistentCacheStore {
 
         if let Some(reason) = turbo_tasks.backend().wasm_invalidation_reason() {
             self.persist_invalidation(&reason).await;
-            return Ok(PersistentCacheSaveStats::status_only("invalidated"));
+            return Ok(PersistentCacheSaveStats::invalidated(reason));
         }
 
         if self.read_invalidation_marker().await.is_some() {
             tracing::warn!(
                 "[persistent-cache] invalidation marker present; skipping snapshot write"
             );
-            return Ok(PersistentCacheSaveStats::status_only("invalidated"));
+            return Ok(PersistentCacheSaveStats::invalidated("invalidation-marker"));
         }
 
-        if self.io_circuit_open.load(Ordering::Relaxed) {
-            tracing::debug!("[persistent-cache] io circuit open; skipping snapshot write");
-            return Ok(PersistentCacheSaveStats::status_only("io-circuit-open"));
-        }
-
-        if self.is_budget_circuit_open(limits) {
-            tracing::debug!("[persistent-cache] budget circuit open; skipping snapshot write");
-            return Ok(PersistentCacheSaveStats::status_only("budget-exceeded"));
+        if let Some(stats) = self.open_circuit_save_stats(limits) {
+            tracing::debug!(
+                "[persistent-cache] circuit open ({}); skipping snapshot write",
+                stats.save_status
+            );
+            return Ok(stats);
         }
 
         let prev_committed = *self.active_slot.lock();
@@ -1025,7 +1197,9 @@ impl PersistentCacheStore {
                 snapshot_ms: f64,
             },
             BudgetExceeded {
-                reason: String,
+                record: BudgetCircuitRecord,
+                snapshot_ms: f64,
+                compress_ms: Option<f64>,
             },
             Written {
                 had_new_data: bool,
@@ -1059,11 +1233,11 @@ impl PersistentCacheStore {
             };
             let raw_len = raw.len();
             if raw_len > limits.max_raw_bytes {
+                let record = BudgetCircuitRecord::raw_limit_exceeded(limits, raw_len);
                 return Ok::<_, anyhow::Error>(PersistOutcome::BudgetExceeded {
-                    reason: format!(
-                        "snapshot raw size ({raw_len} bytes) exceeds limit ({} bytes)",
-                        limits.max_raw_bytes
-                    ),
+                    record,
+                    snapshot_ms,
+                    compress_ms: None,
                 });
             }
             let comp_start = Instant::now();
@@ -1071,9 +1245,15 @@ impl PersistentCacheStore {
                 match encode_wasm_cache_blob(&raw, fingerprint, next_generation, limits) {
                     Ok(pair) => pair,
                     Err(err) => {
-                        return Ok::<_, anyhow::Error>(PersistOutcome::BudgetExceeded {
-                            reason: err.to_string(),
-                        });
+                        let compress_ms = comp_start.elapsed().as_secs_f64() * 1000.0;
+                        if let Some(record) = BudgetCircuitRecord::from_encode_error(limits, &err) {
+                            return Ok::<_, anyhow::Error>(PersistOutcome::BudgetExceeded {
+                                record,
+                                snapshot_ms,
+                                compress_ms: Some(compress_ms),
+                            });
+                        }
+                        return Err(anyhow::anyhow!(err));
                     }
                 };
             let compress_ms = comp_start.elapsed().as_secs_f64() * 1000.0;
@@ -1092,7 +1272,7 @@ impl PersistentCacheStore {
             PersistOutcome::None => Ok(PersistentCacheSaveStats::status_only("skipped")),
             PersistOutcome::Invalidated { reason } => {
                 self.persist_invalidation(&reason).await;
-                Ok(PersistentCacheSaveStats::status_only("invalidated"))
+                Ok(PersistentCacheSaveStats::invalidated(reason))
             }
             PersistOutcome::Skipped { snapshot_ms } => {
                 tracing::info!(
@@ -1106,13 +1286,19 @@ impl PersistentCacheStore {
                     ..Default::default()
                 })
             }
-            PersistOutcome::BudgetExceeded { reason } => {
-                *self.budget_circuit_limits.lock() = Some(limits);
+            PersistOutcome::BudgetExceeded {
+                record,
+                snapshot_ms,
+                compress_ms,
+            } => {
+                let stats = record.to_save_stats(Some(snapshot_ms), compress_ms);
                 tracing::warn!(
                     "[persistent-cache] circuit opened (budget exceeded); skipping persist for \
-                     equal or tighter limits: {reason}"
+                     equal or tighter limits: {}",
+                    record.save_reason
                 );
-                Ok(PersistentCacheSaveStats::status_only("budget-exceeded"))
+                *self.budget_circuit_limits.lock() = Some(record);
+                Ok(stats)
             }
             PersistOutcome::Written {
                 had_new_data,
@@ -1135,7 +1321,7 @@ impl PersistentCacheStore {
                     )
                     .await?
                 else {
-                    let status = if self.io_circuit_open.load(Ordering::Relaxed) {
+                    let status = if self.io_circuit_open.load(Ordering::Acquire) {
                         "io-circuit-open"
                     } else {
                         "skipped"
@@ -1164,11 +1350,14 @@ impl PersistentCacheStore {
                 );
                 Ok(PersistentCacheSaveStats {
                     save_status: "written".to_string(),
+                    slot: Some(next_slot.as_str().to_string()),
+                    generation: Some(next_generation),
                     snapshot_ms: Some(snapshot_ms),
                     compress_ms: Some(compress_ms),
                     write_ms: Some(write_ms),
                     saved_raw_bytes: Some(raw_len),
                     saved_compressed_bytes: Some(compressed_len),
+                    ..Default::default()
                 })
             }
         }
@@ -1518,11 +1707,14 @@ mod tests {
         };
         let save = PersistentCacheSaveStats {
             save_status: "written".to_string(),
+            slot: Some("a".to_string()),
+            generation: Some(1),
             snapshot_ms: Some(12.3),
             compress_ms: Some(4.5),
             write_ms: Some(6.7),
             saved_raw_bytes: Some(1024),
             saved_compressed_bytes: Some(512),
+            ..Default::default()
         };
         let stats = PersistentCacheStats::from_parts(&open, Some(88.0), Some(&save));
         let json = serde_json::to_value(&stats).unwrap();
@@ -1543,5 +1735,124 @@ mod tests {
         assert!(json.get("loadedRawBytes").is_none());
         assert!(json.get("loadedCompressedBytes").is_none());
         assert!(json.get("invalidationReason").is_none());
+        assert!(json.get("attemptedRawBytes").is_none());
+        assert!(json.get("attemptedCompressedBytes").is_none());
+        assert!(json.get("budgetLimitBytes").is_none());
+        assert!(json.get("saveReason").is_none());
+
+        let save_json = serde_json::to_value(&save).unwrap();
+        assert_eq!(save_json["slot"], "a");
+        assert_eq!(save_json["generation"], 1);
+        assert!(save_json.get("attemptedRawBytes").is_none());
+        assert!(save_json.get("saveReason").is_none());
+    }
+
+    #[tokio::test]
+    async fn budget_exceeded_records_raw_and_compressed_details_and_respects_looser_limits() {
+        let dir = TempDirGuard::new("budget-details");
+        let store =
+            PersistentCacheStore::new_with_std_fs(dir.0.clone(), Arc::new(AtomicBool::new(false)));
+        let (_, _, epoch) = store
+            .open_and_load(false, PersistentCacheLimits::default())
+            .await;
+
+        let raw_payload = vec![b'x'; 256];
+        let tight_raw = PersistentCacheLimits {
+            max_raw_bytes: 100,
+            max_compressed_bytes: 4096,
+        };
+        let raw_stats = store
+            .save_raw_with_stats_for_test(&raw_payload, epoch, tight_raw)
+            .await
+            .unwrap();
+        assert_eq!(raw_stats.save_status, "budget-exceeded");
+        assert_eq!(raw_stats.attempted_raw_bytes, Some(256));
+        assert_eq!(raw_stats.attempted_compressed_bytes, None);
+        assert_eq!(raw_stats.budget_limit_bytes, Some(100));
+        assert!(raw_stats
+            .save_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("256 bytes") && r.contains("100 bytes")));
+
+        // Subsequent circuit check returns cached details for equal/tighter limits, None when looser.
+        let cached = store.budget_circuit_save_stats(tight_raw).unwrap();
+        assert_eq!(cached.save_status, "budget-exceeded");
+        assert_eq!(cached.attempted_raw_bytes, Some(256));
+        assert_eq!(cached.budget_limit_bytes, Some(100));
+        assert!(cached.save_reason.is_some());
+
+        let looser_raw = PersistentCacheLimits {
+            max_raw_bytes: 1024,
+            max_compressed_bytes: 4096,
+        };
+        assert!(store.budget_circuit_save_stats(looser_raw).is_none());
+
+        // Compressed limit exceeded captures both raw and compressed attempted sizes.
+        let incompressible: Vec<u8> = (0u32..2048)
+            .map(|i| (i.wrapping_mul(1664525).wrapping_add(1013904223) >> 16) as u8)
+            .collect();
+        let tight_compressed = PersistentCacheLimits {
+            max_raw_bytes: 4096,
+            max_compressed_bytes: 128,
+        };
+        let comp_stats = store
+            .save_raw_with_stats_for_test(&incompressible, epoch, tight_compressed)
+            .await
+            .unwrap();
+        assert_eq!(comp_stats.save_status, "budget-exceeded");
+        assert_eq!(comp_stats.attempted_raw_bytes, Some(incompressible.len()));
+        assert!(comp_stats
+            .attempted_compressed_bytes
+            .is_some_and(|n| n > 128));
+        assert_eq!(comp_stats.budget_limit_bytes, Some(128));
+        assert!(comp_stats
+            .save_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("compressed cache blob")));
+
+        let cached_comp = store.budget_circuit_save_stats(tight_compressed).unwrap();
+        assert_eq!(cached_comp.budget_limit_bytes, Some(128));
+        assert!(store.is_budget_circuit_open(tight_compressed));
+    }
+
+    #[tokio::test]
+    async fn open_circuit_save_stats_prefers_io_over_budget_and_allows_looser_limits() {
+        let temp = TempDirGuard::new("open-circuit-stats");
+        let fail_rm = Arc::new(AtomicBool::new(false));
+        let store = PersistentCacheStore::new_with_std_fs(temp.path().to_path_buf(), fail_rm);
+        let (_, _, epoch) = store
+            .open_and_load(false, PersistentCacheLimits::default())
+            .await;
+
+        let tight = PersistentCacheLimits {
+            max_raw_bytes: 64,
+            max_compressed_bytes: 64,
+        };
+        let looser = PersistentCacheLimits {
+            max_raw_bytes: 1024,
+            max_compressed_bytes: 1024,
+        };
+
+        assert!(store.open_circuit_save_stats(tight).is_none());
+
+        let raw = vec![1u8; 128];
+        let stats = store
+            .save_raw_with_stats_for_test(&raw, epoch, tight)
+            .await
+            .unwrap();
+        assert_eq!(stats.save_status, "budget-exceeded");
+
+        let from_open = store.open_circuit_save_stats(tight).unwrap();
+        assert_eq!(from_open.save_status, "budget-exceeded");
+        assert_eq!(from_open.attempted_raw_bytes, Some(128));
+        assert_eq!(from_open.budget_limit_bytes, Some(64));
+        assert!(store.open_circuit_save_stats(looser).is_none());
+
+        // Once the IO circuit trips, it takes precedence even for looser budget limits.
+        store.io_circuit_open.store(true, Ordering::Release);
+        let io_stats = store.open_circuit_save_stats(looser).unwrap();
+        assert_eq!(io_stats.save_status, "io-circuit-open");
+        let io_stats_tight = store.open_circuit_save_stats(tight).unwrap();
+        assert_eq!(io_stats_tight.save_status, "io-circuit-open");
     }
 }

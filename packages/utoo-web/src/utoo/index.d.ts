@@ -131,7 +131,7 @@ export class Project {
      * This will watch for file changes and automatically rebuild.
      * Returns a RootTask that must be held by JS to keep the subscription active.
      */
-    static entrypointsSubscribe(config: any, callback: Function, watch_ignored?: string[] | null, persistent_caching?: boolean | null, ignore_persistent_cache?: boolean | null, persistent_cache_max_raw_bytes?: number | null, persistent_cache_max_compressed_bytes?: number | null): Promise<RootTask>;
+    static entrypointsSubscribe(config: any, callback: Function, watch_ignored?: string[] | null, persistent_caching?: boolean | null, ignore_persistent_cache?: boolean | null, persistent_cache_max_raw_bytes?: number | null, persistent_cache_max_compressed_bytes?: number | null, on_persistent_cache_save?: Function | null): Promise<RootTask>;
     /**
      * Create a tar.gz archive and return bytes (no file I/O)
      */
@@ -233,12 +233,16 @@ export function workerCreated(worker_id: number): void;
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
+    readonly getWasmMemory: () => any;
+    readonly getWasmModule: () => any;
+    readonly initLogFilter: (a: number, b: number) => void;
+    readonly init_pack: () => void;
     readonly __wbg_project_free: (a: number, b: number) => void;
     readonly project_build: (a: number) => any;
     readonly project_cwd: () => [number, number];
     readonly project_deps: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly project_dispose: () => any;
-    readonly project_entrypointsSubscribe: (a: any, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => any;
+    readonly project_entrypointsSubscribe: (a: any, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => any;
     readonly project_gzip: (a: any) => any;
     readonly project_hmrEvents: (a: number, b: number, c: any) => any;
     readonly project_init: (a: number, b: number) => void;
@@ -248,6 +252,25 @@ export interface InitOutput {
     readonly project_stopDev: () => any;
     readonly project_updateInfoSubscribe: (a: number, b: any) => void;
     readonly project_writeAllToDisk: (a: any) => void;
+    readonly __wbg_buildoptions_free: (a: number, b: number) => void;
+    readonly __wbg_get_buildoptions_cleanup: (a: number) => number;
+    readonly __wbg_get_buildoptions_ignorePersistentCache: (a: number) => number;
+    readonly __wbg_roottask_free: (a: number, b: number) => void;
+    readonly __wbg_set_buildoptions_cleanup: (a: number, b: number) => void;
+    readonly __wbg_set_buildoptions_ignorePersistentCache: (a: number, b: number) => void;
+    readonly buildoptions_config: (a: number) => any;
+    readonly buildoptions_new: () => number;
+    readonly buildoptions_persistentCacheMaxCompressedBytes: (a: number) => [number, number];
+    readonly buildoptions_persistentCacheMaxRawBytes: (a: number) => [number, number];
+    readonly buildoptions_persistentCaching: (a: number) => number;
+    readonly buildoptions_set_config: (a: number, b: any) => void;
+    readonly buildoptions_set_persistentCacheMaxCompressedBytes: (a: number, b: number, c: number) => void;
+    readonly buildoptions_set_persistentCacheMaxRawBytes: (a: number, b: number, c: number) => void;
+    readonly buildoptions_set_persistentCaching: (a: number, b: number) => void;
+    readonly buildoptions_set_watchIgnored: (a: number, b: number, c: number) => void;
+    readonly buildoptions_watchIgnored: (a: number) => [number, number];
+    readonly registerWorkerScheduler: (a: any, b: any) => void;
+    readonly workerCreated: (a: number) => void;
     readonly __wbg_direntry_free: (a: number, b: number) => void;
     readonly __wbg_fs_free: (a: number, b: number) => void;
     readonly __wbg_get_direntry_name: (a: number) => [number, number];
@@ -280,27 +303,6 @@ export interface InitOutput {
     readonly fs_write: (a: number, b: number, c: any) => any;
     readonly fs_writeString: (a: number, b: number, c: number, d: number) => any;
     readonly fs_writeSync: (a: number, b: number, c: any) => [number, number];
-    readonly getWasmMemory: () => any;
-    readonly getWasmModule: () => any;
-    readonly __wbg_buildoptions_free: (a: number, b: number) => void;
-    readonly __wbg_get_buildoptions_cleanup: (a: number) => number;
-    readonly __wbg_get_buildoptions_ignorePersistentCache: (a: number) => number;
-    readonly __wbg_roottask_free: (a: number, b: number) => void;
-    readonly __wbg_set_buildoptions_cleanup: (a: number, b: number) => void;
-    readonly __wbg_set_buildoptions_ignorePersistentCache: (a: number, b: number) => void;
-    readonly buildoptions_config: (a: number) => any;
-    readonly buildoptions_new: () => number;
-    readonly buildoptions_persistentCacheMaxCompressedBytes: (a: number) => [number, number];
-    readonly buildoptions_persistentCacheMaxRawBytes: (a: number) => [number, number];
-    readonly buildoptions_persistentCaching: (a: number) => number;
-    readonly buildoptions_set_config: (a: number, b: any) => void;
-    readonly buildoptions_set_persistentCacheMaxCompressedBytes: (a: number, b: number, c: number) => void;
-    readonly buildoptions_set_persistentCacheMaxRawBytes: (a: number, b: number, c: number) => void;
-    readonly buildoptions_set_persistentCaching: (a: number, b: number) => void;
-    readonly buildoptions_set_watchIgnored: (a: number, b: number, c: number) => void;
-    readonly buildoptions_watchIgnored: (a: number) => [number, number];
-    readonly registerWorkerScheduler: (a: any, b: any) => void;
-    readonly workerCreated: (a: number) => void;
     readonly ERR_ABORT: () => [number, number];
     readonly ERR_INVALID_STATE: () => [number, number];
     readonly ERR_KEY_ALREADY_EXISTS: () => [number, number];
@@ -309,8 +311,6 @@ export interface InitOutput {
     readonly ERR_NO_MODIFICATION_ALLOWED: () => [number, number];
     readonly ERR_QUOTA_EXCEEDED: () => [number, number];
     readonly ERR_TYPE_MISMATCH: () => [number, number];
-    readonly initLogFilter: (a: number, b: number) => void;
-    readonly init_pack: () => void;
     readonly __wbg_get_wasmtaskmessage_taskId: (a: number) => number;
     readonly __wbg_get_webworkercreation_options: (a: number) => number;
     readonly __wbg_get_webworkeroptions_cwd: (a: number) => [number, number];

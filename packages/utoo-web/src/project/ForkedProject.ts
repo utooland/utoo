@@ -11,6 +11,10 @@ import {
   Stats,
   UpdateMessage,
 } from "../types";
+import {
+  resolveDevPersistentCacheOptions,
+  sanitizeBuildCallOptions,
+} from "./persistentCacheOptions";
 
 export class ForkedProject implements ProjectEndpoint {
   private endpoint: comlink.Remote<RemoteProjectEndpoint>;
@@ -34,19 +38,21 @@ export class ForkedProject implements ProjectEndpoint {
   }
 
   public async build(options?: BuildCallOptions) {
-    return await this.endpoint.build(options);
+    return await this.endpoint.build(sanitizeBuildCallOptions(options));
   }
 
   public dev(options?: DevOptions): void {
     const onUpdate = options?.onUpdate;
+    const cache = resolveDevPersistentCacheOptions(options);
     void this.endpoint.dev(
       options?.config,
       onUpdate ? comlink.proxy(onUpdate) : undefined,
       options?.watchOptions,
-      options?.persistentCaching,
-      options?.ignorePersistentCache,
-      options?.persistentCacheMaxRawBytes,
-      options?.persistentCacheMaxCompressedBytes,
+      cache.enabled,
+      cache.ignore,
+      cache.maxRawBytes,
+      cache.maxCompressedBytes,
+      cache.onSave ? comlink.proxy(cache.onSave) : undefined,
     );
   }
 

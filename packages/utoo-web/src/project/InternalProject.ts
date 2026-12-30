@@ -6,6 +6,7 @@ import {
   DepsOptions,
   InstallOptions,
   PackFile,
+  PersistentCacheSaveEvent,
   ProjectOptions,
   RawDirent,
   RawStats,
@@ -24,7 +25,8 @@ import {
   disposeLoaderWorkerPool,
   runLoaderWorkerPool,
 } from "../webpackLoaders/loaderWorkerPool";
-import { DevTaskTracker } from "./devTaskTracker";
+import { DevTaskTracker, releaseComlinkProxy } from "./devTaskTracker";
+import { resolvePersistentCacheOptions } from "./persistentCacheOptions";
 
 class InternalEndpoint implements RemoteProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
@@ -81,20 +83,18 @@ class InternalEndpoint implements RemoteProjectEndpoint {
       this.loaderWorkerPoolInitialized = true;
     }
 
+    const cache = resolvePersistentCacheOptions(options);
     const buildOptions = new BuildOptions();
     buildOptions.cleanup = options?.cleanup ?? false;
-    buildOptions.ignorePersistentCache =
-      options?.ignorePersistentCache ?? false;
-    if (options?.persistentCaching !== undefined) {
-      buildOptions.persistentCaching = options.persistentCaching;
+    buildOptions.ignorePersistentCache = cache.ignore ?? false;
+    if (cache.enabled !== undefined) {
+      buildOptions.persistentCaching = cache.enabled;
     }
-    if (options?.persistentCacheMaxRawBytes !== undefined) {
-      buildOptions.persistentCacheMaxRawBytes =
-        options.persistentCacheMaxRawBytes;
+    if (cache.maxRawBytes !== undefined) {
+      buildOptions.persistentCacheMaxRawBytes = cache.maxRawBytes;
     }
-    if (options?.persistentCacheMaxCompressedBytes !== undefined) {
-      buildOptions.persistentCacheMaxCompressedBytes =
-        options.persistentCacheMaxCompressedBytes;
+    if (cache.maxCompressedBytes !== undefined) {
+      buildOptions.persistentCacheMaxCompressedBytes = cache.maxCompressedBytes;
     }
     if (options?.config) {
       buildOptions.config = options.config;
@@ -123,32 +123,55 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     ignorePersistentCache?: boolean,
     persistentCacheMaxRawBytes?: number,
     persistentCacheMaxCompressedBytes?: number,
+    onPersistentCacheSave?: (event: PersistentCacheSaveEvent) => void,
   ): Promise<{ sessionId: number }> {
-    await this.wasmInit!;
-    const generation = this.devTasks.beginDev();
-
-    if (this.options?.loaderWorkerUrl && !this.loaderWorkerPoolInitialized) {
-      runLoaderWorkerPool(
-        this.options.cwd,
-        this.options!.loaderWorkerUrl,
-        this.options?.loadersImportMap,
-      );
-      this.loaderWorkerPoolInitialized = true;
+    try {
+      await this.wasmInit!;
+    } catch (err) {
+      releaseComlinkProxy(onUpdate);
+      releaseComlinkProxy(onPersistentCacheSave);
+      throw err;
     }
-
-    const rootTask = await ProjectInternal.entrypointsSubscribe(
-      config,
-      (result: any) => {
-        onUpdate?.(result);
-      },
-      watchOptions?.ignored,
-      persistentCaching,
-      ignorePersistentCache,
-      persistentCacheMaxRawBytes,
-      persistentCacheMaxCompressedBytes,
+    const generation = this.devTasks.beginDev(
+      onUpdate as ((result: unknown) => unknown) | undefined,
+      onPersistentCacheSave,
     );
-    const sessionId = this.devTasks.commitDev(generation, rootTask, onUpdate);
-    return { sessionId };
+
+    try {
+      if (this.options?.loaderWorkerUrl && !this.loaderWorkerPoolInitialized) {
+        runLoaderWorkerPool(
+          this.options.cwd,
+          this.options!.loaderWorkerUrl,
+          this.options?.loadersImportMap,
+        );
+        this.loaderWorkerPoolInitialized = true;
+      }
+
+      const cacheSaveDispatcher = onPersistentCacheSave
+        ? (event: PersistentCacheSaveEvent) => {
+            this.devTasks.dispatchPersistentCacheSave(generation, event);
+          }
+        : undefined;
+
+      const rootTask = await ProjectInternal.entrypointsSubscribe(
+        config,
+        (result: any) => {
+          this.devTasks.dispatchDevUpdate(generation, result);
+        },
+        watchOptions?.ignored,
+        persistentCaching,
+        ignorePersistentCache,
+        persistentCacheMaxRawBytes,
+        persistentCacheMaxCompressedBytes,
+        cacheSaveDispatcher,
+      );
+      const sessionId = this.devTasks.commitDev(generation, rootTask);
+      return { sessionId };
+    } catch (err) {
+      // No-op if a newer session already advanced generation or stopSession() freed callbacks.
+      this.devTasks.abortDev(generation);
+      throw err;
+    }
   }
 
   async stopDev(sessionId?: number): Promise<void> {
@@ -256,13 +279,15 @@ class InternalEndpoint implements RemoteProjectEndpoint {
   }
 
   async hmrSubscribe(identifier: string, callback: (update: unknown) => void) {
-    await this.wasmInit!;
+    try {
+      await this.wasmInit!;
+    } catch (err) {
+      releaseComlinkProxy(callback);
+      throw err;
+    }
     const captured = this.devTasks.captureHmrSubscription();
     if (!captured) {
-      const releasable = callback as ((update: unknown) => void) & {
-        [comlink.releaseProxy]?: () => void;
-      };
-      releasable?.[comlink.releaseProxy]?.();
+      releaseComlinkProxy(callback);
       return;
     }
 

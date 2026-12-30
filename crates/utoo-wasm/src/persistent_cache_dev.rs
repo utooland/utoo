@@ -3,7 +3,9 @@ use std::{rc::Rc, sync::Arc};
 use pack_api::turbo_tasks::UtooTurboTasks;
 use wasm_bindgen::prelude::{wasm_bindgen, Closure, JsValue};
 
-use crate::persistent_cache::{PersistentCacheLimits, PersistentCacheStore};
+use crate::persistent_cache::{
+    PersistentCacheLimits, PersistentCacheSaveStats, PersistentCacheStore,
+};
 
 const DEV_PERSIST_DEBOUNCE_MS: u32 = 1500;
 
@@ -71,6 +73,7 @@ impl DevPersistHandle {
         turbo_tasks: UtooTurboTasks,
         cache_epoch: u64,
         cache_limits: PersistentCacheLimits,
+        on_save: Option<js_sys::Function>,
     ) -> Arc<Self> {
         let (done_tx, done_rx) = tokio::sync::watch::channel(false);
         let handle = Arc::new(Self {
@@ -123,12 +126,24 @@ impl DevPersistHandle {
                     let mut st = runner.state.lock();
                     st.dirty = false;
                 }
-                if let Err(err) = runner
+                let save_stats = match runner
                     .store
                     .save_snapshot(&runner.turbo_tasks, runner.cache_epoch, runner.cache_limits)
                     .await
                 {
-                    tracing::warn!("[persistent-cache] failed to save dev snapshot: {err:?}");
+                    Ok(stats) => stats,
+                    Err(err) => {
+                        let reason = err.to_string();
+                        tracing::warn!("[persistent-cache] failed to save dev snapshot: {err:?}");
+                        PersistentCacheSaveStats::failed(reason)
+                    }
+                };
+                if let Some(ref callback) = on_save {
+                    if let Ok(json_str) = serde_json::to_string(&save_stats) {
+                        if let Ok(js_val) = js_sys::JSON::parse(&json_str) {
+                            let _ = callback.call1(&JsValue::NULL, &js_val);
+                        }
+                    }
                 }
             }
             let _ = runner.done_tx.send(true);

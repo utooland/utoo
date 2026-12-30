@@ -139,6 +139,7 @@ impl Project {
         ignore_persistent_cache: Option<bool>,
         persistent_cache_max_raw_bytes: Option<f64>,
         persistent_cache_max_compressed_bytes: Option<f64>,
+        on_persistent_cache_save: Option<js_sys::Function>,
     ) -> Result<RootTask, JsError> {
         let config_str = if config.is_undefined() || config.is_null() {
             None
@@ -155,6 +156,7 @@ impl Project {
             persistent_cache_max_raw_bytes,
             persistent_cache_max_compressed_bytes,
             callback,
+            on_persistent_cache_save,
         )
         .await
     }

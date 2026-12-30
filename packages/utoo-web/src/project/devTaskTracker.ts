@@ -1,4 +1,5 @@
 import * as comlink from "comlink";
+import type { PersistentCacheSaveEvent } from "../types";
 
 export interface DisposableTask {
   free(): void;
@@ -17,11 +18,35 @@ export type HmrListenerRegistration =
   | { kind: "attached"; pending?: Promise<void> }
   | { kind: "start" };
 
-function releaseComlinkProxy(fn: unknown): void {
-  const releasable = fn as
-    | ({ [comlink.releaseProxy]?: () => void } & object)
-    | undefined;
-  releasable?.[comlink.releaseProxy]?.();
+const releasedProxies = new WeakSet<object>();
+
+export function releaseComlinkProxy(fn: unknown): void {
+  if ((typeof fn !== "function" && typeof fn !== "object") || fn === null) {
+    return;
+  }
+  if (releasedProxies.has(fn)) {
+    return;
+  }
+  releasedProxies.add(fn);
+  const releasable = fn as { [comlink.releaseProxy]?: () => void };
+  releasable[comlink.releaseProxy]?.();
+}
+
+function invokeComlinkCallback<TArgs extends unknown[]>(
+  label: string,
+  fn: ((...args: TArgs) => unknown) | undefined,
+  ...args: TArgs
+): void {
+  if (!fn || releasedProxies.has(fn)) {
+    return;
+  }
+  try {
+    Promise.resolve(fn(...args)).catch((err) => {
+      console.error(`[DevTaskTracker] ${label} failed:`, err);
+    });
+  } catch (err) {
+    console.error(`[DevTaskTracker] ${label} failed:`, err);
+  }
 }
 
 /**
@@ -34,7 +59,8 @@ export class DevTaskTracker {
   private devSessionId = 0;
   private devGeneration = 0;
   private activeDevSessionId: number | null = null;
-  private devUpdateCallback?: unknown;
+  private devUpdateCallback?: (result: unknown) => unknown;
+  private devCacheSaveCallback?: (event: PersistentCacheSaveEvent) => unknown;
 
   public get activeSessionId(): number | null {
     return this.activeDevSessionId;
@@ -44,29 +70,69 @@ export class DevTaskTracker {
     return this.devGeneration;
   }
 
-  public beginDev(): number {
+  public beginDev(
+    onUpdate?: (result: unknown) => unknown,
+    onPersistentCacheSave?: (event: PersistentCacheSaveEvent) => unknown,
+  ): number {
     this.freeAll();
+    this.devUpdateCallback = onUpdate;
+    this.devCacheSaveCallback = onPersistentCacheSave;
     return this.devGeneration;
+  }
+
+  public abortDev(generation: number): void {
+    if (this.devGeneration !== generation) {
+      return;
+    }
+    this.freeAll();
   }
 
   public commitDev(
     generation: number,
     rootTask: DisposableTask,
-    onUpdate?: unknown,
+    onUpdate?: (result: unknown) => unknown,
+    onPersistentCacheSave?: (event: PersistentCacheSaveEvent) => unknown,
   ): number {
     if (this.devGeneration !== generation) {
       rootTask.free();
       releaseComlinkProxy(onUpdate);
+      releaseComlinkProxy(onPersistentCacheSave);
       throw new DOMException(
         "AbortError: dev session was closed",
         "AbortError",
       );
     }
     this.rootTask = rootTask;
-    this.devUpdateCallback = onUpdate;
+    if (onUpdate !== undefined) {
+      this.devUpdateCallback = onUpdate;
+    }
+    if (onPersistentCacheSave !== undefined) {
+      this.devCacheSaveCallback = onPersistentCacheSave;
+    }
     const sessionId = ++this.devSessionId;
     this.activeDevSessionId = sessionId;
     return sessionId;
+  }
+
+  public dispatchDevUpdate(generation: number, result: unknown): void {
+    if (this.devGeneration !== generation) {
+      return;
+    }
+    invokeComlinkCallback("onUpdate", this.devUpdateCallback, result);
+  }
+
+  public dispatchPersistentCacheSave(
+    generation: number,
+    event: PersistentCacheSaveEvent,
+  ): void {
+    if (this.devGeneration !== generation) {
+      return;
+    }
+    invokeComlinkCallback(
+      "onPersistentCacheSave",
+      this.devCacheSaveCallback,
+      event,
+    );
   }
 
   public captureHmrSubscription(): {
@@ -142,14 +208,7 @@ export class DevTaskTracker {
       return;
     }
     for (const listener of [...channel.listeners]) {
-      try {
-        listener(update);
-      } catch (err) {
-        console.error(
-          `[DevTaskTracker] HMR listener failed for ${identifier}:`,
-          err,
-        );
-      }
+      invokeComlinkCallback(`HMR listener for ${identifier}`, listener, update);
     }
   }
 
@@ -225,5 +284,9 @@ export class DevTaskTracker {
     const callback = this.devUpdateCallback;
     this.devUpdateCallback = undefined;
     releaseComlinkProxy(callback);
+
+    const cacheSaveCallback = this.devCacheSaveCallback;
+    this.devCacheSaveCallback = undefined;
+    releaseComlinkProxy(cacheSaveCallback);
   }
 }
