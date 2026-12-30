@@ -197,12 +197,13 @@ describe("serializeConfigForWasm", () => {
   it("returns undefined or configs without module.rules unchanged", () => {
     expect(serializeConfigForWasm(undefined)).toBeUndefined();
 
-    const simpleConfig = { mode: "development" as const };
+    const simpleConfig = { entry: [], mode: "development" as const };
     expect(serializeConfigForWasm(simpleConfig)).toBe(simpleConfig);
   });
 
   it("serializes module.rules[].condition including compatOptionsFromWebpack() without mutating caller config", () => {
     const { config: compat } = compatOptionsFromWebpack({
+      webpackMode: true,
       module: {
         rules: [
           {
@@ -214,6 +215,7 @@ describe("serializeConfigForWasm", () => {
       },
     });
     const callerConfig = {
+      entry: [{ import: "./src/main.tsx" }],
       module: {
         rules: {
           "*.tsx": {
@@ -234,6 +236,7 @@ describe("serializeConfigForWasm", () => {
 
     const serialized = serializeConfigForWasm(callerConfig);
     expect(serialized).toEqual({
+      entry: [{ import: "./src/main.tsx" }],
       module: {
         rules: {
           "*.tsx": {

@@ -183,7 +183,8 @@ export function serializeModuleRules(
   options?: SerializeModuleRulesOptions,
 ): Record<string, any> {
   const checkLoaderItem = options?.checkLoaderItem;
-  const serializedRules: Record<string, any> = {};
+  // A glob such as "__proto__" must be stored as an ordinary rule key.
+  const serializedRules: Record<string, any> = Object.create(null);
 
   for (const [glob, rule] of Object.entries(turbopackRules)) {
     if (Array.isArray(rule)) {

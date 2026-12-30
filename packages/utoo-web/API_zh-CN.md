@@ -115,6 +115,14 @@ await project.build({
 
 完成这些步骤后，您的项目就完全初始化并准备好进行交互了。
 
+#### Loader 规则匹配
+
+向 `project.build()` 或 `project.dev()` 传入 `config` 时，可以在 `module.rules` 的条件中直接使用 JavaScript 正则表达式。Worker 会将它们序列化后传给 WASM。
+
+* 规则键和字符串形式的 `condition.path` 不含 `/` 时匹配文件名，含 `/` 时匹配相对于项目目录的请求路径。例如，`./src/*.tsx` 和 `**/*.tsx` 都能匹配 `./src/main.tsx`，而 `src/*.tsx` 会漏掉开头的 `./`。
+* 匹配文件名中的 glob 特殊字符时需要转义。例如，要匹配 `./src/pages/[id].tsx`，在 JavaScript 中写作 `"./src/pages/\\[id\\].tsx"`。`condition.path` 使用正则表达式时，匹配的文件系统路径没有 `./` 前缀。
+* 规则按键的插入顺序执行，设置模块 `type` 后结束本轮匹配。单条规则中的 `loaders: [A, B]` 先执行 B，再执行 A。`condition.content` 检查本轮开始时的源码。如果 `as` 改变了模块标识，会用转换后的源码重新匹配。
+
 ---
 
 ## 在安装或构建期间切换项目
