@@ -1,6 +1,10 @@
+import { getEventListeners } from "node:events";
 import * as comlink from "comlink";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SWMessageType } from "../src/message";
 import { Project } from "../src/project/Project";
+import { installServiceWorker } from "../src/serviceWorker/install";
+import type { ServiceWorkerOptions } from "../src/types";
 
 class MockWorker extends EventTarget {
   static instances: MockWorker[] = [];
@@ -127,11 +131,12 @@ class MockWorker extends EventTarget {
   }
 }
 
-function createProject(): Project {
+function createProject(serviceWorker?: ServiceWorkerOptions): Project {
   return new Project({
     cwd: "/project",
     workerUrl: "/worker.js",
     threadWorkerUrl: "/thread-worker.js",
+    serviceWorker,
   });
 }
 
@@ -266,6 +271,51 @@ afterEach(async () => {
 });
 
 describe("Project.dispose", () => {
+  it("cancels a pending mount without calling uninitialized WASM", async () => {
+    const dispose = vi.fn(async () => {});
+    MockWorker.dispose = dispose;
+    project = createProject();
+    const mounting = project.mount();
+    const closing = project.dispose();
+    await expect(mounting).rejects.toMatchObject({ name: "AbortError" });
+    await closing;
+    await project.dispose();
+    expect(dispose).not.toHaveBeenCalled();
+    expect(MockWorker.instances[0].terminateCalls).toBe(1);
+  });
+
+  it("rejects a queued build without invalidating an untouched cache", async () => {
+    const opfs = createMockOpfs({});
+    opfs.install();
+    const getDirectory = vi.spyOn(navigator.storage, "getDirectory");
+    project = createProject();
+    const build = project.build({ persistentCaching: true });
+    MockWorker.instances[0].dispatchEvent(new Event("error"));
+    await expect(build).rejects.toThrow(/Worker.*worker\.js/);
+    expect(getDirectory).not.toHaveBeenCalled();
+    expect(MockWorker.buildCalls).toHaveLength(0);
+  });
+
+  it("rejects pending and subsequent calls on worker failure, then remounts", async () => {
+    project = createProject();
+    await project.mount();
+    const worker = MockWorker.instances[0];
+    const build = project.build();
+    await vi.waitFor(() => expect(MockWorker.buildCalls).toHaveLength(1));
+    const event = Object.assign(new Event("error"), {
+      message: "importScripts failed",
+    });
+    worker.dispatchEvent(event);
+    await expect(build).rejects.toThrow(/Worker.*importScripts failed/);
+    await expect(project.mount()).rejects.toThrow(/importScripts failed/);
+    await project.dispose();
+    expect(worker.terminateCalls).toBe(1);
+
+    project = createProject();
+    await project.mount();
+    await expect(project.deps()).resolves.toBe("{}");
+  });
+
   it("aborts active install and build calls", async () => {
     project = createProject();
     await project.mount();
@@ -310,6 +360,150 @@ describe("Project.dispose", () => {
     finishRustDisposal!();
     await disposal;
     expect(MockWorker.instances[0].terminateCalls).toBe(1);
+  });
+});
+
+describe("Project preview heartbeat", () => {
+  const { HandShake, HeartbeatPing } = SWMessageType;
+  const options = { url: "/sw.js", scope: "/preview" };
+  let sent: number[];
+  let registration: EventTarget & {
+    active?: unknown;
+    installing?: unknown;
+    waiting?: unknown;
+  };
+
+  const createServiceWorker = (state: string) =>
+    Object.assign(new EventTarget(), {
+      state,
+      postMessage: (message: object) =>
+        sent.push(Number(Object.keys(message)[0])),
+    });
+
+  function startUpdate() {
+    const worker = createServiceWorker("installing");
+    registration.installing = worker;
+    registration.dispatchEvent(new Event("updatefound"));
+    return () => {
+      worker.state = "activated";
+      worker.dispatchEvent(new Event("statechange"));
+    };
+  }
+
+  function messagesInOneInterval() {
+    sent = [];
+    vi.advanceTimersByTime(10_000);
+    return sent;
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    sent = [];
+    registration = Object.assign(new EventTarget(), {
+      active: createServiceWorker("activated"),
+    });
+    const container = Object.assign(new EventTarget(), {
+      register: async () => registration,
+    });
+    vi.stubGlobal("navigator", { serviceWorker: container });
+    Object.assign(window, { location: { href: "http://localhost/" } });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stops with the project, even during a Service Worker update", async () => {
+    project = createProject(options);
+    await project.installServiceWorker();
+    expect(messagesInOneInterval()).toEqual([HeartbeatPing]);
+
+    const finishUpdate = startUpdate();
+    await project.dispose();
+    expect(messagesInOneInterval()).toEqual([]);
+
+    finishUpdate();
+    expect(sent).toEqual([]);
+    expect(getEventListeners(registration, "updatefound")).toEqual([]);
+    expect(
+      getEventListeners(registration.installing as EventTarget, "statechange"),
+    ).toEqual([]);
+    expect(getEventListeners(navigator.serviceWorker, "message")).toEqual([]);
+
+    startUpdate()();
+    expect(sent).toEqual([]);
+    expect(messagesInOneInterval()).toEqual([]);
+  });
+
+  it("settles an install that is aborted before activation", async () => {
+    registration.active = undefined;
+    const controller = new AbortController();
+    const install = installServiceWorker(
+      options.url,
+      options.scope,
+      undefined,
+      controller.signal,
+    );
+    await new Promise((resolve) => setTimeout(resolve));
+
+    controller.abort();
+    await install;
+  });
+
+  it("keeps one heartbeat across reinstalls and updates", async () => {
+    project = createProject(options);
+    await project.installServiceWorker();
+    await project.installServiceWorker();
+    expect(messagesInOneInterval()).toEqual([HeartbeatPing]);
+
+    sent = [];
+    startUpdate()();
+    expect(sent).toEqual([HandShake]);
+    expect(messagesInOneInterval()).toEqual([HeartbeatPing]);
+  });
+
+  it("connects overlapping first installs once the worker is active", async () => {
+    project = createProject(options);
+    registration.active = undefined;
+    const activate = startUpdate();
+    const connected = vi.fn();
+    const installs = [
+      project.installServiceWorker().then(connected),
+      project.installServiceWorker().then(connected),
+    ];
+    await new Promise((resolve) => setTimeout(resolve));
+    registration.dispatchEvent(new Event("updatefound"));
+    expect(connected).not.toHaveBeenCalled();
+
+    activate();
+    await Promise.all(installs);
+    expect(sent).toEqual([HandShake]);
+  });
+
+  it("connects a pending update once after a reinstall", async () => {
+    project = createProject(options);
+    await project.installServiceWorker();
+
+    for (const state of ["installing", "waiting"] as const) {
+      const finishUpdate = startUpdate();
+      const worker = registration.installing;
+      registration.installing = undefined;
+      registration[state] = worker;
+      await project.installServiceWorker();
+      sent = [];
+      finishUpdate();
+      expect(sent).toEqual([HandShake]);
+    }
+  });
+
+  it("does not start when disposed during registration", async () => {
+    project = createProject(options);
+    const install = project.installServiceWorker();
+    const disposal = project.dispose();
+
+    await expect(install).rejects.toMatchObject({ name: "AbortError" });
+    await disposal;
+    expect(sent).toEqual([]);
   });
 });
 

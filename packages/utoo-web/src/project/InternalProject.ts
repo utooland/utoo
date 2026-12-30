@@ -27,9 +27,11 @@ import {
 } from "../webpackLoaders/loaderWorkerPool";
 import { DevTaskTracker, releaseComlinkProxy } from "./devTaskTracker";
 import { resolvePersistentCacheOptions } from "./persistentCacheOptions";
+import { serializeConfigForWasm } from "./serializeConfig";
 
 class InternalEndpoint implements RemoteProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
+  private threadWorker?: Promise<string>;
   options?: Omit<ProjectOptions, "workerUrl" | "serviceWorker">;
   loaderWorkerPoolInitialized = false;
 
@@ -50,7 +52,10 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     initLogFilter(filter);
 
     const absoluteCwd = cwd.startsWith("/") ? cwd : "/" + cwd;
-    ProjectInternal.init(threadWorkerUrl || "");
+    if (threadWorkerUrl) {
+      this.threadWorker ??= prepareThreadWorker(threadWorkerUrl);
+    }
+    await ProjectInternal.init((await this.threadWorker) ?? "");
     ProjectInternal.setCwd(absoluteCwd);
     return;
   }
@@ -67,7 +72,8 @@ class InternalEndpoint implements RemoteProjectEndpoint {
   async install(packageLock: string, options?: InstallOptions) {
     await this.wasmInit!;
     const concurrency = options?.maxConcurrentDownloads ?? undefined;
-    await ProjectInternal.install(packageLock, concurrency);
+    const omit = options?.omit ?? undefined;
+    await ProjectInternal.install(packageLock, concurrency, omit);
     return;
   }
 
@@ -97,7 +103,7 @@ class InternalEndpoint implements RemoteProjectEndpoint {
       buildOptions.persistentCacheMaxCompressedBytes = cache.maxCompressedBytes;
     }
     if (options?.config) {
-      buildOptions.config = options.config;
+      buildOptions.config = serializeConfigForWasm(options.config);
     }
     if (options?.watchOptions?.ignored) {
       buildOptions.watchIgnored = options.watchOptions.ignored;
@@ -154,7 +160,7 @@ class InternalEndpoint implements RemoteProjectEndpoint {
         : undefined;
 
       const rootTask = await ProjectInternal.entrypointsSubscribe(
-        config,
+        serializeConfigForWasm(config),
         (result: any) => {
           this.devTasks.dispatchDevUpdate(generation, result);
         },
@@ -224,17 +230,23 @@ class InternalEndpoint implements RemoteProjectEndpoint {
 
   async readdir(path: string, options?: { recursive?: boolean }) {
     await this.wasmInit!;
-    const dirEntries = options?.recursive
-      ? await Fs.readDir(path)
-      : // TODO: support recursive readDirAll
-        await Fs.readDir(path);
-    const rawDirents: RawDirent[] = dirEntries.map((e: any) => {
-      const dir = e.toJSON() as any;
-      return {
-        name: dir.name as string,
-        type: dir.type as DirEntryType,
-      };
-    });
+    const rawDirents: RawDirent[] = [];
+    const pending = [path];
+    while (pending.length) {
+      const parentPath = pending.pop()!;
+      for (const { name, type } of await Fs.readDir(parentPath)) {
+        const entry: RawDirent = { name, type };
+        if (options?.recursive) {
+          entry.parentPath = parentPath;
+          if (type === "directory") {
+            const separator =
+              !parentPath || parentPath.endsWith("/") ? "" : "/";
+            pending.push(parentPath + separator + name);
+          }
+        }
+        rawDirents.push(entry);
+      }
+    }
     // WARN: This is a hack, functions can not be structurally cloned
     return rawDirents as any;
   }
@@ -330,6 +342,25 @@ class InternalEndpoint implements RemoteProjectEndpoint {
   ) {
     ProjectInternal.updateInfoSubscribe(aggregationMs, callback);
   }
+}
+
+// wasm_thread calls importScripts from every pool thread. Check a same-origin
+// script once before starting the pool so a missing file cannot leave other
+// requests in flight when the first failed thread tears the runtime down.
+async function prepareThreadWorker(url: string) {
+  if (!/^https?:/i.test(url) || new URL(url).origin !== self.origin) {
+    return url;
+  }
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(
+      `Thread Worker failed to load (HTTP ${response.status}): ${url}`,
+    );
+  }
+  // Populate the HTTP cache, retaining the original script URL for CSP, MIME
+  // checks and imports. Inline and cross-origin scripts keep their native path.
+  await response.arrayBuffer();
+  return url;
 }
 
 const internalEndpoint = new InternalEndpoint();

@@ -44,6 +44,9 @@ enum CacheFs {
     },
 }
 
+// Persistent cache DB lives strictly under `.cache/turbopack/`, outside user
+// workspace files and `node_modules/` FUSE/pack links.
+#[allow(clippy::disallowed_methods)]
 impl CacheFs {
     fn platform_default() -> Self {
         #[cfg(all(target_family = "wasm", target_os = "unknown"))]

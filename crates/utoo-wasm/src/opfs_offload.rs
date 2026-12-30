@@ -14,7 +14,7 @@ use wasm_bindgen::{
 };
 use wasm_bindgen_futures::JsFuture;
 
-use crate::pm::OPFS_PROJECT;
+use crate::pm;
 use crate::virtual_root::{
     current_real_root, is_virtual_path, real_to_virtual_with_root, resolve_virtual_path,
 };
@@ -122,7 +122,7 @@ fn normalize_watch_base_path(path: &Path) -> io::Result<PathBuf> {
     let abs = if path.starts_with("/") {
         path.to_path_buf()
     } else {
-        tokio_fs_ext::current_dir()?.join(path)
+        pm::project()?.cwd().join(path)
     };
     let mut out = Vec::new();
     for comp in abs.components() {
@@ -165,7 +165,7 @@ async fn open_opfs_dir_for_watch(virt_path: &Path) -> io::Result<OpfsDirectoryHa
         .map_err(js_to_io_error)?
         .unchecked_into();
 
-    let cwd = tokio_fs_ext::current_dir().ok();
+    let cwd = pm::project().ok().map(|p| p.cwd());
     let mut cur_virt = PathBuf::from("/");
     for comp in virt_path.components() {
         if let Component::Normal(seg) = comp {
@@ -367,67 +367,62 @@ impl WasmWatchLifecycle for OpfsOffload {
 
 impl offload::FsOffload for OpfsOffload {
     async fn read(&self, path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| io::Error::other("OpfsProject not initialised"))?;
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
-        project.read(real_path).await.map(|b| b.to_vec())
+        project.read(real_path).await.map(Vec::from)
     }
 
     async fn write(&self, path: impl AsRef<Path>, content: impl AsRef<[u8]>) -> io::Result<()> {
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::write(real_path, content).await
+        project.write(real_path, content).await
     }
 
     async fn copy(&self, from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<u64> {
+        let project = pm::project()?;
         let real_from = resolve_virtual_path(from);
         let real_to = resolve_virtual_path(to);
-        tokio_fs_ext::copy(real_from, real_to).await
+        project.copy(real_from, real_to).await
     }
 
     async fn read_dir(&self, path: impl AsRef<Path>) -> io::Result<ReadDir> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| io::Error::other("OpfsProject not initialised"))?;
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
         project.read_dir(real_path).await.map(ReadDir::from_iter)
     }
 
     async fn create_dir(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::create_dir(real_path).await
+        project.create_dir(real_path).await
     }
 
     async fn create_dir_all(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::create_dir_all(real_path).await
+        project.create_dir_all(real_path).await
     }
 
     async fn remove_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::remove_file(real_path).await
+        project.remove_file(real_path).await
     }
 
     async fn remove_dir(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::remove_dir(real_path).await
+        project.remove_dir(real_path).await
     }
 
     async fn remove_dir_all(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
-        tokio_fs_ext::remove_dir_all(real_path).await
+        project.remove_dir_all(real_path).await
     }
 
     async fn metadata(&self, path: impl AsRef<Path>) -> io::Result<Metadata> {
-        let project = OPFS_PROJECT
-            .read()
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| io::Error::other("OpfsProject not initialised"))?;
+        let project = pm::project()?;
         let real_path = resolve_virtual_path(path);
         project.metadata(real_path).await
     }

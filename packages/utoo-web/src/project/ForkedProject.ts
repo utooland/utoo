@@ -9,6 +9,7 @@ import {
   RawStats,
   RemoteProjectEndpoint,
   Stats,
+  toDirents,
   UpdateMessage,
 } from "../types";
 import {
@@ -34,6 +35,7 @@ export class ForkedProject implements ProjectEndpoint {
   public async install(packageLock: string, options?: InstallOptions) {
     return await this.endpoint.install(packageLock, {
       maxConcurrentDownloads: options?.maxConcurrentDownloads,
+      omit: options?.omit,
     });
   }
 
@@ -87,7 +89,7 @@ export class ForkedProject implements ProjectEndpoint {
   }
 
   public async readdir(path: string, options?: { recursive?: boolean }) {
-    return await this.endpoint.readdir(path, options);
+    return toDirents(await this.endpoint.readdir(path, options));
   }
 
   public async mkdir(path: string, options?: { recursive?: boolean }) {

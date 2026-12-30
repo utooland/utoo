@@ -1,9 +1,26 @@
+import { compatOptionsFromWebpack } from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import { describe, expect, it, vi } from "vitest";
 import {
   DevTaskTracker,
   releaseComlinkProxy,
 } from "../src/project/devTaskTracker";
+import { serializeConfigForWasm } from "../src/project/serializeConfig";
+
+const installSpy = vi.hoisted(() => vi.fn(async () => {}));
+
+vi.mock("../src/utoo", () => ({
+  default: vi.fn(async () => {}),
+  BuildOptions: class {},
+  DirEntryType: {},
+  Fs: {},
+  initLogFilter: vi.fn(),
+  Project: {
+    install: installSpy,
+  },
+}));
+
+import { internalEndpoint } from "../src/project/InternalProject";
 
 describe("DevTaskTracker lifecycle", () => {
   it("frees a delayed HMR RootTask that resolves after stopSession() and preserves the newer session", () => {
@@ -337,5 +354,135 @@ describe("DevTaskTracker lifecycle", () => {
     ).toThrow(/AbortError/);
     expect(updateRelease2).toHaveBeenCalledTimes(1);
     expect(saveRelease2).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("InternalEndpoint.install", () => {
+  it("forwards maxConcurrentDownloads and omit options to wasm Project.install", async () => {
+    installSpy.mockClear();
+    const prevWasmInit = internalEndpoint.wasmInit;
+    internalEndpoint.wasmInit = Promise.resolve({} as never);
+
+    try {
+      await internalEndpoint.install("{}", {
+        maxConcurrentDownloads: 6,
+        omit: ["dev"],
+      });
+      expect(installSpy).toHaveBeenCalledWith("{}", 6, ["dev"]);
+
+      await internalEndpoint.install("{}", { omit: ["dev", "optional"] });
+      expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, [
+        "dev",
+        "optional",
+      ]);
+
+      await internalEndpoint.install("{}");
+      expect(installSpy).toHaveBeenLastCalledWith("{}", undefined, undefined);
+    } finally {
+      internalEndpoint.wasmInit = prevWasmInit;
+    }
+  });
+});
+
+describe("serializeConfigForWasm", () => {
+  it("returns undefined or configs without module.rules unchanged", () => {
+    expect(serializeConfigForWasm(undefined)).toBeUndefined();
+
+    const simpleConfig = { entry: [], mode: "development" as const };
+    expect(serializeConfigForWasm(simpleConfig)).toBe(simpleConfig);
+  });
+
+  it("serializes module.rules[].condition including compatOptionsFromWebpack() without mutating caller config", () => {
+    const { config: compat } = compatOptionsFromWebpack({
+      webpackMode: true,
+      module: {
+        rules: [
+          {
+            test: /\.svg$/i,
+            exclude: /node_modules/,
+            use: ["raw-loader"],
+          },
+        ],
+      },
+    });
+    const callerConfig = {
+      entry: [{ import: "./src/main.tsx" }],
+      module: {
+        rules: {
+          "*.tsx": {
+            condition: {
+              all: [
+                { not: "foreign" as const },
+                { path: "./src/main.tsx" },
+                { path: /\.tsx$/ },
+                { content: /foo/i },
+              ],
+            },
+            loaders: [{ loader: "probe-loader" }],
+          },
+          ...compat.module!.rules!,
+        },
+      },
+    };
+
+    const serialized = serializeConfigForWasm(callerConfig);
+    expect(serialized).toEqual({
+      entry: [{ import: "./src/main.tsx" }],
+      module: {
+        rules: {
+          "*.tsx": {
+            condition: {
+              all: [
+                { not: "foreign" },
+                { path: { type: "glob", value: "./src/main.tsx" } },
+                {
+                  path: {
+                    type: "regex",
+                    value: { source: "\\.tsx$", flags: "" },
+                  },
+                },
+                { content: { source: "foo", flags: "i" } },
+              ],
+            },
+            loaders: [{ loader: "probe-loader" }],
+          },
+          "*.svg": {
+            as: "*.js",
+            condition: {
+              all: [
+                {
+                  path: {
+                    type: "regex",
+                    value: { source: "\\.svg$", flags: "i" },
+                  },
+                },
+                {
+                  not: {
+                    path: {
+                      type: "regex",
+                      value: { source: "node_modules", flags: "" },
+                    },
+                  },
+                },
+              ],
+            },
+            loaders: [{ loader: "raw-loader", options: {} }],
+          },
+        },
+      },
+    });
+
+    // Idempotent when called again on already-serialized output.
+    expect(serializeConfigForWasm(serialized)).toEqual(serialized);
+
+    // Caller object must remain unmutated.
+    expect(callerConfig.module.rules["*.tsx"].condition).toEqual({
+      all: [
+        { not: "foreign" },
+        { path: "./src/main.tsx" },
+        { path: /\.tsx$/ },
+        { content: /foo/i },
+      ],
+    });
   });
 });

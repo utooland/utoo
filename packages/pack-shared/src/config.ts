@@ -75,6 +75,20 @@ export type TurbopackLoaderBuiltinCondition =
   | "node"
   | "edge-light";
 
+/**
+ * Condition controlling whether a loader rule applies to a module.
+ *
+ * - Rule keys and string `path` globs without `/` match the filename. Globs
+ *   with `/` match project-relative requests such as `./src/main.tsx`. Use
+ *   `./src/*.tsx` for files directly under `src`. A leading recursive wildcard
+ *   can also match the `./` prefix.
+ * - Escape literal glob metacharacters. For example, the JavaScript string
+ *   `"./src/pages/\\[id\\].tsx"` matches `./src/pages/[id].tsx`.
+ *   Invalid glob syntax fails the build.
+ * - A `RegExp` in `path` matches the filesystem path without a leading `./`.
+ * - `content` tests the source at the start of the current matching pass.
+ *   If `as` changes the module identity, matching restarts on the transformed source.
+ */
 export type TurbopackRuleCondition =
   | { all: TurbopackRuleCondition[] }
   | { any: TurbopackRuleCondition[] }
@@ -124,6 +138,13 @@ export type TurbopackRuleConfigCollection =
   | (TurbopackLoaderItem | TurbopackRuleConfigItem)[];
 
 export interface ModuleOptions {
+  /**
+   * Loader rules keyed by glob pattern.
+   *
+   * - Within a single rule, `loaders: [A, B]` run right-to-left (`B -> A`).
+   * - Rules are checked in key insertion order. Matching transforms run in
+   *   that order until a rule sets the module `type`, ending the pass.
+   */
   rules?: Record<string, TurbopackRuleConfigCollection>;
   /** Replace exact source modules in browser builds before parsing their implementation. */
   references?: ModuleReferenceConfig[];

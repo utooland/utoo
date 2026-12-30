@@ -709,7 +709,7 @@ impl IssueSource {
         real_root: Option<&Path>,
     ) -> Self {
         Self {
-            source: Source::from_plain_with_root(&**source, real_root),
+            source: Source::from_plain_with_root(source, real_root),
             range: range.as_ref().map(|range| range.into()),
         }
     }
@@ -924,13 +924,8 @@ async fn reserve_output_paths_waiting(
 }
 
 async fn resolve_project_root() -> Result<String> {
-    let cwd = crate::pm::with_project(|p| p.cwd().to_string_lossy().to_string());
-    let resolved = if cwd.starts_with('/') {
-        PathBuf::from(cwd)
-    } else {
-        tokio_fs_ext::current_dir()?.join(cwd)
-    };
-    Ok(normalize_opfs_path(&resolved).to_string_lossy().to_string())
+    let cwd = crate::pm::with_project(|p| p.cwd());
+    Ok(normalize_opfs_path(&cwd).to_string_lossy().to_string())
 }
 
 struct EffectivePackConfig {
@@ -1068,7 +1063,8 @@ async fn load_effective_config(
         serde_json::from_str(&cfg).context("Invalid JSON configuration provided")?
     } else {
         let config_path = PathBuf::from(project_root).join("utoopack.json");
-        if tokio_fs_ext::metadata(&config_path).await.is_ok() {
+        let project = crate::pm::project()?;
+        if project.metadata(&config_path).await.is_ok() {
             let config_str = Fs::read_to_string(&config_path.to_string_lossy())
                 .await
                 .ok()
@@ -1216,14 +1212,14 @@ fn validate_clean_output_dir(project_root: &Path, output_path: &Path) -> Result<
 
 async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()> {
     let normalized_output = validate_clean_output_dir(project_root, output_path)?;
+    let project = crate::pm::project()?;
 
-    let read_dir = match tokio_fs_ext::read_dir(&normalized_output).await {
-        Ok(rd) => rd,
+    let entries = match project.read_dir(&normalized_output).await {
+        Ok(entries) => entries,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err.into()),
     };
 
-    let entries = read_dir.collect::<std::io::Result<Vec<_>>>()?;
     if entries.is_empty() {
         return Ok(());
     }
@@ -1231,11 +1227,12 @@ async fn clean_output_dir(project_root: &Path, output_path: &Path) -> Result<()>
     bump_fs_mutation_version();
     futures::future::try_join_all(entries.into_iter().map(|entry| {
         let entry_path = normalized_output.join(entry.file_name());
+        let project = project.clone();
         async move {
             if entry.file_type()?.is_dir() {
-                tokio_fs_ext::remove_dir_all(&entry_path).await?;
+                project.remove_dir_all(&entry_path).await?;
             } else {
-                tokio_fs_ext::remove_file(&entry_path).await?;
+                project.remove_file(&entry_path).await?;
             }
             Ok::<(), std::io::Error>(())
         }
@@ -1499,22 +1496,25 @@ async fn collect_expected_output_assets_operation(
 enum OutputAssetSyncMode {
     None,
     MissingOnly,
+    Verify,
 }
 
-// Restores OPFS output files deleted by `output.clean: true` when reusing a cached build slot
-// whose `EffectStateStorage` write-dedup skips unchanged assets.
+// EffectStateStorage remembers what we emitted, not what another OPFS writer
+// may have removed or replaced since then. Only reconcile compiler-owned files.
 async fn sync_expected_output_assets(
     pack_project: &PackProject,
     expected_assets: &[(RcStr, ResolvedVc<Box<dyn OutputAsset>>)],
     sync_mode: OutputAssetSyncMode,
 ) -> Result<()> {
     let real_root = Path::new(&pack_project.project_root);
+    let project = crate::pm::project()?;
     let mut targets: Vec<(PathBuf, ResolvedVc<Box<dyn OutputAsset>>)> = Vec::new();
     for (path_str, asset) in expected_assets {
         let path = virtual_to_real_with_root(Path::new(path_str.as_str()), real_root);
         let should_write = match sync_mode {
+            OutputAssetSyncMode::Verify => true,
             OutputAssetSyncMode::None => false,
-            OutputAssetSyncMode::MissingOnly => tokio_fs_ext::metadata(&path).await.is_err(),
+            OutputAssetSyncMode::MissingOnly => project.metadata(&path).await.is_err(),
         };
         if should_write {
             targets.push((path, *asset));
@@ -1526,7 +1526,7 @@ async fn sync_expected_output_assets(
     }
 
     let turbo_tasks = pack_project.turbo_tasks.clone();
-    let file_contents: Vec<(PathBuf, Vec<u8>)> = runtime()
+    let file_contents = runtime()
         .spawn(async move {
             turbo_tasks
                 .run(async move {
@@ -1536,7 +1536,7 @@ async fn sync_expected_output_assets(
                             continue;
                         };
                         if let FileContent::Content(file) = &*file_content.await? {
-                            contents.push((path, file.content().to_bytes().into_owned()));
+                            contents.push((path, file.content().clone()));
                         }
                     }
                     Ok::<_, anyhow::Error>(contents)
@@ -1546,13 +1546,30 @@ async fn sync_expected_output_assets(
         .await??;
 
     if !file_contents.is_empty() {
-        for (path, bytes) in file_contents {
-            if let Some(parent) = path.parent() {
-                tokio_fs_ext::create_dir_all(parent).await?;
+        let output_fs = crate::pm::OPFS_PROJECT
+            .read()
+            .clone()
+            .context("OpfsProject not initialised")?;
+        let mut wrote = false;
+        for (path, content) in file_contents {
+            let bytes = content.to_bytes();
+            if sync_mode == OutputAssetSyncMode::Verify {
+                match output_fs.read(&path).await {
+                    Ok(current) if current.as_ref() == bytes.as_ref() => continue,
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
             }
-            tokio_fs_ext::write(&path, &bytes).await?;
+            wrote = true;
+            if let Some(parent) = path.parent() {
+                project.create_dir_all(parent).await?;
+            }
+            project.write(&path, &bytes).await?;
         }
-        bump_fs_mutation_version();
+        if wrote {
+            bump_fs_mutation_version();
+        }
     }
 
     Ok(())
@@ -1609,7 +1626,7 @@ async fn run_entrypoints_build(
             TurbopackResult {
                 issues: issues
                     .iter()
-                    .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                    .map(|i| Issue::from_plain_with_root(i, real_root.as_deref()))
                     .collect(),
                 persistent_cache_stats: None,
             }
@@ -1840,7 +1857,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                     if effective.output_clean {
                         OutputAssetSyncMode::MissingOnly
                     } else {
-                        OutputAssetSyncMode::None
+                        OutputAssetSyncMode::Verify
                     },
                 )
             }
@@ -2028,7 +2045,7 @@ pub async fn project_entrypoints_subscribe(
                     let turbopack_result = TurbopackResult {
                         issues: issues
                             .iter()
-                            .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                            .map(|i| Issue::from_plain_with_root(i, real_root.as_deref()))
                             .collect(),
                         persistent_cache_stats: None,
                     };
@@ -2184,7 +2201,7 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
                 let turbopack_result = TurbopackResult {
                     issues: issues
                         .iter()
-                        .map(|i| Issue::from_plain_with_root(&**i, real_root.as_deref()))
+                        .map(|i| Issue::from_plain_with_root(i, real_root.as_deref()))
                         .collect(),
                     persistent_cache_stats: None,
                 };
@@ -2273,9 +2290,7 @@ pub async fn project_hmr_events(
                             crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
                         let issues_json: Vec<_> = issues
                             .iter()
-                            .map(|issue| {
-                                Issue::from_plain_with_root(&**issue, real_root.as_deref())
-                            })
+                            .map(|issue| Issue::from_plain_with_root(issue, real_root.as_deref()))
                             .collect();
 
                         let result_json = match &**update {

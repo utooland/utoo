@@ -1,6 +1,7 @@
 import { ConfigComplete, Issue, type UpdateMessage } from "@utoo/pack-shared";
 import type { HmrClient } from "./hmr";
-import initWasm, { DirEntryType } from "./utoo";
+import type initWasm from "./utoo";
+import type { DirEntryType } from "./utoo";
 
 export {
   type Issue,
@@ -17,6 +18,7 @@ export {
 export interface RawDirent {
   name: string;
   type: DirEntryType;
+  parentPath?: string;
 }
 
 export interface RawStats {
@@ -97,6 +99,11 @@ export class Dirent {
     this.name = this.rawDirent.name;
   }
 
+  /** Containing directory of a recursive readdir entry, including the requested path. */
+  public get parentPath() {
+    return this.rawDirent.parentPath;
+  }
+
   public isDirectory() {
     return this.rawDirent.type === "directory";
   }
@@ -104,6 +111,14 @@ export class Dirent {
   public isFile() {
     return this.rawDirent.type === "file";
   }
+}
+
+// Workers send plain entries because structured cloning drops class methods.
+// Both the main Project and a fork expose the same Dirent API.
+export function toDirents(entries: readonly (RawDirent | Dirent)[]): Dirent[] {
+  return entries.map((entry) =>
+    entry instanceof Dirent ? entry : new Dirent(entry),
+  );
 }
 
 export type PersistentCacheState =

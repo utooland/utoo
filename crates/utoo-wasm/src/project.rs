@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 use crate::errors::to_js_error;
 use crate::operations;
 use crate::pm::{self, with_project, OPFS_PROJECT};
-use crate::tokio_runtime::init_tokio_runtime;
+use crate::tokio_runtime::{init_tokio_runtime, runtime};
 
 #[cfg(feature = "utoopack")]
 use crate::pack::{self, RootTask};
@@ -26,20 +26,24 @@ pub struct Project;
 #[wasm_bindgen]
 impl Project {
     #[wasm_bindgen(js_name = init)]
-    pub fn init(thread_url: String) {
+    pub async fn init(thread_url: String) -> Result<(), JsError> {
         operations::reset();
         #[cfg(feature = "utoopack")]
         pack::refresh_update_info_target();
 
-        let mut url_guard = GLOBAL_THREAD_URL.write();
-        if url_guard.is_none() && !thread_url.is_empty() {
-            *url_guard = Some(thread_url.clone());
-        }
-        let final_url = url_guard.as_ref().cloned().unwrap_or(thread_url);
-        drop(url_guard);
+        let final_url = {
+            let mut url_guard = GLOBAL_THREAD_URL.write();
+            if url_guard.is_none() && !thread_url.is_empty() {
+                *url_guard = Some(thread_url.clone());
+            }
+            url_guard.as_ref().cloned().unwrap_or(thread_url)
+        };
 
         if !final_url.is_empty() {
             init_tokio_runtime(final_url);
+            // Worker construction returns before importScripts runs. Keep mount pending
+            // until a thread can run work, so its load error reaches the mounting caller.
+            runtime().spawn(async {}).await.map_err(to_js_error)?;
         }
 
         // Initialise the global OpfsProject if not already done
@@ -47,6 +51,7 @@ impl Project {
         if guard.is_none() {
             *guard = Some(Arc::new(opfs_project::OpfsProject::default()));
         }
+        Ok(())
     }
 
     #[wasm_bindgen(js_name = setCwd)]
@@ -84,13 +89,16 @@ impl Project {
             .map_err(|e| format!("{:#?}", e))
     }
 
-    /// Install dependencies - downloads tgz files only, extracts on-demand when files are read
+    /// Install dependencies from `package-lock.json` into immutable `.pack` archives.
     #[wasm_bindgen]
     pub async fn install(
         package_lock: String,
         max_concurrent_downloads: Option<usize>,
+        omit: Option<Vec<String>>,
     ) -> Result<(), JsError> {
-        match operations::run_local(pm::install(&package_lock, max_concurrent_downloads)).await {
+        match operations::run_local(pm::install(&package_lock, max_concurrent_downloads, omit))
+            .await
+        {
             Ok(result) => result.map_err(to_js_error),
             Err(_) => Err(JsError::new("AbortError: install was disposed")),
         }

@@ -12,6 +12,7 @@ const utooWebDir = path.join(repoRoot, "packages/utoo-web");
 let server: http.Server | undefined;
 let serverUrl = "";
 let tempBundleDir = "";
+let missingThreadRequests = 0;
 
 async function bundleMinimalHarness(): Promise<string> {
   // Resolve webpack from @utoo/web's direct devDependencies so CI never relies on unlisted globals.
@@ -58,15 +59,14 @@ async function bundleMinimalHarness(): Promise<string> {
     "});",
     'await project.mkdir(".", { recursive: true });',
     "window.project = project;",
+    "window.threadWorkerUrl = threadWorkerUrl;",
+    "window.createCompanionProject = (overrides) => new Project({",
+    "  cwd, workerUrl, threadWorkerUrl, loaderWorkerUrl, logFilter,",
+    '  wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
+    "  ...overrides,",
+    "});",
     "window.mountCompanionProject = async (companionCwd = cwd) => {",
-    "  const companion = new Project({",
-    "    cwd: companionCwd,",
-    "    workerUrl,",
-    "    threadWorkerUrl,",
-    "    loaderWorkerUrl,",
-    '    wasmUrl: new URL("/index_bg.wasm", location.origin).href,',
-    "    logFilter,",
-    "  });",
+    "  const companion = window.createCompanionProject({ cwd: companionCwd });",
     "  await companion.mount();",
     "  return companion;",
     "};",
@@ -142,6 +142,14 @@ test.beforeAll(async () => {
     const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+    if (pathname.startsWith("/missing-asset/")) {
+      if (pathname === "/missing-asset/threadWorkerUrl") {
+        missingThreadRequests++;
+      }
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     if (pathname === "/app.js") {
       res.writeHead(200, {
         "Content-Type": "application/javascript; charset=utf-8",
@@ -172,6 +180,40 @@ test.afterAll(async () => {
   if (tempBundleDir) {
     fs.rmSync(tempBundleDir, { recursive: true, force: true });
   }
+});
+
+test("recursive readdir preserves parent paths and dirent types", async ({
+  page,
+}) => {
+  const pageErrors = await bootMinimalProject(page, "/recursive-readdir");
+  const result = await page.evaluate(async () => {
+    const project = (window as any).project;
+    await project.mkdir("src/nested/deeper", { recursive: true });
+    await project.mkdir("src/empty", { recursive: true });
+    await project.writeFile("src/nested/view.js", "export default 1");
+    await project.writeFile("src/nested/deeper/view.js", "export default 2");
+    const direct = await project.readdir("src");
+    const recursive = await project.readdir("src", { recursive: true });
+    await project.dispose();
+    return {
+      direct: direct.map((entry: any) => entry.name).sort(),
+      paths: recursive
+        .map((entry: any) => {
+          const path = `${entry.parentPath}/${entry.name}`;
+          return entry.isDirectory() ? `${path}/` : path;
+        })
+        .sort(),
+    };
+  });
+  expect(result.direct).toEqual(["empty", "nested"]);
+  expect(result.paths).toEqual([
+    "src/empty/",
+    "src/nested/",
+    "src/nested/deeper/",
+    "src/nested/deeper/view.js",
+    "src/nested/view.js",
+  ]);
+  expect(pageErrors).toEqual([]);
 });
 
 const makeHeavyModule = (seed: number, count = 40) => {
@@ -287,6 +329,49 @@ const bootMinimalProject = async (
 
   return pageErrors;
 };
+
+test("rebuild repairs missing and modified assets without removing user files", async ({
+  page,
+}) => {
+  const errors = await bootMinimalProject(page, "/output-repair");
+  const result = await page.evaluate(async () => {
+    const project = (window as any).project;
+    await project.writeFile("src/main.js", 'console.log("required-asset")');
+    const config = {
+      entry: [{ import: "./src/main.js", name: "main" }],
+      output: { path: "dist", filename: "[name].js", clean: false },
+    };
+    const build = async () => {
+      const { issues } = await project.build({ config });
+      const files: Record<string, string> = {};
+      for (const { name } of await project.readdir("dist")) {
+        if (name.endsWith(".js")) {
+          files[name] = await project.readFile(`dist/${name}`, "utf8");
+        }
+      }
+      return { issues, files };
+    };
+    const first = await build();
+    await project.writeFile("dist/notes.txt", "keep me");
+    await project.writeFile("dist/main.js", "x".repeat(first.files["main.js"].length));
+    const overwritten = await build();
+    await project.rm("dist/main.js");
+    const missing = await build();
+    const notes = await project.readFile("dist/notes.txt", "utf8");
+    await project.rm("dist", { recursive: true });
+    const removed = await build();
+    await project.dispose();
+    return { first, overwritten, missing, notes, removed };
+  });
+  expect(result.first.issues).toEqual([]);
+  expect(result.first.files["main.js"].length).toBeGreaterThan(0);
+  expect(Object.values(result.first.files).join("")).toContain("required-asset");
+  expect(result.overwritten).toEqual(result.first);
+  expect(result.missing).toEqual(result.first);
+  expect(result.removed).toEqual(result.first);
+  expect(result.notes).toBe("keep me");
+  expect(errors).toEqual([]);
+});
 
 test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
   test("disconnects FileSystemObserver on DevSession.close() and emits per-edit aggregated updateInfoSubscribe events across dev() restarts", async ({
@@ -959,4 +1044,58 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
     expect(result.fsoStats.created).toBe(1);
     expect(result.fsoStats.disconnected).toBe(1);
   });
+});
+
+test("rejects missing Worker and WASM assets during mount and allows retry", async ({
+  page,
+}) => {
+  await bootMinimalProject(page, "/startup");
+  missingThreadRequests = 0;
+  const script = await page.evaluate(async () =>
+    (await fetch((window as any).threadWorkerUrl)).text(),
+  );
+  await page.route("**/thread-worker.js", (route) =>
+    route.fulfill({ contentType: "application/javascript", body: script }),
+  );
+  const result = await page.evaluate(async () => {
+    const { project, createCompanionProject } = window as any;
+    await project.dispose();
+    const errors: string[] = [];
+    for (const key of ["workerUrl", "threadWorkerUrl", "wasmUrl"]) {
+      const failed = createCompanionProject({
+        [key]: new URL(`/missing-asset/${key}`, location.origin).href,
+      });
+      try {
+        await failed.mount();
+      } catch (error) {
+        errors.push(String(error));
+      }
+      await failed.dispose();
+      await failed.dispose();
+    }
+    const retry = createCompanionProject({
+      threadWorkerUrl: new URL("/thread-worker.js", location.origin).href,
+    });
+    await retry.mount();
+    const manifest = await retry.readFile("package.json", "utf8");
+    await retry.writeFile("src/main.js", 'console.log("retry")');
+    const { issues } = await retry.build({
+      config: {
+        entry: [{ import: "./src/main.js", name: "main" }],
+        output: { path: "dist", filename: "[name].js" },
+      },
+    });
+    const output = await retry.readFile("dist/main.js", "utf8");
+    await retry.dispose();
+    return { errors, manifest, issues, output };
+  });
+  expect(missingThreadRequests).toBe(1);
+  expect(result.errors).toEqual([
+    expect.stringMatching(/Worker/i),
+    expect.stringMatching(/Thread Worker.*404/i),
+    expect.stringMatching(/WASM|WebAssembly|404/i),
+  ]);
+  expect(JSON.parse(result.manifest).name).toBe("dev-lifecycle-minimal");
+  expect(result.issues).toEqual([]);
+  expect(result.output).toContain("retry");
 });

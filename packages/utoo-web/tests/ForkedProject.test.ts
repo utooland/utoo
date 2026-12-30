@@ -18,6 +18,23 @@ afterEach(() => {
   }
 });
 
+describe("ForkedProject.readdir", () => {
+  it("restores recursive dirents after the worker transfer", async () => {
+    const readdir = vi.fn(async () => [
+      { name: "nested", parentPath: "src", type: "directory" },
+      { name: "view.js", parentPath: "src/nested", type: "file" },
+    ]);
+    const forked = createForkedPair({ readdir });
+    const [directory, file] = await forked.readdir("src", { recursive: true });
+
+    expect(readdir).toHaveBeenCalledWith("src", { recursive: true });
+    expect(directory.isDirectory()).toBe(true);
+    expect(file.isFile()).toBe(true);
+    expect(file.name).toBe("view.js");
+    expect(file.parentPath).toBe("src/nested");
+  });
+});
+
 describe("ForkedProject", () => {
   it("forwards build options including nested cache and deprecated flat flags", async () => {
     const buildOutput: BuildOutput = { issues: [] };
@@ -171,5 +188,28 @@ describe("ForkedProject", () => {
       undefined,
       undefined,
     ]);
+  });
+
+  it("forwards install options including omit", async () => {
+    const install = vi.fn(async () => undefined);
+    const forked = createForkedPair({ install });
+
+    await forked.install("{}", { maxConcurrentDownloads: 4, omit: ["dev"] });
+    expect(install).toHaveBeenCalledWith("{}", {
+      maxConcurrentDownloads: 4,
+      omit: ["dev"],
+    });
+
+    await forked.install("{}", { omit: ["dev", "optional"] });
+    expect(install).toHaveBeenLastCalledWith("{}", {
+      maxConcurrentDownloads: undefined,
+      omit: ["dev", "optional"],
+    });
+
+    await forked.install("{}");
+    expect(install).toHaveBeenLastCalledWith("{}", {
+      maxConcurrentDownloads: undefined,
+      omit: undefined,
+    });
   });
 });
