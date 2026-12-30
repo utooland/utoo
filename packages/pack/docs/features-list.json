@@ -321,8 +321,8 @@
         {
           "featureLevel2": "`cssChunking`",
           "featureStatus": "✅",
-          "featureDetails": "[Share CSS across routes](../README.md#share-css-across-routes-in-development)",
-          "remarks": "CSS grouping is opt-in in development. Both development and production support `true`, `loose`, `strict` and `graph`. Strict preserves import order and scope. Graph supports `requestCost` and `weightDistribution`. Only development accepts `false`."
+          "featureDetails": "[Pack configuration](../config_schema.json)",
+          "remarks": "Production CSS grouping supports `true`, `loose`, `strict` and `graph`. Strict groups consecutive styles with matching consumers. Graph supports `requestCost` and `weightDistribution`. `false` is unsupported."
         },
         {
           "featureLevel2": "`inferModuleSideEffects`",
@@ -576,6 +576,12 @@
           "featureStatus": "✅",
           "featureDetails": "[Share JavaScript across routes](../README.md#share-javascript-across-routes-in-development)",
           "remarks": "Share JavaScript across dynamic imports by default in development"
+        },
+        {
+          "featureLevel2": "`shareAsyncCss`",
+          "featureStatus": "✅",
+          "featureDetails": "[Share CSS across routes](../README.md#share-css-across-routes-in-development)",
+          "remarks": "Share CSS across dynamic imports in development. Off by default. Global overrides can persist across routes."
         },
         {
           "featureLevel2": "`lazyDynamicImports`",

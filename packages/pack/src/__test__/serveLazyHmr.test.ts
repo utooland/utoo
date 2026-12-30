@@ -1,4 +1,4 @@
-import type { CssChunkingConfig } from "@utoo/pack-shared";
+import type { ConfigComplete } from "@utoo/pack-shared";
 import { execFile } from "child_process";
 import fs from "fs";
 import path from "path";
@@ -10,6 +10,8 @@ const testDir = path.dirname(fileURLToPath(import.meta.url));
 const packageRoot = path.resolve(testDir, "../..");
 const repoRoot = path.resolve(packageRoot, "../..");
 
+type CssTestConfig = Pick<ConfigComplete, "devServer" | "optimization">;
+
 function fixture() {
   // Isolate the native watcher and dev server from the Vitest worker.
   const targetDir = path.join(repoRoot, "target");
@@ -18,8 +20,7 @@ function fixture() {
   onTestFinished(() => fs.rmSync(project, { recursive: true, force: true }));
   const run = (
     phase: "seed" | "restart" | "fallback" | "css",
-    cssChunking?: CssChunkingConfig,
-    lazy = false,
+    config: CssTestConfig = {},
   ) =>
     promisify(execFile)(
       process.execPath,
@@ -28,7 +29,7 @@ function fixture() {
         path.join(testDir, "serveLazyHmrChild.ts"),
         project,
         phase,
-        JSON.stringify({ cssChunking, lazy }),
+        JSON.stringify(config),
       ],
       {
         cwd: packageRoot,
@@ -46,18 +47,31 @@ function fixture() {
 }
 
 it.each([
-  [undefined, false],
-  [false, false],
-  ["strict", false],
-  ["graph", false],
-  ["loose", false],
-  [true, false],
-  [{ type: "strict" }, true],
-  [{ type: "graph" }, true],
-] satisfies [CssChunkingConfig | undefined, boolean][])(
-  "preserves route CSS order and HMR with cssChunking=%j and lazy=%s",
-  async (cssChunking, lazy) => {
-    const { stdout } = await fixture().run("css", cssChunking, lazy);
+  {},
+  { optimization: { cssChunking: "strict" } },
+  { optimization: { cssChunking: true } },
+  {
+    devServer: { lazyDynamicImports: true },
+    optimization: { cssChunking: { type: "graph" } },
+  },
+  {
+    devServer: { shareAsyncCss: false },
+    optimization: { cssChunking: "strict" },
+  },
+  { devServer: { shareAsyncCss: true } },
+  { devServer: { shareAsyncCss: true, lazyDynamicImports: true } },
+  {
+    devServer: { shareAsyncCss: true },
+    optimization: { cssChunking: false },
+  },
+  {
+    devServer: { shareAsyncCss: true, shareAsyncChunks: false },
+    optimization: { cssChunking: "loose" },
+  },
+] satisfies CssTestConfig[])(
+  "keeps development CSS sharing and HMR independent of production options %j",
+  async (config) => {
+    const { stdout } = await fixture().run("css", config);
     expect(stdout).toContain("__CSS_HMR_RECEIVED__");
   },
   30_000,

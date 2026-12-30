@@ -3,7 +3,7 @@ import { on, once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import type { CssChunkingConfig, TurbopackUpdate } from "@utoo/pack-shared";
+import type { ConfigComplete, TurbopackUpdate } from "@utoo/pack-shared";
 import WebSocket from "ws";
 import { serve } from "../index";
 
@@ -150,11 +150,15 @@ async function checkFallback(origin: string) {
 
 function writeStyles() {
   fs.writeFileSync(path.join(project, "shared.css"), ".shared { color: red }");
-  fs.writeFileSync(path.join(project, "button.css"), ".button { color: red }");
+  fs.writeFileSync(
+    path.join(project, "button.css"),
+    ".button { color: var(--accent) } :root { --accent: red }",
+  );
   for (const route of ["b", "c"]) {
+    const override = route === "b" ? " :root { --accent: blue }" : "";
     fs.writeFileSync(
       path.join(project, `${route}.css`),
-      `.${route} { color: blue }`,
+      `.${route} { color: blue }${override}`,
     );
     fs.appendFileSync(
       path.join(project, `${route}.js`),
@@ -188,12 +192,26 @@ async function checkStyles(
       ? ["shared", "button", "b", "c"]
       : ["shared", "button", "b", "shared", "button", "c"],
   );
+  // Only B overrides the global accent. With per-group CSS, C must still
+  // reapply the base value after B, even when production uses strict grouping.
+  if (!grouped) {
+    const accents = [...loaded].flatMap((file) =>
+      Array.from(
+        read(file).matchAll(/--accent:\s*(\w+)/g),
+        (match) => match[1],
+      ),
+    );
+    assert.deepEqual(accents, ["red", "blue", "red"]);
+  }
   const listPath = findList("dynamic", "b");
   const { version } = readList(read(listPath));
   const [file] = loaded;
   const url = `${origin}/${file}`;
   const response = await fetch(url);
-  assert.equal(response.headers.get("cache-control"), "no-cache");
+  assert.equal(
+    response.headers.get("cache-control"),
+    grouped ? "no-cache" : null,
+  );
   assert.match(await response.text(), /color:\s*red/);
   let edited = false;
   for await (const batch of updates(origin, listPath, version)) {
@@ -238,7 +256,7 @@ function writeProject(fallback: boolean) {
 async function main() {
   const seed = process.argv[3] === "seed";
   const fallback = process.argv[3] === "fallback";
-  const css: { cssChunking?: CssChunkingConfig; lazy: boolean } | undefined =
+  const css: Pick<ConfigComplete, "devServer" | "optimization"> | undefined =
     process.argv[3] === "css" ? JSON.parse(process.argv[4]) : undefined;
   if (seed || fallback || css) writeProject(fallback);
   if (css) writeStyles();
@@ -250,10 +268,10 @@ async function main() {
         output: { path: "./dist", clean: true },
         devServer: {
           hot: true,
-          lazyDynamicImports: css?.lazy ?? !fallback,
-          ...(css && { dynamicHmrChunkLists: true, shareAsyncChunks: false }),
+          lazyDynamicImports: !css && !fallback,
+          ...(css && { dynamicHmrChunkLists: true, ...css.devServer }),
         },
-        optimization: { cssChunking: css?.cssChunking },
+        optimization: css?.optimization,
         persistentCaching: !fallback && !css,
         cacheDirectory: path.join(project, ".cache"),
         sourceMaps: false,
@@ -299,8 +317,8 @@ async function main() {
     if (css) {
       await checkStyles(
         origin,
-        Boolean(css.cssChunking),
-        css.lazy ? activate : undefined,
+        css.devServer?.shareAsyncCss === true,
+        css.devServer?.lazyDynamicImports ? activate : undefined,
       );
       console.log("__CSS_HMR_RECEIVED__");
       return;

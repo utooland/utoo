@@ -423,28 +423,30 @@ single list during lazy compilation can cause page reloads as routes activate.
 
 ### Share CSS across routes in development
 
-By default, each dynamic import group gets its own stylesheet in development.
-If several routes import the same component styles, those rules can appear
-in the browser multiple times. Set `optimization.cssChunking` to `"strict"`
-to share them while preserving each route's import order.
+By default, each dynamic import group gets its own CSS in development.
+If several routes import the same component styles, the browser can load
+those rules multiple times. Enable `devServer.shareAsyncCss` to share them.
 
 ```json
 {
-  "optimization": { "cssChunking": "strict" }
+  "devServer": { "shareAsyncCss": true }
 }
 ```
 
-For example, if two routes import the same base styles followed by their
-own overrides, both load the same base file before their respective overrides.
-This can increase the number of CSS requests. With
-`devServer.lazyDynamicImports`, styles load separately so discovering another
-route does not move previously loaded CSS during HMR.
+Sharing uses strict grouping to preserve each route's CSS import order.
+It can increase the number of CSS requests, especially with
+`devServer.lazyDynamicImports`, which keeps styles separate so previously
+loaded files stay in place as routes activate.
 
-Development also supports `"loose"` (or `true`), `"graph"` and the object
-forms of all three modes. CSS grouping is independent of
-`devServer.shareAsyncChunks`. To restore the development default, omit
-`optimization.cssChunking` or set it to `false` in a development-only
-configuration. Production builds reject `false`.
+Global overrides can persist across navigation. For example, if routes A and B
+both import the same button styles and only A overrides `.button`, visiting B
+after A can leave A's override active because B reuses the loaded base styles.
+Scope overrides to the route (for example, `.route-a .button`) or keep
+`shareAsyncCss` off if you rely on the base styles loading again.
+
+Omit `shareAsyncCss` or set it to `false` to restore per-group CSS. This option
+is independent of `devServer.shareAsyncChunks` (JavaScript) and
+`optimization.cssChunking` (production).
 
 ### Group dynamic imports
 

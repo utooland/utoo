@@ -809,7 +809,11 @@ function compatDevServer(devServer: any): ConfigComplete["devServer"] {
   if (Array.isArray(devServer.allowedHmrOrigins)) {
     result.allowedHmrOrigins = devServer.allowedHmrOrigins;
   }
-  for (const key of ["shareAsyncChunks", "lazyDynamicImports"] as const) {
+  for (const key of [
+    "shareAsyncChunks",
+    "shareAsyncCss",
+    "lazyDynamicImports",
+  ] as const) {
     if (typeof devServer[key] === "boolean") result[key] = devServer[key];
   }
   if (typeof devServer.dynamicHmrChunkLists !== "undefined") {

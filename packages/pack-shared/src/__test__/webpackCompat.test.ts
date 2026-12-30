@@ -12,8 +12,8 @@ describe("webpack dev server", () => {
   });
 
   it.each([
-    { shareAsyncChunks: true, lazyDynamicImports: false },
-    { shareAsyncChunks: false, lazyDynamicImports: true },
+    { shareAsyncChunks: true, shareAsyncCss: false, lazyDynamicImports: false },
+    { shareAsyncChunks: false, shareAsyncCss: true, lazyDynamicImports: true },
     {},
   ])("preserves independent async chunk options %o", (options) => {
     const devServer = { hot: true, dynamicHmrChunkLists: false, ...options };

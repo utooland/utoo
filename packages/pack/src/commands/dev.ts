@@ -102,15 +102,17 @@ function isRuntimeResolvedPublicPath(publicPath: string | undefined): boolean {
 
 function serveDevFile(
   options: Parameters<typeof serveStatic>[0],
-  lazyDynamicImports = false,
+  { lazyDynamicImports, shareAsyncCss }: DevServerConfig = {},
 ): MiddlewareHandler {
   const serve = serveStatic({
     ...options,
     onFound(file, context: Context) {
       if (context.req.method === "HEAD") context.set("devFile", file);
-      // HMR reloads the same stylesheet URL after edits. Last-Modified alone
-      // lets browsers reuse a stale copy without contacting the dev server.
-      if (/\.css$/i.test(file)) context.header("Cache-Control", "no-cache");
+      // Shared CSS keeps the same URL on hot updates. Revalidate it so the
+      // browser cannot reuse a stale copy without contacting the dev server.
+      if (shareAsyncCss && /\.css$/i.test(file)) {
+        context.header("Cache-Control", "no-cache");
+      }
       return options?.onFound?.(file, context);
     },
   });
@@ -657,7 +659,7 @@ async function runDev(
       "/*",
       serveDevFile(
         { root: distRoot, rewriteRequestPath },
-        bundleOptions.config?.devServer?.lazyDynamicImports,
+        bundleOptions.config?.devServer,
       ),
     );
 

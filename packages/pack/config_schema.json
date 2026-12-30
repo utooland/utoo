@@ -771,6 +771,13 @@
             "boolean",
             "null"
           ]
+        },
+        "shareAsyncCss": {
+          "description": "Share CSS across dynamic imports in development (default false). Global overrides can persist across routes.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       }
     },

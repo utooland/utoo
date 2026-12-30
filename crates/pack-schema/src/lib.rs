@@ -275,6 +275,10 @@ pub struct SchemaDevServer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_async_chunks: Option<bool>,
 
+    /// Share CSS across dynamic imports in development (default false). Global overrides can persist across routes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_async_css: Option<bool>,
+
     /// Register HMR chunk lists as dynamic chunks load. Defaults to true for lazy imports with HMR.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dynamic_hmr_chunk_lists: Option<bool>,
@@ -1492,6 +1496,7 @@ mod tests {
         // Check for key configuration fields
         assert!(schema_str.contains("entry"));
         assert!(schema_str.contains("allowedHmrOrigins"));
+        assert!(schema_str.contains("shareAsyncCss"));
         assert!(schema_str.contains("externals"));
         assert!(schema_str.contains("optimization"));
         assert!(schema_str.contains("concatenateModules"));
