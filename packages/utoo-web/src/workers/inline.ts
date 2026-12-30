@@ -15,5 +15,11 @@ export function createWorkerFromDataUri(
   const base64 = dataUri.slice(idx + base64Marker.length);
   const code = atob(base64);
   const blob = new Blob([code], { type: "application/javascript" });
-  return new Worker(URL.createObjectURL(blob), options);
+  const url = URL.createObjectURL(blob);
+  try {
+    // The constructor captures the Blob for this worker's script fetch.
+    return new Worker(url, options);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
