@@ -270,7 +270,7 @@ __turbopack_context__.v("/* [project]/library/less_css_modules/input/index.less.
 
 __turbopack_context__.i(12);
 __turbopack_context__.v({
-  "widget-button": "-C211G_widget-button",
+  ["widget-button"]: "-C211G_widget-button",
 });
 }),
 ],

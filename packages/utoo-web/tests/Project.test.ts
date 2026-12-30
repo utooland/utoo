@@ -217,6 +217,8 @@ function createMockOpfs(initialFiles: Record<string, string>) {
     }) as unknown as FileSystemDirectoryHandle;
 
   const install = () => {
+    // Node 20 has no navigator to attach the test OPFS implementation to.
+    if (typeof navigator === "undefined") vi.stubGlobal("navigator", {});
     originalStorageDescriptor = Object.getOwnPropertyDescriptor(
       navigator,
       "storage",

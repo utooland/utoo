@@ -2,5 +2,5 @@
     script: "object"==typeof document?document.currentScript:void 0,
     chunks: ["input_0npg1je-ydtxb.js","styles.css"],
     source: "entry",
-    version: "uJ6eP39umtE"
+    version: "W6BCG+0jRCg"
 });

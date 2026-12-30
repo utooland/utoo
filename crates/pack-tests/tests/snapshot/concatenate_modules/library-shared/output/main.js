@@ -85,8 +85,9 @@ __turbopack_context__.s([]);
 "use strict";
 
 var __TURBOPACK__imported__module__148__ = __turbopack_context__.i(148);
+const __TURBOPACK__imported__binding__default__from__imported__module__148__ = /*#__PURE__*/ __TURBOPACK__imported__module__148__["f"];
 ;
-console.log('x', __TURBOPACK__imported__module__148__["f"]);
+console.log('x', __TURBOPACK__imported__binding__default__from__imported__module__148__);
 __turbopack_context__.s([]);
 }),
 77, ((__turbopack_context__) => {
@@ -97,8 +98,9 @@ __turbopack_context__.s([]);
 // MERGED MODULE: [project]/concatenate_modules/library-shared/input/y/inner.js [library-client] (ecmascript)
 ;
 var __TURBOPACK__imported__module__148__ = __turbopack_context__.i(148);
+const __TURBOPACK__imported__binding__default__from__imported__module__148__ = /*#__PURE__*/ __TURBOPACK__imported__module__148__["f"];
 ;
-console.log('y', __TURBOPACK__imported__module__148__["f"]);
+console.log('y', __TURBOPACK__imported__binding__default__from__imported__module__148__);
 ;
 __turbopack_context__.s([], 77);
 }),

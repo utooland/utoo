@@ -10,15 +10,19 @@ var __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_depend
 var __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.js [library-client] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$side$2d$effect$2d$free$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/library/inline_css_dependencies/node_modules/third-party-side-effect-free/index.js [library-client] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$selective$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/library/inline_css_dependencies/node_modules/third-party-selective/index.js [library-client] (ecmascript)");
+const __TURBOPACK__imported__binding__globalValue__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$global$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$global$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"];
+const __TURBOPACK__imported__binding__loadingStyles__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"];
+const __TURBOPACK__imported__binding__selectiveValue__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$selective$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$selective$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"];
+const __TURBOPACK__imported__binding__sideEffectFreeValue__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$side$2d$effect$2d$free$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$side$2d$effect$2d$free$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"];
 ;
 ;
 ;
 ;
 const dependencyValues = {
-    globalValue: __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$global$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"],
-    loadingStyles: __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"],
-    selectiveValue: __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$selective$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"],
-    sideEffectFreeValue: __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$side$2d$effect$2d$free$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__["f"]
+    globalValue: __TURBOPACK__imported__binding__globalValue__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$global$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    loadingStyles: __TURBOPACK__imported__binding__loadingStyles__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    selectiveValue: __TURBOPACK__imported__binding__selectiveValue__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$selective$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__,
+    sideEffectFreeValue: __TURBOPACK__imported__binding__sideEffectFreeValue__from__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$side$2d$effect$2d$free$2f$index$2e$js__$5b$library$2d$client$5d$__$28$ecmascript$29$__
 };
 __turbopack_context__.s([
     "dependencyValues",
@@ -63,10 +67,10 @@ __turbopack_context__.s([
 "use strict";
 
 var __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$modules$2e$css__$7b$__INLINE_CSS_CONTENT__$3d3e$__$225b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$modules$2e$css__$5b$library$2d$client$5d$__$28$css$2c$__inline__css__content$2922$__$7d$__$5b$library$2d$client$5d$__$28$inline__css$2c$__ecmascript$29$__ = __turbopack_context__.i('[project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.modules.css { INLINE_CSS_CONTENT => "[project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.modules.css [library-client] (css, inline css content)" } [library-client] (inline css, ecmascript)');
-var __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$modules$2e$json$2e5b$json$5d2e$cjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.modules.json.[json].cjs [library-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$modules$2e$json__$5b$library$2d$client$5d$__$28$json__cjs$2c$__ecmascript$29$__ = __turbopack_context__.i("[project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.modules.json [library-client] (json cjs, ecmascript)");
 ;
 ;
-const loadingStyles = __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$modules$2e$json$2e5b$json$5d2e$cjs__$5b$library$2d$client$5d$__$28$ecmascript$29$__["default"];
+const loadingStyles = __TURBOPACK__imported__module__$5b$project$5d2f$library$2f$inline_css_dependencies$2f$node_modules$2f$third$2d$party$2d$precompiled$2f$index$2e$modules$2e$json__$5b$library$2d$client$5d$__$28$json__cjs$2c$__ecmascript$29$__["default"];
 __turbopack_context__.s([
     "f",
     0,
@@ -369,7 +373,7 @@ __turbopack_context__.v("/* [project]/library/inline_css_dependencies/node_modul
 
 __turbopack_context__.v("/* [project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.modules.css [library-client] (css) */\n._loadingItem_fixture_1:before {\n  content: \"\";\n  animation: 1s infinite _fadeInOut_fixture_1;\n}\n\n@keyframes _fadeInOut_fixture_1 {\n  from {\n    opacity: 0;\n  }\n\n  to {\n    opacity: 1;\n  }\n}\n\n");
 }),
-"[project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.modules.json.[json].cjs [library-client] (ecmascript)", ((__turbopack_context__, module, exports) => {
+"[project]/library/inline_css_dependencies/node_modules/third-party-precompiled/index.modules.json [library-client] (json cjs, ecmascript)", ((__turbopack_context__, module, exports) => {
 
 module.exports = {
     "loadingItem": "_loadingItem_fixture_1"

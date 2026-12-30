@@ -35,22 +35,24 @@ var __TURBOPACK__imported__module__61__ = __turbopack_context__.i(61);
 var __TURBOPACK__imported__module__11__ = __turbopack_context__.i(11);
 var __TURBOPACK__imported__module__32__ = __turbopack_context__.i(32);
 var __TURBOPACK__imported__module__81__ = __turbopack_context__.i(81);
+const __TURBOPACK__imported__binding__jsx__from__imported__module__61__ = /*#__PURE__*/ __TURBOPACK__imported__module__61__["f"];
+const __TURBOPACK__imported__binding__a__from__imported__module__81__ = /*#__PURE__*/ __TURBOPACK__imported__module__81__["a"];
 ;
 /** @jsxImportSource @emotion/react */ console.log('hello here');
 ;
 ;
 console.log(__TURBOPACK__imported__module__32__["styled"]);
 ;
-console.log(__TURBOPACK__imported__module__81__["a"]);
+console.log(__TURBOPACK__imported__binding__a__from__imported__module__81__);
 function App({ content }) {
     // @ts-ignore
-    return /*#__PURE__*/ (0, __TURBOPACK__imported__module__61__["f"])("div", {
+    return /*#__PURE__*/ __TURBOPACK__imported__binding__jsx__from__imported__module__61__("div", {
         children: content
     });
 }
 // @ts-ignore
 const root = __TURBOPACK__imported__module__11__["default"].createRoot(document.getElementById('root'));
-root.render(/*#__PURE__*/ (0, __TURBOPACK__imported__module__61__["f"])(App, {
+root.render(/*#__PURE__*/ __TURBOPACK__imported__binding__jsx__from__imported__module__61__(App, {
     content: 'hello'
 }));
 __turbopack_context__.s([]);

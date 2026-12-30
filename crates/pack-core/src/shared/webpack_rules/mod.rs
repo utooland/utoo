@@ -250,3 +250,30 @@ fn style_loader_options(key: &str, options: Map<String, Value>) -> Map<String, V
     loader.insert(key.into(), Value::Object(options));
     loader
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn preserves_explicit_style_options_without_inventing_nulls() {
+        for key in ["sassOptions", "lessOptions"] {
+            let defaults = style_loader_options(key, Map::new());
+            assert!(!defaults.contains_key("implementation"));
+            assert!(!defaults.contains_key("additionalData"));
+            let options =
+                json!({"implementation": null, "prependData": "", "additionalData": "fallback"});
+            let explicit = style_loader_options(key, options.as_object().unwrap().clone());
+            assert_eq!(explicit.get("implementation"), Some(&Value::Null));
+            assert_eq!(explicit["additionalData"], "");
+            assert_eq!(explicit[key], options);
+            let null = style_loader_options(
+                key,
+                Map::from_iter([("additionalData".into(), Value::Null)]),
+            );
+            assert_eq!(null.get("additionalData"), Some(&Value::Null));
+        }
+    }
+}

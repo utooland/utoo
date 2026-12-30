@@ -35,7 +35,7 @@ use turbopack_core::{
     issue::{CollectibleIssuesExt, IssueFilter, IssueSeverity},
     output::{OutputAsset, OutputAssetsReference},
 };
-use turbopack_test_utils::snapshot::{UPDATE, diff, matches_expected, snapshot_issues};
+use turbopack_test_utils::snapshot::{UPDATE, diff, matches_expected, snapshot_issues_with_slugs};
 
 use crate::util::REPO_ROOT;
 
@@ -315,7 +315,7 @@ async fn run(resource: PathBuf) -> Result<PathBuf> {
                 .peek_issues()
                 .get_plain_issues(&IssueFilter::everything())
                 .await?;
-            snapshot_issues(plain_issues, out_path.join("issues")?, &REPO_ROOT)
+            snapshot_issues_with_slugs(plain_issues, out_path.join("issues")?, &REPO_ROOT)
                 .await
                 .context("Unable to handle issues")?;
             Ok(Default::default())

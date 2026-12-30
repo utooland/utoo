@@ -193,7 +193,6 @@ async function main() {
     },
   );
   try {
-    if (seed) return;
     const origin = `http://127.0.0.1:${handle.port}`;
     if (fallback) {
       await checkFallback(origin);
@@ -219,12 +218,25 @@ async function main() {
     await get(b);
     const listPath = findList("dynamic");
     const before = readList(await get(listPath));
+    // Warm the same route in both processes. A fresh in-memory index must
+    // serve the cached route and supply its version for a delayed subscription.
+    const chunk = await get(before.chunks[0]);
+    assert.match(chunk, /SHARED_FACTORY/);
+    if (seed) {
+      console.log(`__SEEDED_LIST__${before.version}`);
+      return;
+    }
+    assert.equal(before.version, process.argv[4]);
     await get(c);
     const after = readList(await get(listPath));
     assert.notEqual(before.version, after.version);
     assert.equal(before.chunks.length, 1);
     assert.equal(after.chunks.length, 2);
     await checkLazyUpdates(origin, listPath, before, after);
+    const edited = readList(await get(listPath));
+    assert.notEqual(edited.version, after.version);
+    const sources = await Promise.all(edited.chunks.map(get));
+    assert(sources.some((source) => source.includes(editMarker)));
     console.log("__LAZY_HMR_EDIT_RECEIVED__");
   } finally {
     await handle.close();

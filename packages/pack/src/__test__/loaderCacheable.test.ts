@@ -83,3 +83,47 @@ module.exports = function (source) {
     fs.rmSync(project, { recursive: true, force: true });
   }
 }, 90_000);
+
+it("resolves style loaders installed beside Pack when the app cannot see them", async () => {
+  // Keep Pack inside the build root but its node_modules outside the app's
+  // lookup paths, as with peer dependencies in a pnpm virtual store.
+  const workspace = path.dirname(root);
+  const project = fs.mkdtempSync(path.join(workspace, "pack-peer-"));
+  try {
+    fs.writeFileSync(
+      path.join(project, "index.js"),
+      'import "./a.less"; import "./b.scss";',
+    );
+    fs.writeFileSync(
+      path.join(project, "a.less"),
+      "@w: 17px; .a { width: @w }",
+    );
+    fs.writeFileSync(
+      path.join(project, "b.scss"),
+      "$w: 29px; .b { width: $w }",
+    );
+    await execute(
+      process.execPath,
+      [
+        path.join(root, "node_modules/vite-node/vite-node.mjs"),
+        path.join(testDir, "loaderCacheableChild.ts"),
+        project,
+        workspace,
+      ],
+      {
+        timeout: 45_000,
+        env: { ...process.env, UTOO_ROOT_PATH: "", NODE_PATH: "" },
+      },
+    );
+    const dist = path.join(project, "dist");
+    const css = fs
+      .readdirSync(dist, { recursive: true })
+      .filter((file) => file.endsWith(".css"))
+      .map((file) => fs.readFileSync(path.join(dist, file), "utf8"))
+      .join("\n");
+    expect(css).toContain("17px");
+    expect(css).toContain("29px");
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+}, 60_000);

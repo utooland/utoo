@@ -143,6 +143,21 @@ afterEach(() => {
 });
 
 describe("webpackLoaders/cjs runtime fidelity", () => {
+  it("keeps the internal schema validator separate from workspace packages", async () => {
+    testState.files.set(
+      "/project/node_modules/schema-utils/index.js",
+      'module.exports = "workspace";',
+    );
+    testState.files.set(
+      "/project/validate.js",
+      `const { validate } = require("@utoo/pack/schema-utils");
+       validate({ type: "string" }, "");
+       self.__testResult = require("schema-utils");`,
+    );
+    await cjs("/project/validate.js", {});
+    expect((globalThis as any).__testResult).toBe("workspace");
+  });
+
   it("throws standard MODULE_NOT_FOUND with requireStack and without internal noise", async () => {
     testState.files.set(
       "/project/loader.js",

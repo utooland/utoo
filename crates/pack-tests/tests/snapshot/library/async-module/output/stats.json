@@ -19,7 +19,7 @@
       "entry": false,
       "recorded": false,
       "id": "main.js",
-      "size": 4425,
+      "size": 5117,
       "hash": "",
       "files": [
         "main.js"
@@ -31,7 +31,7 @@
       "type": "asset",
       "name": "main.js",
       "info": {},
-      "size": 4425,
+      "size": 5117,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -43,7 +43,7 @@
       "type": "asset",
       "name": "main.js.map",
       "info": {},
-      "size": 1712,
+      "size": 1690,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -59,7 +59,7 @@
       "chunks": [
         "main.js"
       ],
-      "size": 1146
+      "size": 1492
     },
     {
       "name": "library/async-module/input/shared.js",
@@ -75,7 +75,7 @@
       "chunks": [
         "main.js"
       ],
-      "size": 915
+      "size": 1088
     },
     {
       "name": "library/async-module/input/index.js",
@@ -91,7 +91,7 @@
       "chunks": [
         "main.js"
       ],
-      "size": 921
+      "size": 1094
     },
     {
       "name": "library/async-module/input/async.js",

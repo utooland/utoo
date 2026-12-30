@@ -34,3 +34,17 @@ describe("HMR subscription", () => {
     expect(onUpdate).toHaveBeenCalledExactlyOnceWith(update);
   });
 });
+
+it("ignores results from a subscription replaced while waiting", async () => {
+  const onResult = vi.fn();
+  const onUpdate = vi.fn();
+  let current = true;
+  async function* changes() {
+    yield { type: "issues" };
+    current = false;
+    yield { type: "restart" };
+  }
+  await consumeHmrSubscription(changes(), onResult, onUpdate, () => current);
+  expect(onResult).toHaveBeenCalledExactlyOnceWith({ type: "issues" });
+  expect(onUpdate).not.toHaveBeenCalled();
+});

@@ -26,8 +26,8 @@ __turbopack_context__.s([
 "[project]/library/node_auto_css_modules/input/index.css?modules [library-server] (css module)", ((__turbopack_context__) => {
 
 __turbopack_context__.v({
-  "primaryButton": "xcHvDW_primaryButton",
-  "title": "xcHvDW_title",
+  ["primaryButton"]: "xcHvDW_primaryButton",
+  ["title"]: "xcHvDW_title",
 });
 }),
 ],

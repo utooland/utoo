@@ -41,6 +41,20 @@ afterEach(() => {
 });
 
 describe("webpackLoaders/polyfills/nodePolyFills", () => {
+  it("recognizes module namespaces during loader dependency tracing", () => {
+    const types = nodePolyFills.util.types;
+    expect(nodePolyFills["node:util"].types).toBe(types);
+    expect(nodePolyFills["util/types"]).toBe(types);
+    expect(nodePolyFills["node:util/types"]).toBe(types);
+    const namespace = Object.create(null, {
+      [Symbol.toStringTag]: { value: "Module" },
+    });
+    expect(types.isModuleNamespaceObject(namespace)).toBe(true);
+    for (const value of [null, undefined, {}, { __esModule: true }, () => {}]) {
+      expect(types.isModuleNamespaceObject(value)).toBe(false);
+    }
+  });
+
   it("wraps source without a leading newline so line 1 stays aligned", () => {
     const wrapped = nodePolyFills.module.wrap("throw new Error()");
     expect(wrapped.split("\n")[0]).toContain("throw new Error()");

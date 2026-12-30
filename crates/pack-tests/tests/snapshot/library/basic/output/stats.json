@@ -19,7 +19,7 @@
       "entry": false,
       "recorded": false,
       "id": "main.js",
-      "size": 2076,
+      "size": 2397,
       "hash": "",
       "files": [
         "main.js"
@@ -31,7 +31,7 @@
       "type": "asset",
       "name": "main.js",
       "info": {},
-      "size": 2076,
+      "size": 2397,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -43,7 +43,7 @@
       "type": "asset",
       "name": "main.js.map",
       "info": {},
-      "size": 1797,
+      "size": 1788,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -67,7 +67,7 @@
       "chunks": [
         "main.js"
       ],
-      "size": 949
+      "size": 1270
     },
     {
       "name": "root EmotionStyled commonjs emotion-styled",

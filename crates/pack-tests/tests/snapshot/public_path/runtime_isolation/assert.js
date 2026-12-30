@@ -16,6 +16,7 @@ const requestedScripts = [];
 const requestedStyles = [];
 const headLinks = [];
 const bodyLinks = [];
+const bodyScripts = [];
 function existingLink(href, rel = "stylesheet", attrs = {}) {
   return {
     href: new URL(href, document.baseURI).href,
@@ -26,8 +27,10 @@ let context;
 
 const document = {
   baseURI: mainBase + "index.html",
-  getElementsByTagName: (tag) =>
-    tag === "link" ? [...headLinks, ...bodyLinks] : [],
+  getElementsByTagName(tag) {
+    if (tag === "script") return bodyScripts;
+    return tag === "link" ? [...headLinks, ...bodyLinks] : [];
+  },
   currentScript: null,
   querySelectorAll: () => [],
   createElement(tagName) {
@@ -96,6 +99,20 @@ async function main() {
   const api = await waitForEntry();
   const initialRequestCount = requestedScripts.length;
   assert.ok(initialRequestCount > 0, "expected the entry chunk to load");
+
+  // The entry script may already be loading in the body. Register it after
+  // the runtime requests it, as an async script would in the browser.
+  bodyScripts.push({
+    getAttribute: (name) => name === "src" ? mainBase + "initial-body.js" : null,
+    addEventListener() {},
+  });
+  const initial = context.TURBOPACK.push({
+    otherChunks: ["initial-body.js"],
+    runtimeModuleIds: [],
+  });
+  await context.TURBOPACK.push(["initial-body.js", "initial-body", () => {}]);
+  await initial;
+  assert.equal(requestedScripts.length, initialRequestCount);
 
   // The initial HTML uses a relative URL. The runtime sees an absolute one.
   headLinks.push(existingLink("./initial.css"));

@@ -14,15 +14,15 @@
     "app": {
       "name": "app",
       "chunks": [
-        "16q9v-e01znjv.js",
-        "turbopack-0it9w29e2oa0j.js"
+        "1tfffz55_a2d2.js",
+        "turbopack-2n4sch6rgvjz8.js"
       ],
       "assets": [
         {
-          "name": "16q9v-e01znjv.js"
+          "name": "1tfffz55_a2d2.js"
         },
         {
-          "name": "turbopack-0it9w29e2oa0j.js"
+          "name": "turbopack-2n4sch6rgvjz8.js"
         }
       ]
     },
@@ -44,11 +44,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "16q9v-e01znjv.js",
-      "size": 1571,
+      "id": "1tfffz55_a2d2.js",
+      "size": 2317,
       "hash": "",
       "files": [
-        "16q9v-e01znjv.js"
+        "1tfffz55_a2d2.js"
       ]
     },
     {
@@ -80,37 +80,37 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "turbopack-0it9w29e2oa0j.js",
+      "id": "turbopack-2n4sch6rgvjz8.js",
       "size": 296,
       "hash": "",
       "files": [
-        "turbopack-0it9w29e2oa0j.js"
+        "turbopack-2n4sch6rgvjz8.js"
       ]
     }
   ],
   "assets": [
     {
       "type": "asset",
-      "name": "16q9v-e01znjv.js",
+      "name": "1tfffz55_a2d2.js",
       "info": {},
-      "size": 1571,
+      "size": 2317,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "16q9v-e01znjv.js"
+        "1tfffz55_a2d2.js"
       ]
     },
     {
       "type": "asset",
-      "name": "16q9v-e01znjv.js.map",
+      "name": "1tfffz55_a2d2.js.map",
       "info": {},
-      "size": 908,
+      "size": 888,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "16q9v-e01znjv.js.map"
+        "1tfffz55_a2d2.js.map"
       ]
     },
     {
@@ -163,26 +163,26 @@
     },
     {
       "type": "asset",
-      "name": "turbopack-0it9w29e2oa0j.js",
+      "name": "turbopack-2n4sch6rgvjz8.js",
       "info": {},
       "size": 296,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "turbopack-0it9w29e2oa0j.js"
+        "turbopack-2n4sch6rgvjz8.js"
       ]
     },
     {
       "type": "asset",
-      "name": "turbopack-0it9w29e2oa0j.js.map",
+      "name": "turbopack-2n4sch6rgvjz8.js.map",
       "info": {},
       "size": 53,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "turbopack-0it9w29e2oa0j.js.map"
+        "turbopack-2n4sch6rgvjz8.js.map"
       ]
     }
   ],
@@ -191,7 +191,7 @@
       "name": "basic/stats_with_server_and_libraries/input/a.ts",
       "id": "[project]/basic/stats_with_server_and_libraries/input/a.ts [client] (ecmascript)",
       "chunks": [
-        "16q9v-e01znjv.js"
+        "1tfffz55_a2d2.js"
       ],
       "size": 107
     },
@@ -207,15 +207,15 @@
       "name": "basic/stats_with_server_and_libraries/input/app.ts",
       "id": "[project]/basic/stats_with_server_and_libraries/input/app.ts [client] (ecmascript)",
       "chunks": [
-        "16q9v-e01znjv.js"
+        "1tfffz55_a2d2.js"
       ],
-      "size": 923
+      "size": 1669
     },
     {
       "name": "basic/stats_with_server_and_libraries/input/b.ts",
       "id": "[project]/basic/stats_with_server_and_libraries/input/b.ts [client] (ecmascript)",
       "chunks": [
-        "16q9v-e01znjv.js"
+        "1tfffz55_a2d2.js"
       ],
       "size": 107
     },
