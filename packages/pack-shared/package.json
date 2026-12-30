@@ -27,7 +27,7 @@
     "prepublishOnly": "turbo run build --filter=@utoo/pack-shared"
   },
   "dependencies": {
-    "@babel/code-frame": "^7.29.0",
+    "@babel/code-frame": "7.29.20",
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
