@@ -1,13 +1,16 @@
 // MessagePort-based HMR connection for browser environments (utoo-web)
 // This replaces WebSocket when running in an iframe with HmrServer
 
+import type { BrowserToTerminal } from "./browser-logs";
+
 type WebSocketMessage =
   | {
       type: "turbopack-connected";
+      browserToTerminal?: BrowserToTerminal;
     }
   | {
       type: "turbopack-message";
-      data: Record<string, any>;
+      data: Record<string, any> | Array<Record<string, any>>;
     };
 
 let port: MessagePort | null = null;
@@ -26,11 +29,13 @@ export function addMessageListener(
   eventCallbacks.push(callback);
 }
 
-export function sendMessage(data: any) {
+export function sendMessage(data: any): boolean {
   if (port) {
     const message = typeof data === "string" ? data : JSON.stringify(data);
     port.postMessage(message);
+    return true;
   }
+  return false;
 }
 
 export interface HMROptions {
@@ -61,7 +66,10 @@ function handleMessage(event: MessageEvent<string>) {
       serverSessionId = msg.data.sessionId;
 
       // Convert to turbopack format and trigger handleSocketConnected
-      const connected: WebSocketMessage = { type: "turbopack-connected" };
+      const connected: WebSocketMessage = {
+        type: "turbopack-connected",
+        browserToTerminal: msg.data?.browserToTerminal,
+      };
       dispatchMessage(connected);
       return;
     }
@@ -93,8 +101,6 @@ function handleMessage(event: MessageEvent<string>) {
       dispatchMessage(turbopackMessage);
       return;
     }
-
-    // TODO: handle rest msg.actions
   } catch (e) {
     console.error("[HMR] Failed to parse message:", e);
   }

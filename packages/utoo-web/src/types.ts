@@ -261,7 +261,8 @@ export interface DevSession {
   hmrSubscribe(
     identifier: string,
     callback: (update: unknown) => void,
-  ): Promise<void>;
+    expectedVersion?: string,
+  ): Promise<() => void>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -275,18 +276,18 @@ export interface ProjectEndpoint {
   /**
    * Subscribe to HMR events for a specific identifier.
    * Returns a Promise that resolves when the subscription is set up.
-   * Matches NAPI signature: project_hmr_events(project, identifier, func) -> RootTask
-   * Callback receives: { result: ClientUpdateInstruction, issues: Issue[], diagnostics: Diagnostic[] }
+   * Matches NAPI signature: project_hmr_events(project, identifier, func, expected_version) -> RootTask
    */
   hmrSubscribe: (
     identifier: string,
     callback: (update: unknown) => void,
-  ) => void | Promise<void>;
+    expectedVersion?: string,
+  ) => void | Promise<void> | Promise<number | undefined> | Promise<() => void>;
   /** Subscribe to compilation lifecycle events (start/end). */
   updateInfoSubscribe: (
     aggregationMs: number,
     callback: (message: UpdateMessage) => void,
-  ) => void;
+  ) => void | number | (() => void);
   readFile(path: string): Promise<Uint8Array>;
   readFile(path: string, encoding?: "utf8"): Promise<string>;
   writeFile(
@@ -314,13 +315,27 @@ export type RemoteDevArgs = [
   persistentCacheMaxCompressedBytes?: number,
 ];
 
-export type RemoteProjectEndpoint = Omit<ProjectEndpoint, "dev"> & {
+export type RemoteProjectEndpoint = Omit<
+  ProjectEndpoint,
+  "dev" | "hmrSubscribe" | "updateInfoSubscribe"
+> & {
   mount: (
     opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">,
   ) => Promise<void>;
   dispose: () => Promise<void>;
   dev: (...args: RemoteDevArgs) => Promise<{ sessionId: number } | undefined>;
   stopDev: (sessionId?: number) => Promise<void>;
+  hmrSubscribe: (
+    identifier: string,
+    callback: (update: unknown) => void,
+    expectedVersion?: string,
+  ) => Promise<number | undefined>;
+  hmrUnsubscribe: (subscriptionId: number) => Promise<boolean>;
+  updateInfoSubscribe: (
+    aggregationMs: number,
+    callback: (message: UpdateMessage) => void,
+  ) => Promise<number | undefined>;
+  updateInfoUnsubscribe: (subscriberId: number) => Promise<boolean>;
 };
 
 export interface ProjectOptions {

@@ -140,7 +140,7 @@ export class Project {
      * Subscribe to HMR events for a specific identifier.
      * Returns a RootTask that must be held by JS to keep the subscription active.
      */
-    static hmrEvents(identifier: string, callback: Function): Promise<RootTask>;
+    static hmrEvents(identifier: string, callback: Function, expected_version?: string | null): Promise<RootTask>;
     static init(thread_url: string): void;
     /**
      * Install dependencies from `package-lock.json` into immutable `.pack` archives.
@@ -159,8 +159,13 @@ export class Project {
     /**
      * Subscribe to compilation lifecycle events.
      * Emits "start" when computation begins, "end" when idle for aggregation_ms.
+     * Returns a subscriber ID that can be passed to `updateInfoUnsubscribe`.
      */
-    static updateInfoSubscribe(aggregation_ms: number, callback: Function): void;
+    static updateInfoSubscribe(aggregation_ms: number, callback: Function): number;
+    /**
+     * Unsubscribe a previously registered `updateInfoSubscribe` listener by ID.
+     */
+    static updateInfoUnsubscribe(subscriber_id: number): boolean;
     /**
      * Write all entrypoints to disk.
      */
@@ -301,13 +306,14 @@ export interface InitOutput {
     readonly project_dispose: () => any;
     readonly project_entrypointsSubscribe: (a: any, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => any;
     readonly project_gzip: (a: any) => any;
-    readonly project_hmrEvents: (a: number, b: number, c: any) => any;
+    readonly project_hmrEvents: (a: number, b: number, c: any, d: number, e: number) => any;
     readonly project_init: (a: number, b: number) => void;
     readonly project_install: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly project_setCwd: (a: number, b: number) => void;
     readonly project_sigMd5: (a: any) => any;
     readonly project_stopDev: () => any;
-    readonly project_updateInfoSubscribe: (a: number, b: any) => void;
+    readonly project_updateInfoSubscribe: (a: number, b: any) => number;
+    readonly project_updateInfoUnsubscribe: (a: number) => number;
     readonly project_writeAllToDisk: (a: any) => void;
     readonly initLogFilter: (a: number, b: number) => void;
     readonly init_pack: () => void;

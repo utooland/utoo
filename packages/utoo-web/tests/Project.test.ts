@@ -22,11 +22,22 @@ class MockWorker extends EventTarget {
   static buildCalls: Array<{ options: unknown }> = [];
   static depsCalls: Array<unknown> = [];
   static hmrSubscribeCalls: Array<{
+    subscriptionId: number;
     connectionIndex: number;
     identifier: string;
     callback: (update: unknown) => void;
+    expectedVersion?: string;
   }> = [];
+  static hmrUnsubscribeCalls: number[] = [];
+  static updateInfoSubscribeCalls: Array<{
+    subscriberId: number;
+    aggregationMs: number;
+    callback: (message: unknown) => void;
+  }> = [];
+  static updateInfoUnsubscribeCalls: number[] = [];
   static nextConnectionIndex = 0;
+  static nextSubscriptionId = 0;
+  static nextUpdateSubscriberId = 0;
   static buildImpl: (options: unknown) => Promise<unknown> = () =>
     new Promise<void>(() => {});
   static devImpl?: (
@@ -107,12 +118,37 @@ class MockWorker extends EventTarget {
           hmrSubscribe: async (
             identifier: string,
             callback: (update: unknown) => void,
+            expectedVersion?: string,
           ) => {
+            const subscriptionId = ++MockWorker.nextSubscriptionId;
             MockWorker.hmrSubscribeCalls.push({
+              subscriptionId,
               connectionIndex,
               identifier,
               callback,
+              expectedVersion,
             });
+            return subscriptionId;
+          },
+          hmrUnsubscribe: async (subscriptionId: number) => {
+            MockWorker.hmrUnsubscribeCalls.push(subscriptionId);
+            return true;
+          },
+          updateInfoSubscribe: async (
+            aggregationMs: number,
+            callback: (message: unknown) => void,
+          ) => {
+            const subscriberId = ++MockWorker.nextUpdateSubscriberId;
+            MockWorker.updateInfoSubscribeCalls.push({
+              subscriberId,
+              aggregationMs,
+              callback,
+            });
+            return subscriberId;
+          },
+          updateInfoUnsubscribe: async (subscriberId: number) => {
+            MockWorker.updateInfoUnsubscribeCalls.push(subscriberId);
+            return true;
           },
           dispose: () => MockWorker.dispose(),
         },
@@ -241,7 +277,12 @@ beforeEach(() => {
   MockWorker.buildCalls = [];
   MockWorker.depsCalls = [];
   MockWorker.hmrSubscribeCalls = [];
+  MockWorker.hmrUnsubscribeCalls = [];
+  MockWorker.updateInfoSubscribeCalls = [];
+  MockWorker.updateInfoUnsubscribeCalls = [];
   MockWorker.nextConnectionIndex = 0;
+  MockWorker.nextSubscriptionId = 0;
+  MockWorker.nextUpdateSubscriberId = 0;
   MockWorker.buildImpl = () => new Promise<void>(() => {});
   MockWorker.devImpl = undefined;
   MockWorker.stopDevImpl = undefined;
@@ -727,7 +768,7 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
     ]);
   });
 
-  it("deduplicates HmrServer forwarding per DevSession and isolates same-origin projects", async () => {
+  it("maintains per-client HMR subscriptions per DevSession and isolates same-origin projects", async () => {
     const projectA = createProject();
     const projectB = createProject();
     try {
@@ -738,6 +779,7 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
         let port!: MessagePort;
         const received: unknown[] = [];
         const iframe = {
+          isConnected: true,
           contentWindow: {
             postMessage: (
               _msg: unknown,
@@ -754,9 +796,13 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
         return {
           iframe,
           received,
-          subscribe: (path: string) =>
+          subscribe: (path: string, version?: string) =>
             port.postMessage(
-              JSON.stringify({ type: "turbopack-subscribe", path }),
+              JSON.stringify({ type: "turbopack-subscribe", path, version }),
+            ),
+          unsubscribe: (path: string) =>
+            port.postMessage(
+              JSON.stringify({ type: "turbopack-unsubscribe", path }),
             ),
         };
       };
@@ -765,41 +811,70 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
       const frameA2 = makeIframe();
       const frameB = makeIframe();
 
-      sessionA.connectHmrIframe(frameA1.iframe);
-      sessionA.connectHmrIframe(frameA2.iframe);
+      const clientA1 = sessionA.connectHmrIframe(frameA1.iframe)!;
+      const clientA2 = sessionA.connectHmrIframe(frameA2.iframe)!;
       sessionB.connectHmrIframe(frameB.iframe);
 
-      frameA1.subscribe("main.js");
-      frameA2.subscribe("main.js");
-      frameB.subscribe("main.js");
+      frameA1.subscribe("main.js", "ver-a1");
+      frameA2.subscribe("main.js", "ver-a2");
+      frameB.subscribe("main.js", "ver-b");
 
       await vi.waitFor(() =>
-        expect(MockWorker.hmrSubscribeCalls).toHaveLength(2),
+        expect(MockWorker.hmrSubscribeCalls).toHaveLength(3),
       );
-      expect(
-        MockWorker.hmrSubscribeCalls.map((c) => c.connectionIndex).sort(),
-      ).toEqual([0, 1]);
-
-      const observerAUpdates: unknown[] = [];
-      await sessionA.hmrSubscribe("main.js", (u) => observerAUpdates.push(u));
-
-      const conn0Sub = MockWorker.hmrSubscribeCalls.find(
+      const conn0Subs = MockWorker.hmrSubscribeCalls.filter(
         (c) => c.connectionIndex === 0,
-      )!;
-      await conn0Sub.callback({ type: "partial", hash: "A1" });
+      );
+      const conn1Subs = MockWorker.hmrSubscribeCalls.filter(
+        (c) => c.connectionIndex === 1,
+      );
+      expect(conn0Subs).toHaveLength(2);
+      expect(conn0Subs.map((c) => c.expectedVersion).sort()).toEqual([
+        "ver-a1",
+        "ver-a2",
+      ]);
+      expect(conn1Subs).toHaveLength(1);
+      expect(conn1Subs[0].expectedVersion).toBe("ver-b");
+
+      const subA1 = conn0Subs.find((c) => c.expectedVersion === "ver-a1")!;
+      const subA2 = conn0Subs.find((c) => c.expectedVersion === "ver-a2")!;
+      await subA1.callback({ type: "partial", instruction: { tag: "a1" } });
+      await clientA1.ready;
 
       await vi.waitFor(() => {
         expect(
           frameA1.received.filter((m: any) => m.action === "turbopack-message"),
         ).toHaveLength(1);
+      });
+      // Second client on the same DevSession has its own baseline and does not receive A1's update.
+      expect(
+        frameA2.received.filter((m: any) => m.action === "turbopack-message"),
+      ).toHaveLength(0);
+
+      await subA2.callback({ type: "partial", instruction: { tag: "a2" } });
+      await clientA2.ready;
+      await vi.waitFor(() => {
         expect(
           frameA2.received.filter((m: any) => m.action === "turbopack-message"),
         ).toHaveLength(1);
       });
+
       // Project B's iframe never receives updates emitted by Project A.
       expect(
         frameB.received.filter((m: any) => m.action === "turbopack-message"),
       ).toHaveLength(0);
+
+      // Reconnecting the same iframe closes the old client and unsubscribes its WASM RootTask.
+      sessionA.connectHmrIframe(frameA1.iframe);
+      await vi.waitFor(() =>
+        expect(MockWorker.hmrUnsubscribeCalls).toContain(subA1.subscriptionId),
+      );
+
+      // Explicit turbopack-unsubscribe also releases the Worker HMR RootTask.
+      frameA2.unsubscribe("main.js");
+      await vi.waitFor(() =>
+        expect(MockWorker.hmrUnsubscribeCalls).toContain(subA2.subscriptionId),
+      );
 
       await sessionA.close();
       await sessionB.close();
@@ -807,6 +882,117 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
       await projectA.dispose();
       await projectB.dispose();
     }
+  });
+
+  it("delivers dev onUpdate issues and broadcasts BUILT without process global", async () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "process",
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let workerOnUpdate: ((result: unknown) => void) | undefined;
+
+    MockWorker.devImpl = async (_config, onUpdate) => {
+      workerOnUpdate = onUpdate as (result: unknown) => void;
+      return { sessionId: 1 };
+    };
+
+    try {
+      Object.defineProperty(globalThis, "process", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+
+      project = createProject();
+      const onUpdateResults: unknown[] = [];
+      const session = await project.dev({
+        onUpdate: (result) => onUpdateResults.push(result),
+      });
+
+      let port!: MessagePort;
+      const received: any[] = [];
+      const iframe = {
+        isConnected: true,
+        contentWindow: {
+          postMessage: (
+            _msg: unknown,
+            _origin: string,
+            transfer?: Transferable[],
+          ) => {
+            port = transfer![0] as MessagePort;
+            port.onmessage = (event) => {
+              received.push(JSON.parse(String(event.data)));
+            };
+          },
+        },
+      } as unknown as HTMLIFrameElement;
+
+      session.connectHmrIframe(iframe);
+
+      const syntaxIssue = {
+        severity: "error",
+        stage: "parse",
+        filePath: "[project]/src/App.tsx",
+        title: { type: "text", value: "Parsing failed" },
+        documentationLink: "",
+        source: {
+          source: {
+            ident: "[project]/src/App.tsx",
+            content: "const broken = ;\n",
+          },
+          range: {
+            start: { line: 0, column: 15 },
+            end: { line: 0, column: 16 },
+          },
+        },
+      };
+
+      workerOnUpdate?.({ issues: [syntaxIssue] });
+
+      await vi.waitFor(() => {
+        expect(onUpdateResults).toHaveLength(1);
+        expect(received.some((m) => m.action === "built")).toBe(true);
+      });
+
+      const builtMsg = received.find((m) => m.action === "built");
+      expect(builtMsg.errors).toHaveLength(1);
+      expect(builtMsg.errors[0].message).toContain("const broken = ;");
+
+      await session.close();
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, "process", originalDescriptor);
+      }
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("returns an unsubscribe handle from updateInfoSubscribe", async () => {
+    project = createProject();
+    await project.mount();
+
+    const events: unknown[] = [];
+    const unsubscribe = project.updateInfoSubscribe(30, (msg) =>
+      events.push(msg),
+    );
+
+    await vi.waitFor(() =>
+      expect(MockWorker.updateInfoSubscribeCalls).toHaveLength(1),
+    );
+    const subCall = MockWorker.updateInfoSubscribeCalls[0];
+    expect(subCall.aggregationMs).toBe(30);
+
+    subCall.callback({ updateType: "start", value: null });
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+
+    unsubscribe();
+    unsubscribe();
+    await vi.waitFor(() =>
+      expect(MockWorker.updateInfoUnsubscribeCalls).toEqual([
+        subCall.subscriberId,
+      ]),
+    );
   });
 });
 

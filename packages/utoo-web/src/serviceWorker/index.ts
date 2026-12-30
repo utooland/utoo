@@ -1,15 +1,75 @@
 import { SWMessageType } from "../message";
 import { Project } from "../project/Project";
-import { ProjectEndpoint } from "../types";
 
-declare let self: ServiceWorkerGlobalScope;
+declare const self: ServiceWorkerGlobalScope;
 
 const HANDSHAKE_TIMEOUT = 10000; // 10 seconds
 const HANDSHAKE_WARNING_INTERVAL = 3000; // 3 seconds
 
+const MIME_BY_EXTENSION: Record<string, string> = {
+  ".avif": "image/avif",
+  ".cjs": "application/javascript",
+  ".css": "text/css",
+  ".gif": "image/gif",
+  ".htm": "text/html",
+  ".html": "text/html",
+  ".ico": "image/x-icon",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".js": "application/javascript",
+  ".json": "application/json",
+  ".map": "application/json",
+  ".mjs": "application/javascript",
+  ".otf": "font/otf",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".ttf": "font/ttf",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".xml": "application/xml",
+};
+
+export function resolveMimeType(projectPath: string): string {
+  const cleanPath = projectPath.split("?", 1)[0].split("#", 1)[0];
+  const lastSlash = cleanPath.lastIndexOf("/");
+  const fileName =
+    lastSlash === -1 ? cleanPath : cleanPath.slice(lastSlash + 1);
+  const dotIndex = fileName.lastIndexOf(".");
+  if (dotIndex === -1) {
+    return "application/octet-stream";
+  }
+  const ext = fileName.slice(dotIndex).toLowerCase();
+  return MIME_BY_EXTENSION[ext] ?? "application/octet-stream";
+}
+
+export function resolveScopedProjectPath(
+  pathname: string,
+  scope: string,
+  targetDirToCwd?: string | null,
+): string | null {
+  const normalizedScope =
+    !scope || scope === "/" ? "/" : scope.replace(/\/+$/, "");
+
+  let subPath: string;
+  if (normalizedScope === "/") {
+    subPath = pathname.startsWith("/") ? pathname : `/${pathname}`;
+  } else if (pathname === normalizedScope) {
+    subPath = "/index.html";
+  } else if (pathname.startsWith(`${normalizedScope}/`)) {
+    subPath = pathname.slice(normalizedScope.length);
+  } else {
+    return null;
+  }
+
+  const baseDir = (targetDirToCwd ?? ".").replace(/\/+$/, "") || ".";
+  return `${baseDir}${subPath}`;
+}
+
 let _resolve: () => void;
 let _handshakeCompleted = false;
-
 let _promise: Promise<void> = new Promise((resolve) => {
   _resolve = () => {
     _handshakeCompleted = true;
@@ -17,35 +77,75 @@ let _promise: Promise<void> = new Promise((resolve) => {
   };
 });
 
-let _projectEndpoint: ProjectEndpoint;
+let _projectEndpoint: ReturnType<typeof Project.fork>;
 
-const params = new URLSearchParams(self.location.search);
-const _serviceWorkerScope = params.get("scope");
-const _targetDirToCwd = params.get("targetDirToCwd");
+const isServiceWorkerRuntime =
+  typeof self !== "undefined" &&
+  typeof (self as Partial<ServiceWorkerGlobalScope>).skipWaiting ===
+    "function" &&
+  typeof self.location?.search === "string";
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(self.skipWaiting());
-});
+const params = isServiceWorkerRuntime
+  ? new URLSearchParams(self.location.search)
+  : null;
+const _serviceWorkerScope = params?.get("scope") ?? null;
+const _targetDirToCwd = params?.get("targetDirToCwd") ?? null;
 
-self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
-});
+if (isServiceWorkerRuntime && typeof self.addEventListener === "function") {
+  self.addEventListener("install", (event: ExtendableEvent) => {
+    event.waitUntil(self.skipWaiting());
+  });
 
-self.addEventListener("message", (event) => {
-  if (event.data && event.data[SWMessageType.HandShake] === true) {
-    console.log("[ServiceWorker] Handshake message received");
-    _projectEndpoint = Project.fork(
-      new MessageChannel(),
-      event.source as Client,
+  self.addEventListener("activate", (event: ExtendableEvent) => {
+    event.waitUntil(self.clients.claim());
+  });
+
+  self.addEventListener("message", (event: ExtendableMessageEvent) => {
+    if (event.data && event.data[SWMessageType.HandShake] === true) {
+      console.log("[ServiceWorker] Handshake message received");
+      _projectEndpoint = Project.fork(
+        new MessageChannel(),
+        event.source as Client,
+      );
+      _resolve();
+      console.log("[ServiceWorker] Handshake completed, ProjectEndpoint ready");
+    } else if (event.data && event.data[SWMessageType.HeartbeatPing] === true) {
+      (event.source as Client).postMessage({
+        [SWMessageType.HeartbeatPong]: true,
+      });
+    }
+  });
+
+  self.addEventListener("fetch", (event: FetchEvent) => {
+    if (typeof _serviceWorkerScope !== "string") {
+      return;
+    }
+    const url = new URL(event.request.url);
+    const relativePathToCwd = resolveScopedProjectPath(
+      url.pathname,
+      _serviceWorkerScope,
+      _targetDirToCwd,
     );
-    _resolve();
-    console.log("[ServiceWorker] Handshake completed, ProjectEndpoint ready");
-  } else if (event.data && event.data[SWMessageType.HeartbeatPing] === true) {
-    (event.source as Client).postMessage({
-      [SWMessageType.HeartbeatPong]: true,
-    });
-  }
-});
+    if (relativePathToCwd === null) {
+      return;
+    }
+
+    event.respondWith(
+      (async () => {
+        try {
+          await waitForHandshake(event.request.url);
+        } catch (e) {
+          console.error((e as Error).message);
+          return new Response((e as Error).message, {
+            status: 503,
+            statusText: "Service Unavailable",
+          });
+        }
+        return readFileFromProject(relativePathToCwd);
+      })(),
+    );
+  });
+}
 
 async function waitForHandshake(requestUrl: string): Promise<void> {
   if (_handshakeCompleted) return;
@@ -77,46 +177,10 @@ async function waitForHandshake(requestUrl: string): Promise<void> {
   }
 }
 
-self.addEventListener("fetch", (event: FetchEvent) => {
-  let { url: urlStr } = event.request;
-  let url = new URL(urlStr);
-  if (typeof _serviceWorkerScope === "string") {
-    if (url.pathname.startsWith(_serviceWorkerScope)) {
-      event.respondWith(
-        (async () => {
-          try {
-            await waitForHandshake(urlStr);
-          } catch (e) {
-            console.error((e as Error).message);
-            return new Response((e as Error).message, {
-              status: 503,
-              statusText: "Service Unavailable",
-            });
-          }
-          const relativePathToCwd =
-            (_targetDirToCwd ?? ".") +
-            url.pathname.replace(_serviceWorkerScope, "");
-          return readFileFromProject(relativePathToCwd);
-        })(),
-      );
-    }
-  }
-});
-
 async function readFileFromProject(projectPath: string): Promise<Response> {
   try {
     const content = await _projectEndpoint.readFile(projectPath);
-
-    let mimeType = "application/octet-stream";
-    if (projectPath.endsWith(".js")) {
-      mimeType = "application/javascript";
-    } else if (projectPath.endsWith(".css")) {
-      mimeType = "text/css";
-    } else if (projectPath.endsWith(".html")) {
-      mimeType = "text/html";
-    } else if (projectPath.endsWith(".json")) {
-      mimeType = "application/json";
-    }
+    const mimeType = resolveMimeType(projectPath);
 
     return new Response(content, {
       headers: {
@@ -126,7 +190,7 @@ async function readFileFromProject(projectPath: string): Promise<Response> {
           : {}),
       },
     });
-  } catch (e) {
+  } catch {
     console.error(`File ${projectPath} not found`);
     return new Response("Not Found", { status: 404 });
   }
