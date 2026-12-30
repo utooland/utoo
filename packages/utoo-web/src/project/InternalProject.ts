@@ -25,6 +25,7 @@ import {
   runLoaderWorkerPool,
 } from "../webpackLoaders/loaderWorkerPool";
 import { DevTaskTracker } from "./devTaskTracker";
+import { serializeConfigForWasm } from "./serializeConfig";
 
 class InternalEndpoint implements RemoteProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
@@ -98,7 +99,7 @@ class InternalEndpoint implements RemoteProjectEndpoint {
         options.persistentCacheMaxCompressedBytes;
     }
     if (options?.config) {
-      buildOptions.config = options.config;
+      buildOptions.config = serializeConfigForWasm(options.config);
     }
     if (options?.watchOptions?.ignored) {
       buildOptions.watchIgnored = options.watchOptions.ignored;
@@ -138,7 +139,7 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     }
 
     const rootTask = await ProjectInternal.entrypointsSubscribe(
-      config,
+      serializeConfigForWasm(config),
       (result: any) => {
         onUpdate?.(result);
       },

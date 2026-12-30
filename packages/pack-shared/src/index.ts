@@ -13,6 +13,7 @@ export {
   type SourcePos,
 } from "./issue";
 export { decodeMagicIdentifier } from "./magicIdentifier";
+export * from "./ruleCondition";
 export {
   renderStyledStringToErrorAnsi,
   type StyledString,

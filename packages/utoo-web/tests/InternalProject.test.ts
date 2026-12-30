@@ -1,6 +1,8 @@
+import { compatOptionsFromWebpack } from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import { describe, expect, it, vi } from "vitest";
 import { DevTaskTracker } from "../src/project/devTaskTracker";
+import { serializeConfigForWasm } from "../src/project/serializeConfig";
 
 const installSpy = vi.hoisted(() => vi.fn(async () => {}));
 
@@ -230,5 +232,105 @@ describe("InternalEndpoint.install", () => {
     } finally {
       internalEndpoint.wasmInit = prevWasmInit;
     }
+  });
+});
+
+describe("serializeConfigForWasm", () => {
+  it("returns undefined or configs without module.rules unchanged", () => {
+    expect(serializeConfigForWasm(undefined)).toBeUndefined();
+
+    const simpleConfig = { mode: "development" as const };
+    expect(serializeConfigForWasm(simpleConfig)).toBe(simpleConfig);
+  });
+
+  it("serializes module.rules[].condition including compatOptionsFromWebpack() without mutating caller config", () => {
+    const { config: compat } = compatOptionsFromWebpack({
+      module: {
+        rules: [
+          {
+            test: /\.svg$/i,
+            exclude: /node_modules/,
+            use: ["raw-loader"],
+          },
+        ],
+      },
+    });
+    const callerConfig = {
+      module: {
+        rules: {
+          "*.tsx": {
+            condition: {
+              all: [
+                { not: "foreign" as const },
+                { path: "./src/main.tsx" },
+                { path: /\.tsx$/ },
+                { content: /foo/i },
+              ],
+            },
+            loaders: [{ loader: "probe-loader" }],
+          },
+          ...compat.module!.rules!,
+        },
+      },
+    };
+
+    const serialized = serializeConfigForWasm(callerConfig);
+    expect(serialized).toEqual({
+      module: {
+        rules: {
+          "*.tsx": {
+            condition: {
+              all: [
+                { not: "foreign" },
+                { path: { type: "glob", value: "./src/main.tsx" } },
+                {
+                  path: {
+                    type: "regex",
+                    value: { source: "\\.tsx$", flags: "" },
+                  },
+                },
+                { content: { source: "foo", flags: "i" } },
+              ],
+            },
+            loaders: [{ loader: "probe-loader" }],
+          },
+          "*.svg": {
+            as: "*.js",
+            condition: {
+              all: [
+                {
+                  path: {
+                    type: "regex",
+                    value: { source: "\\.svg$", flags: "i" },
+                  },
+                },
+                {
+                  not: {
+                    path: {
+                      type: "regex",
+                      value: { source: "node_modules", flags: "" },
+                    },
+                  },
+                },
+              ],
+            },
+            loaders: [{ loader: "raw-loader", options: {} }],
+          },
+        },
+      },
+    });
+
+    // Idempotent when called again on already-serialized output.
+    expect(serializeConfigForWasm(serialized)).toEqual(serialized);
+
+    // Caller object must remain unmutated.
+    expect(callerConfig.module.rules["*.tsx"].condition).toEqual({
+      all: [
+        { not: "foreign" },
+        { path: "./src/main.tsx" },
+        { path: /\.tsx$/ },
+        { content: /foo/i },
+      ],
+    });
   });
 });
