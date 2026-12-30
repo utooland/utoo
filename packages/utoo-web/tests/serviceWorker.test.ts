@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SWMessageType } from "../src/message";
 import {
+  buildProjectResponseHeaders,
   resolveMimeType,
   resolveScopedProjectPath,
 } from "../src/serviceWorker/index";
@@ -41,6 +42,18 @@ describe("ServiceWorker MIME and scope path resolution", () => {
       "./dist/assets/app.js",
     );
     expect(resolveScopedProjectPath("/main.js", "/")).toBe("./main.js");
+  });
+
+  it("disables HTTP caching on ServiceWorker project asset responses", () => {
+    expect(buildProjectResponseHeaders("application/javascript")).toEqual({
+      "Cache-Control": "no-store",
+      "Content-Type": "application/javascript",
+    });
+    expect(buildProjectResponseHeaders("text/html")).toEqual({
+      "Cache-Control": "no-store",
+      "Content-Type": "text/html",
+      "Cross-Origin-Embedder-Policy": "credentialless",
+    });
   });
 });
 

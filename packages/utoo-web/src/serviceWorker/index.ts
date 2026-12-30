@@ -177,18 +177,25 @@ async function waitForHandshake(requestUrl: string): Promise<void> {
   }
 }
 
+export function buildProjectResponseHeaders(
+  mimeType: string,
+): Record<string, string> {
+  return {
+    "Cache-Control": "no-store",
+    "Content-Type": mimeType,
+    ...(mimeType === "text/html"
+      ? { "Cross-Origin-Embedder-Policy": "credentialless" }
+      : {}),
+  };
+}
+
 async function readFileFromProject(projectPath: string): Promise<Response> {
   try {
     const content = await _projectEndpoint.readFile(projectPath);
     const mimeType = resolveMimeType(projectPath);
 
     return new Response(content, {
-      headers: {
-        "Content-Type": mimeType,
-        ...(mimeType === "text/html"
-          ? { "Cross-Origin-Embedder-Policy": "credentialless" }
-          : {}),
-      },
+      headers: buildProjectResponseHeaders(mimeType),
     });
   } catch {
     console.error(`File ${projectPath} not found`);

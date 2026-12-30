@@ -50,6 +50,15 @@ class MockWorker extends EventTarget {
     persistentCacheMaxCompressedBytes: unknown,
   ) => Promise<{ sessionId: number }>;
   static stopDevImpl?: (sessionId?: number) => Promise<void>;
+  static hmrSubscribeImpl?: (
+    identifier: string,
+    callback: (update: unknown) => void,
+    expectedVersion?: string,
+  ) => Promise<number | undefined>;
+  static updateInfoSubscribeImpl?: (
+    aggregationMs: number,
+    callback: (message: unknown) => void,
+  ) => Promise<number>;
   static nextSessionId = 0;
 
   readonly messages: unknown[] = [];
@@ -120,6 +129,13 @@ class MockWorker extends EventTarget {
             callback: (update: unknown) => void,
             expectedVersion?: string,
           ) => {
+            if (MockWorker.hmrSubscribeImpl) {
+              return MockWorker.hmrSubscribeImpl(
+                identifier,
+                callback,
+                expectedVersion,
+              );
+            }
             const subscriptionId = ++MockWorker.nextSubscriptionId;
             MockWorker.hmrSubscribeCalls.push({
               subscriptionId,
@@ -138,6 +154,12 @@ class MockWorker extends EventTarget {
             aggregationMs: number,
             callback: (message: unknown) => void,
           ) => {
+            if (MockWorker.updateInfoSubscribeImpl) {
+              return MockWorker.updateInfoSubscribeImpl(
+                aggregationMs,
+                callback,
+              );
+            }
             const subscriberId = ++MockWorker.nextUpdateSubscriberId;
             MockWorker.updateInfoSubscribeCalls.push({
               subscriberId,
@@ -286,6 +308,8 @@ beforeEach(() => {
   MockWorker.buildImpl = () => new Promise<void>(() => {});
   MockWorker.devImpl = undefined;
   MockWorker.stopDevImpl = undefined;
+  MockWorker.hmrSubscribeImpl = undefined;
+  MockWorker.updateInfoSubscribeImpl = undefined;
   MockWorker.nextSessionId = 0;
   vi.stubGlobal("Worker", MockWorker);
   vi.stubGlobal("window", new EventTarget());
@@ -993,6 +1017,126 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
         subCall.subscriberId,
       ]),
     );
+  });
+
+  it("disposes late in-flight subscriptions on early unsubscribe and isolates HMR subscription errors per client", async () => {
+    let resolveLateUpdateSub!: (id: number) => void;
+    MockWorker.updateInfoSubscribeImpl = () =>
+      new Promise<number>((resolve) => {
+        resolveLateUpdateSub = resolve;
+      });
+
+    let resolveLateHmrSub!: (id: number) => void;
+    MockWorker.hmrSubscribeImpl = async (
+      identifier,
+      callback,
+      expectedVersion,
+    ) => {
+      if (identifier === "broken.js") {
+        throw new Error("outdated session");
+      }
+      if (identifier === "slow.js") {
+        return await new Promise<number>((resolve) => {
+          resolveLateHmrSub = resolve;
+        });
+      }
+      const subscriptionId = ++MockWorker.nextSubscriptionId;
+      MockWorker.hmrSubscribeCalls.push({
+        subscriptionId,
+        connectionIndex: 0,
+        identifier,
+        callback,
+        expectedVersion,
+      });
+      return subscriptionId;
+    };
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      project = createProject();
+      await project.mount();
+
+      // 1. Cancel updateInfoSubscribe BEFORE Worker registration resolves.
+      const unsubUpdate = project.updateInfoSubscribe(25, () => {});
+      await vi.waitFor(() => expect(resolveLateUpdateSub).toBeDefined());
+      unsubUpdate();
+      resolveLateUpdateSub(777);
+      await vi.waitFor(() =>
+        expect(MockWorker.updateInfoUnsubscribeCalls).toEqual([777]),
+      );
+
+      // 2. Start dev session with two clients: one hits a subscription error, one cancels in-flight + stays healthy.
+      const session = await project.dev();
+      const makeFrame = () => {
+        let port!: MessagePort;
+        const received: any[] = [];
+        const iframe = {
+          isConnected: true,
+          contentWindow: {
+            postMessage: (
+              _msg: unknown,
+              _origin: string,
+              transfer?: Transferable[],
+            ) => {
+              port = transfer![0] as MessagePort;
+              port.onmessage = (event) => {
+                received.push(JSON.parse(String(event.data)));
+              };
+            },
+          },
+        } as unknown as HTMLIFrameElement;
+        return {
+          iframe,
+          received,
+          send: (msg: unknown) => port.postMessage(JSON.stringify(msg)),
+        };
+      };
+
+      const failingFrame = makeFrame();
+      const healthyFrame = makeFrame();
+      const failingClient = session.connectHmrIframe(failingFrame.iframe)!;
+      session.connectHmrIframe(healthyFrame.iframe);
+
+      // Healthy client subscribes to slow.js then unsubscribes before Worker resolves.
+      healthyFrame.send({ type: "turbopack-subscribe", path: "slow.js" });
+      await vi.waitFor(() => expect(resolveLateHmrSub).toBeDefined());
+      healthyFrame.send({ type: "turbopack-unsubscribe", path: "slow.js" });
+      resolveLateHmrSub(888);
+      await vi.waitFor(() =>
+        expect(MockWorker.hmrUnsubscribeCalls).toContain(888),
+      );
+
+      // Failing client subscribes to broken.js -> receives isolated `reload` action and closes;
+      // healthy client receives no reload and remains connected for ok.js updates.
+      failingFrame.send({ type: "turbopack-subscribe", path: "broken.js" });
+      await failingClient.ready;
+      await vi.waitFor(() => {
+        expect(
+          failingFrame.received.some((m) => m.action === "reload"),
+        ).toBe(true);
+      });
+      expect(
+        healthyFrame.received.some((m) => m.action === "reload"),
+      ).toBe(false);
+
+      healthyFrame.send({ type: "turbopack-subscribe", path: "ok.js" });
+      await vi.waitFor(() =>
+        expect(MockWorker.hmrSubscribeCalls).toHaveLength(1),
+      );
+      await MockWorker.hmrSubscribeCalls[0].callback({
+        type: "partial",
+        resource: { path: "ok.js" },
+      });
+      await vi.waitFor(() => {
+        expect(
+          healthyFrame.received.some((m) => m.action === "turbopack-message"),
+        ).toBe(true);
+      });
+
+      await session.close();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 

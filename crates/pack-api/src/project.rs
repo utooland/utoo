@@ -1701,16 +1701,15 @@ impl Project {
             let project = self.await?;
             if let Some(map) = project.versioned_content_map {
                 // Insert the main output assets
-                let _ = map
-                    .insert_output_assets(
-                        all_output_assets_op,
-                        output_root.clone(),
-                        client_root.clone(),
-                        client_output.clone(),
-                        project.dev_asset_options,
-                    )
-                    .resolve()
-                    .await?;
+                map.insert_output_assets(
+                    all_output_assets_op,
+                    output_root.clone(),
+                    client_root.clone(),
+                    client_output.clone(),
+                    project.dev_asset_options,
+                )
+                .as_side_effect()
+                .await?;
 
                 Ok(())
             } else {

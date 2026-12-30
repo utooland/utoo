@@ -44,10 +44,10 @@ pub async fn get_all_written_entrypoints_with_issues_operation(
 pub async fn all_entrypoints_write_to_disk_operation(
     project: ResolvedVc<ProjectContainer>,
 ) -> Result<Vc<Entrypoints>> {
-    let _ = project
+    project
         .project()
         .emit_all_output_assets(all_output_assets_operation(project))
-        .resolve()
+        .as_side_effect()
         .await?;
 
     Ok(project.entrypoints())
