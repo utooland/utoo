@@ -10,12 +10,15 @@ interface InstallWaiter {
 let stopHeartbeat: (() => void) | undefined;
 let stopListening: (() => void) | undefined;
 let latestConnectedWorker: ServiceWorker | undefined;
-const liveSignals = new Set<AbortSignal>();
+const liveSignals = new Map<
+  AbortSignal,
+  { scope: string; targetDirToCwd?: string }
+>();
 const pendingWaiters = new Set<InstallWaiter>();
 
 function pickLatestLiveSignal(): AbortSignal | undefined {
   let latest: AbortSignal | undefined;
-  for (const sig of liveSignals) {
+  for (const sig of liveSignals.keys()) {
     if (!sig.aborted) {
       latest = sig;
     }
@@ -29,6 +32,13 @@ function settlePendingWaiters() {
   for (const waiter of waiters) {
     waiter.resolve();
   }
+}
+
+function handshake(sw: ServiceWorker, signal: AbortSignal) {
+  sw.postMessage({
+    [SWMessageType.HandShake]: true,
+    ...liveSignals.get(signal),
+  });
 }
 
 function startHeartbeat(sw: ServiceWorker, signal: AbortSignal) {
@@ -71,7 +81,10 @@ function startHeartbeat(sw: ServiceWorker, signal: AbortSignal) {
     stop();
     const fallbackSignal = pickLatestLiveSignal();
     if (fallbackSignal && latestConnectedWorker) {
+      handshake(latestConnectedWorker, fallbackSignal);
       startHeartbeat(latestConnectedWorker, fallbackSignal);
+    } else if (sw.state !== "redundant") {
+      sw.postMessage({ [SWMessageType.Disconnect]: true });
     }
   };
 
@@ -95,8 +108,19 @@ export async function installServiceWorker(
     swUrl.searchParams.set("targetDirToCwd", targetDirToCwd);
   }
 
+  // The registration is shared by the origin. Keep the existing worker when
+  // only the page's virtual path mapping differs, and send it in the handshake.
+  const activeUrl = navigator.serviceWorker.controller?.scriptURL;
+  const scriptKey = (href: string) => {
+    const url = new URL(href);
+    url.searchParams.delete("scope");
+    url.searchParams.delete("targetDirToCwd");
+    return url.href;
+  };
   const registration = await navigator.serviceWorker.register(
-    swUrl.toString(),
+    activeUrl && scriptKey(activeUrl) === scriptKey(swUrl.href)
+      ? activeUrl
+      : swUrl.href,
     {
       scope: "/",
     },
@@ -111,7 +135,6 @@ export async function installServiceWorker(
     pendingWaiters.add(waiter);
 
     if (!liveSignals.has(signal)) {
-      liveSignals.add(signal);
       signal.addEventListener(
         "abort",
         () => {
@@ -130,6 +153,7 @@ export async function installServiceWorker(
         { once: true },
       );
     }
+    liveSignals.set(signal, { scope, targetDirToCwd });
 
     // Only the latest install listens on the registration; earlier active
     // waiters stay in `pendingWaiters` and `liveSignals` keeps `stopListening`
@@ -148,9 +172,7 @@ export async function installServiceWorker(
         settlePendingWaiters();
         return;
       }
-      sw.postMessage({
-        [SWMessageType.HandShake]: true,
-      });
+      handshake(sw, targetSignal);
       startHeartbeat(sw, targetSignal);
       settlePendingWaiters();
     }

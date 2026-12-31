@@ -4,7 +4,7 @@ import { internalEndpoint } from "../project/InternalProject";
 
 declare let self: DedicatedWorkerGlobalScope;
 
-const ConnectedPorts = new Set<MessagePort>();
+const ConnectedPorts = new WeakSet<MessagePort>();
 
 self.addEventListener("message", (e) => {
   const port = e.ports[0];

@@ -167,7 +167,11 @@ test.afterAll(async () => {
 
 const trackedPageErrors = new WeakMap<Page, string[]>();
 
-async function bootHmrPage(page: Page, cwd: string): Promise<string[]> {
+async function bootHmrPage(
+  page: Page,
+  cwd: string,
+  scope = "/preview/",
+): Promise<string[]> {
   let pageErrors = trackedPageErrors.get(page);
   if (!pageErrors) {
     pageErrors = [];
@@ -183,7 +187,7 @@ async function bootHmrPage(page: Page, cwd: string): Promise<string[]> {
     });
   }
 
-  await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}&scope=/preview/`);
+  await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}&scope=${scope}`);
   await page.waitForFunction(
     () => Boolean((window as unknown as { project?: unknown }).project),
     { timeout: 20_000 },
@@ -226,6 +230,90 @@ async function bootHmrPage(page: Page, cwd: string): Promise<string[]> {
   });
 
   return pageErrors;
+}
+
+async function startPreview(page: Page, id: string, scope = "/preview/") {
+  const errors = await bootHmrPage(page, `/preview-${id}`, scope);
+  await page.evaluate(async (id) => {
+    // Both hosts may have exactly the same URL and referrer.
+    history.replaceState(null, "", "/");
+    const project = (window as any).project;
+    await project.writeFile(
+      "dist/index.html",
+      `<!doctype html><body>${id}<script src="./id.js"></script>`,
+    );
+    await project.writeFile("dist/id.js", `document.body.dataset.id = "${id}"`);
+  }, id);
+  return errors;
+}
+
+async function checkPreview(page: Page, id: string, scope = "/preview/") {
+  const result = await page.evaluate(async (scope) => {
+    const url = `${scope}index.html`;
+    const response = await fetch(url);
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    frame.id = "preview";
+    document.getElementById("preview")?.remove();
+    const loaded = new Promise((resolve) => {
+      frame.onload = resolve;
+    });
+    document.body.append(frame);
+    await loaded;
+    return {
+      status: response.status,
+      source: await response.text(),
+      marker: frame.contentDocument?.body.innerText,
+      script: frame.contentDocument?.body.dataset.id,
+      path: frame.contentWindow?.location.pathname,
+    };
+  }, scope);
+  expect(result).toEqual({
+    status: 200,
+    source: `<!doctype html><body>${id}<script src="./id.js"></script>`,
+    marker: id,
+    script: id,
+    path: `${scope}index.html`,
+  });
+}
+
+for (const scope of ["/preview/", "/other/"]) {
+  test(`preview tabs isolate concurrent navigations and scripts with second scope ${scope}`, async ({
+    page,
+    context,
+  }) => {
+    const errors = await startPreview(page, "A");
+    await checkPreview(page, "A");
+    const other = await context.newPage();
+    const otherErrors = await startPreview(other, "B", scope);
+    await Promise.all([
+      checkPreview(page, "A"),
+      checkPreview(other, "B", scope),
+    ]);
+    await checkPreview(page, "A");
+    await other.locator("#preview").evaluate(
+      (frame: HTMLIFrameElement) =>
+        new Promise<void>((resolve) => {
+          frame.onload = () => resolve();
+          frame.contentWindow!.location.reload();
+        }),
+    );
+    await expect(other.frameLocator("#preview").locator("body")).toHaveAttribute(
+      "data-id",
+      "B",
+    );
+    await other.evaluate(() => (window as any).project.dispose());
+    if (scope === "/preview/") {
+      const status = await other.evaluate(async () =>
+        (await fetch("/preview/index.html")).status,
+      );
+      expect(status).toBe(503);
+    }
+    await other.close();
+    await checkPreview(page, "A");
+    await page.evaluate(() => (window as any).project.dispose());
+    expect([...errors, ...otherErrors]).toEqual([]);
+  });
 }
 
 const WRITE_FIXTURE_SCRIPT = `

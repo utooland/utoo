@@ -54,8 +54,9 @@ async fn exists(path: &Path) -> Result<bool, anyhow::Error> {
 ///
 /// Supports patterns like `packages/*/package.json` where `*` matches any single directory.
 async fn glob_match(_glob: &OpfsGlob, pattern: &Path) -> Result<Vec<PathBuf>, anyhow::Error> {
-    let pattern_str = pattern.to_string_lossy();
-    let components: Vec<&str> = pattern_str.split('/').collect();
+    // Keep the root component of absolute workspace patterns. Otherwise OPFS
+    // prepends the cwd again and the lockfile sees a relative member path.
+    let components: Vec<_> = pattern.iter().collect();
 
     let mut results = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(PathBuf::new(), 0)];
