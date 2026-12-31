@@ -1,0 +1,25 @@
+packages/pack/src/__test__/nativeAnalyzerChild.ts
+  s_6b917a29e6694c::t_47e759cb19d74d 1077-1078,1081-1083
+  s_6b917a29e6694c::t_1f3c2f07e07e77 1067-1072,1074,1375,1383-1387,1469,1477-1478,1498,1502-1503,1505-1506,1508,1511-1515
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "34857ba54db32f9db6ab35d0100b459dcfbf05f8",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1f3c2f07e07e77": 7,
+    "t_47e759cb19d74d": 7,
+    "t_904d8a5e4038f0": 7
+  }
+}
