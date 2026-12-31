@@ -1,0 +1,81 @@
+crates/pack-api/src/app.rs
+  s_15cd6b5c48b741::t_719fb119dce156 130,188,196,325,786,843
+crates/pack-api/src/library.rs
+  s_15cd6b5c48b741::t_fee560c3726221 171,179,264
+crates/pack-api/src/project.rs
+  s_15cd6b5c48b741::t_3a00da5bee3b1b 647,650,666,669,672,710,806
+crates/pack-api/src/source_file_systems.rs
+  s_15cd6b5c48b741::t_d9fe82d0d9fb96 238-242
+crates/pack-api/src/versioned_content_map.rs
+  s_15cd6b5c48b741::t_dfb53d73eb633b 8-9,91,93-94,96-97,117-118,149,176,324,341
+crates/pack-core/js/src/library/runtime-base.ts
+  s_15cd6b5c48b741::t_bb123b237bdfca 46-51
+crates/pack-core/src/client/context.rs
+  s_15cd6b5c48b741::t_cd69d6ebda6b73 73-75,247,256,296-302,305-311,328,357
+crates/pack-core/src/client/react_refresh.rs
+  s_15cd6b5c48b741::t_13ddb8cbeac9bb 63
+crates/pack-core/src/config.rs
+  s_15cd6b5c48b741::t_52ca7146a0005a 305-306
+crates/pack-core/src/library/chunking_context.rs
+  s_15cd6b5c48b741::t_46e1ad6be6e537 17,42-44,349,897,1078-1100
+crates/pack-core/src/library/ecmascript/chunk.rs
+  s_15cd6b5c48b741::t_efd41aaf386125 108,237,478,630
+crates/pack-core/src/server/contexts.rs
+  s_15cd6b5c48b741::t_ddc83383ddd7d5 54-56,144,151,179-185,188-194,261
+crates/pack-core/src/server_reference/server_reference_module.rs
+  s_15cd6b5c48b741::t_54f175fecf80e5 138,143,156
+crates/pack-core/src/shared/resolve/externals_plugin.rs
+  s_15cd6b5c48b741::t_df485dd1056130 441,472
+crates/pack-core/src/shared/transforms/inline_css/module.rs
+  s_15cd6b5c48b741::t_a910c0a7dfc5c0 112
+crates/pack-core/src/shared/transforms/swc_ecma_transform_plugins.rs
+  s_15cd6b5c48b741::t_636b0059d34255 84
+crates/pack-core/src/shared/webpack_rules/less.rs
+  s_15cd6b5c48b741::t_3b4909c2b1c306 27
+crates/pack-core/src/shared/webpack_rules/sass.rs
+  s_15cd6b5c48b741::t_05b141c22967ef 28
+crates/pack-core/src/transform_options.rs
+  s_15cd6b5c48b741::t_4d15c780831d3a 32-42,44,46-48,50-52,54,56-63,65-74,82-85
+crates/pack-core/src/util.rs
+  s_15cd6b5c48b741::t_8c9f2eb73035d0 38-46
+crates/pack-napi/src/worker_pool.rs
+  s_15cd6b5c48b741::t_f680ceb64db0b0 31,36,39-48
+packages/pack/package.json
+  s_15cd6b5c48b741::t_2d3000ab63c99a 82
+packages/pack/src/binding.d.ts
+  s_15cd6b5c48b741::t_abc3edf3c7699d 314,348-351,358-362,376-380,384-387,390,392-405
+packages/pack/src/binding.js
+  s_15cd6b5c48b741::t_7929daac519bda 736-737,742-743
+packages/pack/src/core/hmrSubscription.ts
+  s_15cd6b5c48b741::t_e3e877015484e4 5,8,10
+packages/pack/src/core/loaderWorkerPool.ts
+  s_15cd6b5c48b741::t_03031b8af26dc7 3,5-8,15,17-19,21-30,33-43,45-46,48
+packages/pack/src/core/project.ts
+  s_15cd6b5c48b741::t_ad7e2da43232d1 1,221-224
+packages/utoo-web/package.json
+  s_15cd6b5c48b741::t_6cf814779eba32 14-16,45
+packages/utoo-web/src/utoo/index.d.ts
+  s_15cd6b5c48b741::t_6a27bf6dbb8a86 194,221,234-237,241-259,292-306,317-318,321,328,340-341,344-356
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  s_15cd6b5c48b741::t_42ef3433aca6f2 415-419
+packages/utoo-web/src/webpackLoaders/loaderWorkerPool.ts
+  s_15cd6b5c48b741::t_6316b3b0296640 7-8,21,23,65-102,121-123
+packages/utoo-web/src/webpackLoaders/polyfills/nodePolyFills.ts
+  s_15cd6b5c48b741::t_349e1317be1a22 142-160,366,369,428,431,435,438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c5afa2eb14d0e52f2a4fadff0ab933c7130b48fe",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+packages/utoo-web/tests/inline.test.ts
+  s_b814251326b0c1::t_910e8b39f8f0cb 1-43
+packages/utoo-web/src/workers/inline.ts
+  s_b814251326b0c1::t_91b8f6a3287ff8 18-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cb2e8935f8152458eb75e3069fa4a69b41c3a3b4",
+  "prompts": {},
+  "sessions": {
+    "s_b814251326b0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c644-7085-7471-834b-c8be63e43958",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}

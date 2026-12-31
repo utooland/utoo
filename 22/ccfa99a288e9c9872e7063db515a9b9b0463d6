@@ -1,0 +1,133 @@
+.github/workflows/cargo-publish.yml
+  s_15cd6b5c48b741::t_2266313c178dab 49
+.github/workflows/clippy.yml
+  s_15cd6b5c48b741::t_edfb80cc3120bc 35
+.github/workflows/format.yml
+  s_15cd6b5c48b741::t_7019761daf4ad6 24
+.github/workflows/pack-ci.yml
+  s_15cd6b5c48b741::t_cc79af2cb140d8 38-39,53-54,73-74,120
+.github/workflows/pack-integration.yml
+  s_15cd6b5c48b741::t_9001f4d59f5957 70
+.github/workflows/pack-perf.yml
+  s_15cd6b5c48b741::t_d2b09d5041030e 48
+.github/workflows/pack-release.yml
+  s_15cd6b5c48b741::t_bc1b0a7b3058ba 39-40,55-56,145
+.github/workflows/pm-benchmark-set.yml
+  s_15cd6b5c48b741::t_1b77f1d593a506 83
+.github/workflows/pm-ci.yml
+  s_15cd6b5c48b741::t_fecacb2960201b 64,187
+.github/workflows/pm-e2e-bench.yml
+  s_15cd6b5c48b741::t_1269ef103ab2ec 153,227,258,298
+.github/workflows/pm-release.yml
+  s_15cd6b5c48b741::t_2d2a8086877fe5 145
+.github/workflows/utooweb-ci.yml
+  s_15cd6b5c48b741::t_6083177a4ee8dd 37
+.github/workflows/utooweb-release.yml
+  s_15cd6b5c48b741::t_98fc4304daf8a1 33
+Cargo.lock
+  s_15cd6b5c48b741::t_f53f2d23e332c4 391-396,979,981,987,1428,1430,1834,1836-1839,3245-3253,3451,3453,3460,3462,3471,3473,3511,3513,3594,3875,3877,4270,4524,4526,4534,4536,4732-4741,4772-4781,4808-4820,4839-4847,5475,5477,5813,5815,6146-6156,6471,6473,6490,6492,6528,6530,6533,6538,6644,6646,6649,6702,6704,6861,6863,6870,6883,6885,6945,6947,7058,7060,7091,7093,7095,7116,7118,7137,7139,7159,7161,7172,7194,7196,7201,7214,7216,7255,7257,7344,7346,7362,7364,7370,7397,7399,7437,7439,7462,7464,7480,7482,7484,7490,7523,7525,7560,7562,7856,7858,7874,7876,8639,8658,8905-8906,8987,8990,9089,9096,9341,9359,9366,9692,11098,11100
+Cargo.toml
+  s_15cd6b5c48b741::t_ce5bac1016c4d9 68,78,80-85,142
+crates/pack-api/src/app.rs
+  s_15cd6b5c48b741::t_4d7aff6846b473 130,188,196,325,786,843
+crates/pack-api/src/library.rs
+  s_15cd6b5c48b741::t_010eb0984819ec 171,179,264
+crates/pack-api/src/project.rs
+  s_15cd6b5c48b741::t_6272476513928c 647,650,666,669,672,710,806
+crates/pack-api/src/source_file_systems.rs
+  s_15cd6b5c48b741::t_aa93f7d45eeb7d 238-242
+crates/pack-api/src/versioned_content_map.rs
+  s_15cd6b5c48b741::t_b3b3cd19ec6d4a 8-9,91,93-94,96-97,117-118,149,176,326,343
+crates/pack-core/js/src/library/runtime-base.ts
+  s_fa3fb7de2c1da3::t_5bf52dbe856a88 46-51
+crates/pack-core/src/client/context.rs
+  s_15cd6b5c48b741::t_41e6d0b09ba1c4 73-75,247,256,296-302,305-311,328,357
+crates/pack-core/src/client/react_refresh.rs
+  s_15cd6b5c48b741::t_968f5f2047a20b 63
+crates/pack-core/src/library/chunking_context.rs
+  s_15cd6b5c48b741::t_11d3e29b808b78 17,42-44,349,897,1078-1100
+crates/pack-core/src/library/ecmascript/chunk.rs
+  s_15cd6b5c48b741::t_dd800208c73cf5 108,237,478,630
+crates/pack-core/src/server/contexts.rs
+  s_15cd6b5c48b741::t_9ad94d166a59c3 54-56,144,151,179-185,188-194,261
+crates/pack-core/src/server_reference/server_reference_module.rs
+  s_15cd6b5c48b741::t_cde6b07145ae15 138,143,156
+crates/pack-core/src/shared/resolve/externals_plugin.rs
+  s_15cd6b5c48b741::t_6c4d8c81b213cc 441,472
+crates/pack-core/src/shared/transforms/inline_css/module.rs
+  s_15cd6b5c48b741::t_0745e3853f151b 112
+crates/pack-core/src/shared/transforms/swc_ecma_transform_plugins.rs
+  s_15cd6b5c48b741::t_ff151eba5fe19a 84
+crates/pack-core/src/shared/webpack_rules/mod.rs
+  s_15cd6b5c48b741::t_4d330902efd29a 7,14,136-146,151,184,187-189,201-218
+crates/pack-core/src/util.rs
+  s_15cd6b5c48b741::t_73cb96320e1125 38-46
+crates/pack-napi/src/worker_pool.rs
+  s_15cd6b5c48b741::t_6cfb2d373d4b40 31,36,39-48
+crates/pack-tests/tests/loader_mappings.rs
+  s_15cd6b5c48b741::t_bf6f6e896d338d 1-56
+crates/pack-tests/tests/snapshot.rs
+  s_15cd6b5c48b741::t_697acbea71e3dd 38,318
+next.js
+  s_15cd6b5c48b741::t_700d5b1f50b353 1
+packages/pack/src/__test__/hmrSubscription.test.ts
+  s_15cd6b5c48b741::t_2d0be13ea1de3a 37-50
+packages/pack/src/__test__/loaderOptions.test.ts
+  s_15cd6b5c48b741::t_1ac4219708e6e7 7,12,27,56-58
+packages/pack/src/__test__/loaderWorkerPool.test.ts
+  s_15cd6b5c48b741::t_4ce0c35818fc82 1-74
+packages/pack/src/__test__/runtimePluginStrategy.test.ts
+  s_15cd6b5c48b741::t_4df771ac27c1eb 1-14
+packages/pack/src/__test__/workerContentHashChild.ts
+  s_15cd6b5c48b741::t_13d4ee9c2c5eba 71
+packages/pack/src/binding.d.ts
+  s_15cd6b5c48b741::t_7f41211f7406fa 314,348-351,358-362,376-380,384-387,390,392-405
+packages/pack/src/binding.js
+  s_15cd6b5c48b741::t_99d9ef95fe31a4 736-737,742-743
+packages/pack/src/core/hmr.ts
+  s_15cd6b5c48b741::t_659b3355261a70 849-851,860,863,874-875,886-887
+packages/pack/src/core/hmrSubscription.ts
+  s_15cd6b5c48b741::t_c3ba5d7e37cabc 5,8,10
+packages/pack/src/core/loaderWorkerPool.ts
+  s_15cd6b5c48b741::t_20b16496ae09f4 3,5-8,15,17-19,21-30,33-43,45-46,48
+packages/pack/src/utils/runtimePluginStratety.ts
+  s_15cd6b5c48b741::t_5ff504994e4483 3-13
+packages/utoo-web/package.json
+  s_15cd6b5c48b741::t_ec204e19baaa67 14-16
+packages/utoo-web/src/utoo/index.d.ts
+  s_15cd6b5c48b741::t_af156a56d3a065 194,221,234-237,241-259,292-306,317-318,321,328,340-341,344-356
+packages/utoo-web/src/webpackLoaders/loaderWorkerPool.ts
+  s_15cd6b5c48b741::t_bdfeadce1ac664 7-8,21,23,65-102,121-123
+packages/utoo-web/src/webpackLoaders/polyfills/nodePolyFills.ts
+  s_15cd6b5c48b741::t_c0719f1133c0d3 73-91,297,300,359,362,366,369
+packages/utoo-web/tests/Project.test.ts
+  s_15cd6b5c48b741::t_5891f3f222bfbb 215-216
+packages/utoo-web/tests/nodePolyFills.test.ts
+  s_15cd6b5c48b741::t_23e75593f970ca 25-38
+rust-toolchain.toml
+  s_15cd6b5c48b741::t_d8c33551726c3e 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "22ccfa99a288e9c9872e7063db515a9b9b0463d6",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    },
+    "s_fa3fb7de2c1da3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b639-e93f-7890-a596-32f321ced906",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

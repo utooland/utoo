@@ -1,0 +1,26 @@
+bench/pack/README.md
+  s_3f3f20291d196a::t_18909437d902b6 67-70
+  s_3f3f20291d196a::t_dc0dc48706c2e5 33-34,37-38,64-66
+.github/workflows/pack-codspeed.yml
+  s_3f3f20291d196a::t_dc0dc48706c2e5 195-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5d5e441088addfd5a762d2cb4a0e8a597ca8d042",
+  "prompts": {},
+  "sessions": {
+    "s_3f3f20291d196a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20794-2a4f-7722-a002-113ae03a9cf5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_18909437d902b6": 13,
+    "t_dc0dc48706c2e5": 13
+  }
+}

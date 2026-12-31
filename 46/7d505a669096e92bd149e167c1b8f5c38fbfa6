@@ -1,0 +1,25 @@
+packages/utoo-web/src/webpackLoaders/polyfills/nodePolyFills.ts
+  s_ede280a0185526::t_6cce510430b7e6 103-112,121-126,134-136
+packages/utoo-web/tests/nodePolyFills.test.ts
+  s_ede280a0185526::t_e8f922a218e920 41-50,54-57,162-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "467d505a669096e92bd149e167c1b8f5c38fbfa6",
+  "prompts": {},
+  "sessions": {
+    "s_ede280a0185526": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f619d3cf-1c61-4d9f-9769-6fffc521db82",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6cce510430b7e6": 25,
+    "t_e8f922a218e920": 25
+  }
+}

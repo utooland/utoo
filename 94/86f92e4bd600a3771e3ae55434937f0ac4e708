@@ -1,0 +1,37 @@
+crates/utoo-wasm/src/pack.rs
+  s_bf27a3c39f1fce::t_943679b8e46e40 1546
+  s_8624ce1dbfc614::t_ee4605f613cf97 53-55,210,715-719,1256,1275,1282-1295,1350,1496,1535-1536,1556,1559,1562,1583,1722,1792,1794,1798,1806-1825,1911,1937-1938,1948,1953,1987,1989,2000-2020,2096
+crates/utoo-wasm/src/persistent_cache.rs
+  s_bf27a3c39f1fce::t_bc8d61256e8c97 175-285,979,986,991,998,1001-1008,1092,1095,1103-1107,1115,1138-1148,1165-1172,1508-1546
+crates/utoo-wasm/src/persistent_cache_codec.rs
+  s_bf27a3c39f1fce::t_9f586b0dfc707c 370-394,636-685
+packages/utoo-web/src/types.ts
+  s_bf27a3c39f1fce::t_ef0902cc9dd870 99-134,137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9486f92e4bd600a3771e3ae55434937f0ac4e708",
+  "prompts": {},
+  "sessions": {
+    "s_8624ce1dbfc614": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "32661921-352e-441c-9bc0-223ffd198835",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    },
+    "s_bf27a3c39f1fce": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f97c2f10-9750-451c-b2ee-602ec5909333",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_943679b8e46e40": 1
+  }
+}

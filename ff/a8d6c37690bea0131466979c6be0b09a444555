@@ -1,0 +1,30 @@
+crates/utoo-wasm/src/pm.rs
+  s_4923a504d1ff0b::t_4817ff2108b83a 125,128,130,133
+e2e/utoo-web/pm-install-robustness.spec.ts
+  s_4923a504d1ff0b::t_55aa0a3b746f2b 2001-2004,2008-2063,2412-2813
+crates/utoo-wasm/Cargo.toml
+  s_4923a504d1ff0b::t_505e9c63288dc3 20
+Cargo.lock
+  s_4923a504d1ff0b::t_a0c76b8401d197 4250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ffa8d6c37690bea0131466979c6be0b09a444555",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4817ff2108b83a": 73,
+    "t_505e9c63288dc3": 73,
+    "t_55aa0a3b746f2b": 73
+  }
+}

@@ -1,0 +1,79 @@
+crates/pack-api/src/endpoint.rs
+  s_15e1637f6b017d::t_2968cf1fb8eee0 95,97
+crates/pack-api/src/project.rs
+  s_15e1637f6b017d::t_7254350774a1a3 1704-1712
+packages/utoo-web/tests/Project.test.ts
+  s_15e1637f6b017d::t_a1646c474a3734 49-57,128-134,153-158,306-307,827-945
+  s_15e1637f6b017d::t_71169cdd911823 946
+packages/utoo-web/src/project/Project.ts
+  s_15e1637f6b017d::t_e160d29274bbc5 4,641-645
+packages/utoo-web/tests/messageport.test.ts
+  s_15e1637f6b017d::t_76bcf35e4f0956 1-234
+e2e/utoo-web/hmr-pipeline.spec.ts
+  s_15e1637f6b017d::t_ff1af2098bd9f1 803-811,852-858,860-881,884-915,929-995,1000,1005-1006,1012,1015-1023,1027-1028,1030-1042,1047-1052,1055-1057,1059-1064,1079-1080,1083-1282
+  s_15e1637f6b017d::t_79a1d0035d6ec3 646,649,778,793,812-851,859,882-883,916-928,996-999,1001-1004,1007-1011,1013-1014,1024-1026,1029,1043-1046,1053-1054,1058,1065-1078,1081-1082
+packages/utoo-web/src/project/ForkedProject.ts
+  s_15e1637f6b017d::t_1e0572c3588c8c 1-5,109-113
+crates/pack-api/src/versioned_content_map.rs
+  s_15e1637f6b017d::t_a46aa7fa55980d 8-9,40,45-46,51-53,55,58-64,66,98-103,153,173-187,194,239,254-258,342,359,363,373
+packages/utoo-web/src/serviceWorker/index.ts
+  s_15e1637f6b017d::t_c81f218ed0e1d2 180-191,198
+crates/utoo-wasm/src/pack.rs
+  s_15e1637f6b017d::t_a4fdb2f51b9111 2227-2241,2243-2251,2253-2271,2274-2280,2282-2310,2312-2318,2321,2323-2328
+  s_15e1637f6b017d::t_862b8ab565930e 2329-2331
+packages/utoo-web/tests/serviceWorker.test.ts
+  s_15e1637f6b017d::t_757acab4cdf8d8 4,50-60
+  s_a3d400eeec9883::t_05b414d0c98b4a 61
+packages/utoo-web/tests/HmrServer.test.ts
+  s_15e1637f6b017d::t_e03fd1da76ea45 1-6,8-13,45-51,194-196,214-516,518-519
+  s_15e1637f6b017d::t_3bebbbde638102 517
+crates/pack-api/src/entrypoint.rs
+  s_15e1637f6b017d::t_6302699f04304b 47,50
+packages/utoo-web/src/types.ts
+  s_15e1637f6b017d::t_27490ec8bb6385 250
+packages/utoo-web/src/hmr/HmrServer.ts
+  s_15e1637f6b017d::t_14d4fa42990d38 13,25-68,93,126-166,170-185,194,197-201,203,352,356-371,376,378-382,384,386-387,393-394,396-405,411-415,429-437
+  s_15e1637f6b017d::t_7e61ce8304376a 438-439
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "86a33ddb6cb110757ec07f8f2561151e123307f0",
+  "prompts": {},
+  "sessions": {
+    "s_15e1637f6b017d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "77721ad1-ce0c-4577-95f5-662f38b818a8",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    },
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_14d4fa42990d38": 11,
+    "t_1e0572c3588c8c": 11,
+    "t_27490ec8bb6385": 11,
+    "t_2968cf1fb8eee0": 12,
+    "t_6302699f04304b": 12,
+    "t_7254350774a1a3": 12,
+    "t_757acab4cdf8d8": 12,
+    "t_76bcf35e4f0956": 11,
+    "t_79a1d0035d6ec3": 12,
+    "t_a1646c474a3734": 11,
+    "t_a46aa7fa55980d": 12,
+    "t_a4fdb2f51b9111": 12,
+    "t_c81f218ed0e1d2": 12,
+    "t_e03fd1da76ea45": 11,
+    "t_e160d29274bbc5": 11,
+    "t_ff1af2098bd9f1": 11
+  }
+}

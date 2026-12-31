@@ -1,0 +1,22 @@
+e2e/utoo-web/persistent-cache-stress.spec.ts
+  s_ede280a0185526::t_8030fc7815c6b9 2248-2413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fe746905247fb4cad99f9da71f7b2e21ed7a50ef",
+  "prompts": {},
+  "sessions": {
+    "s_ede280a0185526": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f619d3cf-1c61-4d9f-9769-6fffc521db82",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8030fc7815c6b9": 8
+  }
+}

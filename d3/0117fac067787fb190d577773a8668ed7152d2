@@ -1,0 +1,23 @@
+packages/pack-shared/package.json
+  s_15e1637f6b017d::t_c3eef9ea23cd68 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d30117fac067787fb190d577773a8668ed7152d2",
+  "prompts": {},
+  "sessions": {
+    "s_15e1637f6b017d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "77721ad1-ce0c-4577-95f5-662f38b818a8",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_725dc9f30adf8d": 13,
+    "t_c3eef9ea23cd68": 13
+  }
+}

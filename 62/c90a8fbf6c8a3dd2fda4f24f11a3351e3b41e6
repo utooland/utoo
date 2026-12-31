@@ -1,0 +1,22 @@
+.github/workflows/biome.yml
+  s_00aef093252fca::t_745b8fc1b0bcef 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "62c90a8fbf6c8a3dd2fda4f24f11a3351e3b41e6",
+  "prompts": {},
+  "sessions": {
+    "s_00aef093252fca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac93-35e5-77c1-8a8f-ada374eab0f8",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_745b8fc1b0bcef": 7
+  }
+}

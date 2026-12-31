@@ -1,0 +1,50 @@
+packages/utoo-web/src/project/Project.ts
+  s_a3d400eeec9883::t_9f66e62d85704c 89-93
+crates/pack-api/src/project.rs
+  s_a3d400eeec9883::t_273c6d89d72d1b 538-550
+e2e/utoo-web/persistent-cache.spec.ts
+  s_a3d400eeec9883::t_b91e8e29dae5a6 1482,1501,1869,1878,1880,1985,2005,2018
+crates/utoo-wasm/src/lib.rs
+  s_a3d400eeec9883::t_1cc04e26c64686 82-89
+crates/utoo-wasm/src/persistent_cache.rs
+  s_a3d400eeec9883::t_346ed1af4343db 3,18,22,25-26,32-145,170,175,177,179-180,194,199-209,212,215,240-245,247,249,259,263-267,286,288-290,292,295,298,301,303,306-310,314,322,325-335,337,347-348,357,369-376,381-409,413-416,419,425,430,435,453-455,460,473,525,529,619,629,635,643-644,649,653-747,753,767-773,890-901,903,924-1096,1098-1099
+  s_a3d400eeec9883::t_ee153797e2f3d0 1097,1100-1102
+crates/utoo-wasm/src/pack.rs
+  s_a3d400eeec9883::t_eeb20deee040f5 94-133,509,1004-1007,1180,1215,1245,1248,1251-1255,1258,1652
+packages/utoo-web/tests/Project.test.ts
+  s_a3d400eeec9883::t_7c9ee33f06ca99 663,686,708,712-714,735-737,755,780
+e2e/utoo-web/persistent-cache-stress.spec.ts
+  s_a3d400eeec9883::t_063e0c0acae5a6 1148-1149
+  s_a3d400eeec9883::t_8e227f3f65189a 267,292,633,755,757,761,780,990-991,1015,1033-1074,1076,1078-1080,1083-1103,1105-1112,1114-1120,1122,1127-1147,1169-1171,1173-1179,1182,1532,1554-1555,1560,1586,1790,1793-1797,1804
+  s_a3d400eeec9883::t_2669e0a59487f8 1075,1077,1081-1082,1104,1113,1121,1123-1126,1150-1168,1172,1180-1181
+next.js
+  s_a3d400eeec9883::t_f53711b1523d0d 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "ef34f6b986ab20502662a68d6874053eafae58c9",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_063e0c0acae5a6": 61,
+    "t_1cc04e26c64686": 61,
+    "t_2669e0a59487f8": 61,
+    "t_273c6d89d72d1b": 61,
+    "t_346ed1af4343db": 61,
+    "t_7c9ee33f06ca99": 61,
+    "t_8e227f3f65189a": 61,
+    "t_9f66e62d85704c": 61,
+    "t_b91e8e29dae5a6": 61,
+    "t_eeb20deee040f5": 61
+  }
+}

@@ -1,0 +1,31 @@
+crates/utoo-wasm/src/pack.rs
+  s_b814251326b0c1::t_85c258fdd9a4f2 712,1629,2036,2185
+  s_ab8e7f70ec5262::t_d6bc49ddfb4143 2274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "581cd6077f7e8eafb581541cf48f3275c3caceb0",
+  "prompts": {},
+  "sessions": {
+    "s_ab8e7f70ec5262": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c61a-606e-79b0-ba48-5f2a0bbfd790",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    },
+    "s_b814251326b0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c644-7085-7471-834b-c8be63e43958",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_85c258fdd9a4f2": 1
+  }
+}

@@ -1,0 +1,109 @@
+.github/workflows/biome.yml
+  s_15cd6b5c48b741::t_6999d57f52b2be 18
+crates/pack-api/src/project.rs
+  s_15cd6b5c48b741::t_e0108d04024d93 538-550
+crates/pack-core/src/library/chunking_context.rs
+  s_15cd6b5c48b741::t_c5616127607166 23,49-51,338-359,364-383,427,452-463,1026
+crates/pack-core/src/library/ecmascript/import_keys.rs
+  s_15cd6b5c48b741::t_2364a09950155e 1-169
+crates/pack-core/src/library/ecmascript/mod.rs
+  s_15cd6b5c48b741::t_c961956bef9cde 2-3,7-11
+crates/pack-core/src/library/ecmascript/runtime_helpers.rs
+  s_15cd6b5c48b741::t_879dfaa0782b85 1-240
+crates/pack-core/src/library/ecmascript/target.rs
+  s_15cd6b5c48b741::t_cbf322e0573fcf 42,65,111-119,122-123
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/assert.js
+  s_15cd6b5c48b741::t_d53adfb4553001 31-44
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.21b83f7b.js
+  s_15cd6b5c48b741::t_a2913cd376f283 1-4
+crates/pack-tests/tests/snapshot/library/extract-comments-sourcemap/output/main.21b83f7b.js.map
+  s_15cd6b5c48b741::t_bbfd5b77771702 5
+crates/pack-tests/tests/snapshot/library/extract-comments/output/main.e14a4b24.js
+  s_15cd6b5c48b741::t_b4ab6c53cd8277 1-2
+crates/pack-tests/tests/snapshot/library/import_keys/assert.js
+  s_15cd6b5c48b741::t_725d81b9fd0d4c 1-51
+crates/pack-tests/tests/snapshot/library/import_keys/config.json
+  s_15cd6b5c48b741::t_b244e605f167a1 1-17
+crates/pack-tests/tests/snapshot/library/import_keys/input/index.js
+  s_15cd6b5c48b741::t_1d1fb961fa04c9 1-18
+crates/pack-tests/tests/snapshot/library/import_keys/output/main.js
+  s_15cd6b5c48b741::t_fa658620bcbe3e 1
+crates/pack-tests/tests/snapshot/library/inline_css_minified_no_maps/output/main.min.js
+  s_15cd6b5c48b741::t_d465f235840960 1
+crates/pack-tests/tests/snapshot/library/standalone_runtime/assert.js
+  s_15cd6b5c48b741::t_8cd997441a434b 1-37
+crates/pack-tests/tests/snapshot/library/standalone_runtime/config.json
+  s_15cd6b5c48b741::t_c7682b420502c1 1-17
+crates/pack-tests/tests/snapshot/library/standalone_runtime/input/counter.js
+  s_15cd6b5c48b741::t_cde6d868949e1e 1-4
+crates/pack-tests/tests/snapshot/library/standalone_runtime/input/index.js
+  s_15cd6b5c48b741::t_910ffd3a36b5d7 1-7
+crates/pack-tests/tests/snapshot/library/standalone_runtime/input/items/value.js
+  s_15cd6b5c48b741::t_a25b5e7193b3ed 1-2
+crates/pack-tests/tests/snapshot/library/standalone_runtime/output/main.js
+  s_15cd6b5c48b741::t_ea8266a0aef5a8 1
+crates/utoo-wasm/Cargo.toml
+  s_15cd6b5c48b741::t_0cea3d4e5e0430 18,45,50-52,60-62,65
+crates/utoo-wasm/build.rs
+  s_15cd6b5c48b741::t_bbd9545838b37f 1-112
+crates/utoo-wasm/src/fs.rs
+  s_15cd6b5c48b741::t_78f2bcda37ab48 17,127,129,143,145,155-156,166-167,182,184,201-202,212-213,223-225,235-236,246,248,253,265-266
+crates/utoo-wasm/src/lib.rs
+  s_15cd6b5c48b741::t_78354926c27f04 1-15,17-19,21,23-33,35-36,38,40-86,88-98,100,102,104,106,108,110,112,114,117,119,121,123
+crates/utoo-wasm/src/opfs_offload.rs
+  s_15cd6b5c48b741::t_9f3db87983c2f3 4-7,18-19,23-24,28-30,39-40,44-45,49-50,54-55,59-60,64-65,74-75,84-96
+crates/utoo-wasm/src/pack.rs
+  s_15cd6b5c48b741::t_aa870221186e91 19,34-37,39,52-56,58-61,97-136,204-209,222-223,226-238,271-300,314-327,340-372,407-409,476-477,542,824,828-850,923-944,950,967,970-972,983-990,1010-1036,1046-1049,1061-1062,1069,1073-1078,1138,1140-1141,1143,1163-1173,1178-1199,1203,1205-1246,1254-1268,1270-1289,1292,1295-1319,1377,1380,1430,1438,1465,1476-1483,1486,1503-1505,1516-1518,1525-1527,1582-1587,1604-1608,1617-1640,1646,1649-1656,1662-1700,1704-1708,1711,1716-1733,1743-1746,1754-1767,1785-1796,1816,1843,1850,1879,1881-1890,1895-1897
+crates/utoo-wasm/src/persistent_cache.rs
+  s_15cd6b5c48b741::t_b37e11b93b04e8 1-1371
+crates/utoo-wasm/src/persistent_cache_codec.rs
+  s_15cd6b5c48b741::t_be09e6b38eddf9 1-611
+crates/utoo-wasm/src/persistent_cache_dev.rs
+  s_15cd6b5c48b741::t_a92dba19758d5a 1-166
+crates/utoo-wasm/src/project.rs
+  s_15cd6b5c48b741::t_e50e80d8e7b077 131-134,143-152
+crates/utoo-wasm/src/virtual_root.rs
+  s_15cd6b5c48b741::t_a0ddeeef4579dd 1-314
+e2e/utoo-web/persistent-cache-stress.spec.ts
+  s_15cd6b5c48b741::t_8c17a70f3850e0 1-2255
+e2e/utoo-web/persistent-cache.spec.ts
+  s_15cd6b5c48b741::t_7d946e48857f0d 1-2262
+e2e/utoo-web/playwright.config.ts
+  s_15cd6b5c48b741::t_4b9f029588d2e7 5-12,15
+examples/utooweb-demo/src/services/utooService.ts
+  s_15cd6b5c48b741::t_c0eaeac4c9bc2d 88-89,91,112-116
+packages/pack-shared/src/config.ts
+  s_15cd6b5c48b741::t_0b5eedb518c8e4 476-481,483-494
+packages/utoo-web/src/project/ForkedProject.ts
+  s_15cd6b5c48b741::t_bd084c8c0f2580 10,16,41-50
+packages/utoo-web/src/project/InternalProject.ts
+  s_15cd6b5c48b741::t_8841bd4775014b 5,12,29,86-98,120,122-125,145-148
+packages/utoo-web/src/project/Project.ts
+  s_15cd6b5c48b741::t_4e9c156fafeba1 1,19,33-167,255-260,268,299-303,439-486,488-498,502,634-637,648-650
+packages/utoo-web/src/project/devTaskTracker.ts
+  s_15cd6b5c48b741::t_1fe1d6c02758a3 37,55
+packages/utoo-web/src/types.ts
+  s_15cd6b5c48b741::t_40957dcf2984c6 141-160,165-168,171-190,245-263
+packages/utoo-web/src/utoo/index.d.ts
+  s_15cd6b5c48b741::t_bf80c341fecf2b 14-21,24-25,28-32,134,154-158,239,241,248,270,283-303,335-347
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_15cd6b5c48b741::t_fdedfefe8dbbf4 1-116
+packages/utoo-web/tests/Project.test.ts
+  s_15cd6b5c48b741::t_fc3288878aef93 12-15,32-35,70-73,75-83,85-93,134-229,251-259,618-807
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "13daa32a935a71e338d117f3430d47b592d6c4ff",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

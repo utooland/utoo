@@ -1,0 +1,30 @@
+packages/utoo-web/tests/Project.test.ts
+  s_b814251326b0c1::t_b5f37029446e21 264-292
+packages/utoo-web/src/serviceWorker/install.ts
+  s_b814251326b0c1::t_a2e5ec2c921ad1 97
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_b814251326b0c1::t_eaa3627c240c34 6-9,1439,1455-1475,1478
+packages/utoo-web/src/project/Project.ts
+  s_b814251326b0c1::t_a2e5ec2c921ad1 349-353,458-461,463-467
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4f03e7b3b8d2f73cd06aec61260867d97bc55f11",
+  "prompts": {},
+  "sessions": {
+    "s_b814251326b0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c644-7085-7471-834b-c8be63e43958",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_a2e5ec2c921ad1": 4,
+    "t_b5f37029446e21": 4,
+    "t_eaa3627c240c34": 4
+  }
+}

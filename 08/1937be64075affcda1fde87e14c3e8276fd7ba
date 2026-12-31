@@ -1,0 +1,37 @@
+bench/pack/bundle.mjs
+  s_3f3f20291d196a::t_4fce211d6f431e 81
+bench/pack/summary.mjs
+  s_3f3f20291d196a::t_44eba9974b3f5b 14-15,37,39,46
+  s_3f3f20291d196a::t_4fce211d6f431e 1-13,16-36,38,40-45,47-48
+bench/pack/README.md
+  s_3f3f20291d196a::t_44eba9974b3f5b 50,72-84,96
+bench/pack/summary.test.mjs
+  s_3f3f20291d196a::t_44eba9974b3f5b 1-47,51-62
+  s_3f3f20291d196a::t_be4e918a70ea5b 48-50
+.github/workflows/pack-codspeed.yml
+  s_3f3f20291d196a::t_4fce211d6f431e 84,191,194-196,203-209
+bench/pack/codspeed.yml
+  s_3f3f20291d196a::t_eed2b836acd42e 7-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "081937be64075affcda1fde87e14c3e8276fd7ba",
+  "prompts": {},
+  "sessions": {
+    "s_3f3f20291d196a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20794-2a4f-7722-a002-113ae03a9cf5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_44eba9974b3f5b": 29,
+    "t_4fce211d6f431e": 29,
+    "t_be4e918a70ea5b": 29,
+    "t_eed2b836acd42e": 29
+  }
+}

@@ -1,0 +1,29 @@
+packages/pack/src/__test__/hmrClientIsolation.test.ts
+  s_6b917a29e6694c::t_7fb429cfbdf069 1,12,22,68,98-111,126-145,155-166,171-182,189,193-211,215-222
+  s_6b917a29e6694c::t_5551d99aadec0f 188
+  s_6b917a29e6694c::t_d473c23dc54f48 112-125
+  s_6b917a29e6694c::t_6bafde230a9fc3 146-154,167-170,183-187,190-192,212-214
+packages/pack/src/core/hmr.ts
+  s_6b917a29e6694c::t_5551d99aadec0f 501,850-854,859-866,869,880-895,906-912
+packages/pack/src/core/hmrSubscription.ts
+  s_6b917a29e6694c::t_5551d99aadec0f 11-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "74d259995f565a6ae6dd5be579604e5ad2c9a631",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8ed88cc2786d4e": 3
+  }
+}

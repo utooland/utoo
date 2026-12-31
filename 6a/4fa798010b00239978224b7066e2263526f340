@@ -1,0 +1,55 @@
+crates/pack-tests/tests/snapshot/basic/public_hmr_api/output/input_index_11lo8plvb-si2.js
+  s_6b917a29e6694c::t_ca28c7952ec252 5
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/_root-of-the-server___144rmk6z_rwo0.js
+  s_6b917a29e6694c::t_41c02fb0f6a505 12-19,25-31,52-58,60-185,197-198,200-214,229,262,273,323,352
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/input_index_mjs_11lo8plvb-si2.js
+  s_6b917a29e6694c::t_6815bc6902c3c1 5
+crates/utoo-wasm/src/fs.rs
+  s_6b917a29e6694c::t_265863f646bbdd 57-59
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_6b917a29e6694c::t_9848081ed47a17 185-292,442-505,1617-1669
+e2e/utoo-web/hmr-pipeline.spec.ts
+  s_6b917a29e6694c::t_7ea186bec4a83e 170-174,190,235-318
+packages/pack/src/__test__/hmrClientIsolation.test.ts
+  s_6b917a29e6694c::t_f5822014c82981 1,12,22,68,98-222
+packages/pack/src/core/hmr.ts
+  s_6b917a29e6694c::t_5dd918581d587b 501,850-854,859-866,869,880-895,906-912
+packages/pack/src/core/hmrSubscription.ts
+  s_6b917a29e6694c::t_004a7cf85dde5c 11-12
+packages/utoo-web/cli/patch-wasm-imports.js
+  s_6b917a29e6694c::t_f1034bbc47ed5e 82-101,177
+packages/utoo-web/cli/patch-wasm-imports.test.js
+  s_6b917a29e6694c::t_a5a216bdca9cb1 50-104
+packages/utoo-web/src/message.ts
+  s_6b917a29e6694c::t_bf30666d5cc196 15-16
+packages/utoo-web/src/project/ForkedProject.ts
+  s_6b917a29e6694c::t_bbd6915d3c546d 409-412
+packages/utoo-web/src/project/Project.ts
+  s_6b917a29e6694c::t_5dbaf0dda1c878 36,924-928
+packages/utoo-web/src/serviceWorker/index.ts
+  s_6b917a29e6694c::t_f8b37fdd7e3baf 1-2,74-81,83-88,90-98,100-140,142,144-155,157-171,173-188,190-191,193-198,200-202,204-207,209-236,239-245,247-267,282-285,287
+packages/utoo-web/src/serviceWorker/install.ts
+  s_6b917a29e6694c::t_81bcc829db9a20 13-16,21,37-43,84,86-87,111-119,121-123,156,175
+packages/utoo-web/src/workers/worker.ts
+  s_6b917a29e6694c::t_97b81db1bf946e 7
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_6b917a29e6694c::t_cf7c87182dfc43 400-424
+packages/utoo-web/tests/Project.test.ts
+  s_6b917a29e6694c::t_c49cf35f4e8fcc 1013-1015,1018-1019
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6a4fa798010b00239978224b7066e2263526f340",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

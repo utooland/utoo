@@ -1,0 +1,31 @@
+.agents/skills/utoo-canary-sync/SKILL.md
+  s_275d608cbe61b3::t_22897ab20a75e9 46-50,53
+  s_275d608cbe61b3::t_7be99b0283bc21 8,51-52
+.agents/skills/utoo-canary-sync/scripts/scan_canaries.py
+  s_275d608cbe61b3::t_22897ab20a75e9 48-57,60,62
+.agents/skills/utoo-canary-sync/references/prompts.md
+  s_275d608cbe61b3::t_22897ab20a75e9 27,45
+  s_275d608cbe61b3::t_7be99b0283bc21 7,11
+.agents/skills/utoo-canary-sync/references/verification.md
+  s_275d608cbe61b3::t_22897ab20a75e9 3-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "ec00beada78e36b45af012ef25da5c0d52fe4f12",
+  "prompts": {},
+  "sessions": {
+    "s_275d608cbe61b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29743-817a-7320-9a33-540d6c062b82",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_22897ab20a75e9": 6,
+    "t_7be99b0283bc21": 6
+  }
+}

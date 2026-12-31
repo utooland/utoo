@@ -1,0 +1,141 @@
+crates/pack-core/src/client/context.rs
+  s_673213b781ba12::t_df06353016b2ff 30-32,211-220,824-837
+packages/utoo-web/src/hmr/HmrServer.ts
+  s_673213b781ba12::t_df06353016b2ff 12-16,19-20,25-87,91-92,94-99,109-113,120-239,247,249-250,254-255,263-278,284,288-293,297,299,303-304,310-318,324,328,333-338,345-346,354-355,359,366-370,372-373,385-409,411-415,417,419-424,426-438,444-448,462-472,477-530,538-542,544-559,561-567,571-572,574-585,594-736,741,745-746,754-755,773-774,777-778,782-783,808,816,820,822
+packages/utoo-web/src/project/Project.ts
+  s_673213b781ba12::t_4fcba4133b5bbe 808-816,879,883
+  s_673213b781ba12::t_df06353016b2ff 1-7,225-268,598,636-656,658-660,663-699,702-716,718-720,725-728,736-742,747-750,871,876-878,880-882,884-900,912-944,950,952-991
+crates/pack-api/src/entrypoint.rs
+  s_673213b781ba12::t_df06353016b2ff 47,50
+packages/pack-shared/package.json
+  s_673213b781ba12::t_df06353016b2ff 30
+packages/pack-shared/src/config.ts
+  s_673213b781ba12::t_df06353016b2ff 270-274,407-410
+  s_d216d76f69c217::t_b83a0f31282cae 269
+packages/utoo-web/tests/serviceWorker.test.ts
+  s_673213b781ba12::t_df06353016b2ff 1-348
+packages/utoo-web/src/types.ts
+  s_673213b781ba12::t_df06353016b2ff 362-363,377,382-383,388,417-420,427-437
+crates/pack-schema/src/lib.rs
+  s_673213b781ba12::t_df06353016b2ff 278-281,1499
+packages/utoo-web/src/serviceWorker/index.ts
+  s_673213b781ba12::t_df06353016b2ff 4,9-74,84,86-90,92-96,98-121,123-131,133-152,184-194,199,202,204
+crates/pack-core/js/src/hmr/messageport.ts
+  s_673213b781ba12::t_df06353016b2ff 4-5,9,13,32,36,38,69-72
+packages/utoo-web/src/webpackLoaders/loaderWorkerPool.ts
+  s_673213b781ba12::t_df06353016b2ff 12,21,23-26,102-105,107
+packages/utoo-web/tests/HmrServer.test.ts
+  s_673213b781ba12::t_df06353016b2ff 1-857
+packages/pack-shared/src/issue.ts
+  s_673213b781ba12::t_df06353016b2ff 48-51,94-98
+packages/pack/src/__test__/browserLogs.test.ts
+  s_673213b781ba12::t_df06353016b2ff 609-677
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_673213b781ba12::t_2eba8bb9234c35 128-136,147-149,155,159,165
+  s_673213b781ba12::t_c1d4f6c04ab8bd 4,63-65,73,86,104,123-127,137-145,150-154,156-158,161-164,211,219
+  s_673213b781ba12::t_df06353016b2ff 146,160,194,205-206,208,212-218,220-265,290-553
+crates/utoo-wasm/src/project.rs
+  s_673213b781ba12::t_df06353016b2ff 189,191,196,199,203-207
+  s_d216d76f69c217::t_e3db0cea3c61ea 123-124,208-209
+packages/pack/src/__test__/serveLazyHmr.test.ts
+  s_673213b781ba12::t_df06353016b2ff 1,13-14,21-24,32,49-92,98,100,105-111
+packages/pack/docs/features-list.json
+  s_673213b781ba12::t_df06353016b2ff 581-585
+  s_d216d76f69c217::t_bb46bea9ec0df8 580
+packages/utoo-web/src/project/InternalProject.ts
+  s_673213b781ba12::t_df06353016b2ff 33,40-45,122,124-130,132-144,316-320,330,333,339,342-343,347-351,353,355-360,362,367-372,375-395,398
+  s_d216d76f69c217::t_20e6e1d3fcb4ea 27,396-397,399-400
+packages/utoo-web/tests/Project.test.ts
+  s_673213b781ba12::t_df06353016b2ff 34,38,40-46,48-49,63-71,143,145-152,154,158-180,182-186,315-317,319-320,324-325,837,848,865,867-871,880-881,884-886,889,891,893-908,914-922,927,933-944,952-1248
+crates/pack-core/src/config.rs
+  s_673213b781ba12::t_df06353016b2ff 84-85
+packages/pack-shared/src/styledString.ts
+  s_673213b781ba12::t_df06353016b2ff 29-35,54-56,58-60
+crates/pack-api/src/versioned_content_map.rs
+  s_673213b781ba12::t_df06353016b2ff 8-9,40,45-46,51-53,55,58-64,66,72,97-101,132,138,147,167-181,188,233,248-252,336,353,357,367
+packages/utoo-web/src/project/ForkedProject.ts
+  s_673213b781ba12::t_4fcba4133b5bbe 16,160,188,190-197,281-285,317,321
+  s_673213b781ba12::t_df06353016b2ff 1-5,7,10,13,28-36,39,42,60,64-155,158-159,161-187,189,198-280,286,288-316,318-320,322-377,383-415,421-456,471,491-492,496,500
+packages/pack/src/commands/dev.ts
+  s_673213b781ba12::t_df06353016b2ff 105,111-115,662
+packages/utoo-web/src/serviceWorker/install.ts
+  s_673213b781ba12::t_df06353016b2ff 5-9,12-24,26-30,37-40,64-67,69-78,88-91,110-136,140-143,146-150,154-155
+packages/pack/config_schema.json
+  s_673213b781ba12::t_df06353016b2ff 774-780
+crates/pack-api/src/endpoint.rs
+  s_673213b781ba12::t_df06353016b2ff 95,97
+crates/pack-core/js/src/hmr/client-messageport.ts
+  s_673213b781ba12::t_df06353016b2ff 6-9,14,16-21
+packages/pack/src/__test__/serveLazyHmrChild.ts
+  s_673213b781ba12::t_df06353016b2ff 6,30,32,69,72,77-80,91-93,127-128,136,154-241,251,263-274,281-288,317-332,338-354,358,361
+packages/pack-shared/src/__test__/webpackCompat.test.ts
+  s_673213b781ba12::t_df06353016b2ff 15-16
+packages/pack/docs/features-list.md
+  s_673213b781ba12::t_df06353016b2ff 91
+crates/pack-api/src/project.rs
+  s_673213b781ba12::t_df06353016b2ff 900-901,1704-1712,1738-1742,1768-1771,1776-1782,2205,2223,2229-2230
+packages/utoo-web/tests/InternalProject.test.ts
+  s_673213b781ba12::t_2eba8bb9234c35 366-367,370-372,378-385,390-398
+  s_673213b781ba12::t_df06353016b2ff 11-12,20-22,25,29-30,399-465,495-637,739-761
+  s_673213b781ba12::t_e964f928026a1f 368-369,373-377,386-389
+  s_673213b781ba12::t_c1d4f6c04ab8bd 365
+  s_d216d76f69c217::t_61ead61d1924ba 762
+packages/pack/README.md
+  s_673213b781ba12::t_df06353016b2ff 424-450
+packages/pack-shared/src/webpackCompat.ts
+  s_673213b781ba12::t_df06353016b2ff 812-816
+crates/utoo-wasm/src/pack.rs
+  s_673213b781ba12::t_df06353016b2ff 8-10,25,473-475,2227,2232,2243-2244,2255,2261,2265-2277,2279,2281-2289,2291-2309,2312-2348,2351-2356,2359,2361-2369,2414,2422,2489,2696-2697,2699-2704,2725,2733-2743
+e2e/utoo-web/pm-tar-fixture.ts
+  s_673213b781ba12::t_df06353016b2ff 351,356-400,402,404-408,413-464,466,469-473
+packages/pack-shared/src/__test__/issue.test.ts
+  s_673213b781ba12::t_df06353016b2ff 449-540
+e2e/utoo-web/hmr-pipeline.spec.ts
+  s_673213b781ba12::t_df06353016b2ff 1-1427
+packages/utoo-web/src/utoo/index.d.ts
+  s_673213b781ba12::t_df06353016b2ff 143,162,164-168,311,317-318
+packages/utoo-web/tests/messageport.test.ts
+  s_673213b781ba12::t_df06353016b2ff 1-394
+crates/pack-core/js/src/hmr/browser-logs.ts
+  s_673213b781ba12::t_df06353016b2ff 17,24,59-65,69-220,236-237,241-252,269,309-313,325-329,402-403,442
+packages/utoo-web/src/project/devTaskTracker.ts
+  s_673213b781ba12::t_df06353016b2ff 4,8,11,13-22,67,70,72-73,176-212,218-263,321,374,388-394
+  s_673213b781ba12::t_d3d71d4f6c94df 30-33,74-75,107,213-217
+  s_d216d76f69c217::t_4da483cbeddfa1 395
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_d216d76f69c217::t_43847a2ff86121 50,231,305-306,872-874,1050-1208
+next.js
+  s_673213b781ba12::t_5c8a1936b8dc56 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "54ff3372d31e729e673daef3a6077df63ee2aee3",
+  "prompts": {},
+  "sessions": {
+    "s_673213b781ba12": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca33-9a9c-78b0-8a87-6a7529621cce",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_d216d76f69c217": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca23-b3d2-78f3-b238-8701ac619579",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2eba8bb9234c35": 4,
+    "t_4fcba4133b5bbe": 3,
+    "t_c1d4f6c04ab8bd": 3,
+    "t_d3d71d4f6c94df": 3,
+    "t_df06353016b2ff": 3,
+    "t_e964f928026a1f": 4
+  }
+}

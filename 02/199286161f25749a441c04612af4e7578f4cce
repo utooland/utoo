@@ -1,0 +1,35 @@
+packages/utoo-web/src/webpackLoaders/loaderWorkerPool.ts
+  s_4923a504d1ff0b::t_decdac5ce7e744 12,21,23-26,103
+crates/utoo-wasm/src/pack.rs
+  s_4923a504d1ff0b::t_f208dd56823f04 471-473
+packages/utoo-web/src/project/InternalProject.ts
+  s_4923a504d1ff0b::t_25106aea94f3a1 30,112-126
+packages/utoo-web/tests/InternalProject.test.ts
+  s_4923a504d1ff0b::t_f0a875bf83063c 8-9,17-19,22,26-27,245-345
+  s_4923a504d1ff0b::t_47b43c9133c86e 346-347
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_4923a504d1ff0b::t_88b82946bc69be 962-1066
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "02199286161f25749a441c04612af4e7578f4cce",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_25106aea94f3a1": 109,
+    "t_88b82946bc69be": 109,
+    "t_decdac5ce7e744": 109,
+    "t_f0a875bf83063c": 109,
+    "t_f208dd56823f04": 109
+  }
+}

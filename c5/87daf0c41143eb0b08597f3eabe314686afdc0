@@ -1,0 +1,25 @@
+crates/utoo-wasm/src/persistent_cache_dev.rs
+  s_a3d400eeec9883::t_da2ba6736c16d8 6,129,134
+crates/utoo-wasm/src/pack.rs
+  s_a3d400eeec9883::t_af067a140266fe 1943,1946
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c587daf0c41143eb0b08597f3eabe314686afdc0",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_af067a140266fe": 125,
+    "t_da2ba6736c16d8": 125
+  }
+}

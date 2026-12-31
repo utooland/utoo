@@ -1,0 +1,42 @@
+crates/utoo-wasm/src/lib.rs
+  s_a3d400eeec9883::t_983ebc42a2cb88 10-15
+e2e/utoo-web/persistent-cache-stress.spec.ts
+  s_a3d400eeec9883::t_cc793766e16ad9 2011-2255
+examples/utooweb-demo/src/services/utooService.ts
+  s_a3d400eeec9883::t_781638b3a4f4f7 88-89,91
+crates/utoo-wasm/src/pack.rs
+  s_a3d400eeec9883::t_f4e8c4cfed0528 19,58-61,824,1061-1062,1069,1138,1140-1141,1143,1163,1165,1377,1380,1620
+crates/utoo-wasm/src/opfs_offload.rs
+  s_a3d400eeec9883::t_510a5ce26ea9fb 4-7,18-19,23-24,28-30,39-40,44-45,49-50,54-55,59-60,64-65,74-75,84-96
+crates/utoo-wasm/src/fs.rs
+  s_a3d400eeec9883::t_83a312e8fb4479 17,127,129,143,145,155-156,166-167,182,184,201-202,212-213,223-225,235-236,246,248,253,265-266
+crates/utoo-wasm/src/virtual_root.rs
+  s_a3d400eeec9883::t_26344f0620c977 36-41,43,52,69,90
+  s_a3d400eeec9883::t_e044d328921a8c 1-35,42,44-51,53-68,70-89,91-314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c10486c720e3ff09a7ca541d4735519a6312034a",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_26344f0620c977": 104,
+    "t_510a5ce26ea9fb": 104,
+    "t_781638b3a4f4f7": 104,
+    "t_83a312e8fb4479": 104,
+    "t_983ebc42a2cb88": 104,
+    "t_cc793766e16ad9": 104,
+    "t_e044d328921a8c": 104,
+    "t_f4e8c4cfed0528": 104
+  }
+}

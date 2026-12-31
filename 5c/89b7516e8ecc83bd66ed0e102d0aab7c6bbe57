@@ -1,0 +1,26 @@
+.github/workflows/pack-codspeed.yml
+  s_3f3f20291d196a::t_a6b3ba821f1b44 181-182
+bench/pack/cases.test.mjs
+  s_3f3f20291d196a::t_a6b3ba821f1b44 147,173
+bench/pack/codspeed.yml
+  s_3f3f20291d196a::t_a6b3ba821f1b44 11,14,16,18,20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5c89b7516e8ecc83bd66ed0e102d0aab7c6bbe57",
+  "prompts": {},
+  "sessions": {
+    "s_3f3f20291d196a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20794-2a4f-7722-a002-113ae03a9cf5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a6b3ba821f1b44": 13
+  }
+}

@@ -1,0 +1,36 @@
+packages/utoo-web/tests/nodePolyFills.test.ts
+  s_ede280a0185526::t_0177f2ad938116 106-169,171-185
+  s_ede280a0185526::t_02ee44f1daf099 2,18-36,38-49,51
+  s_ede280a0185526::t_0ff6484fae21a4 37,50,52-53,170
+packages/utoo-web/src/webpackLoaders/polyfills/nodePolyFills.ts
+  s_ede280a0185526::t_5b91e4b6d285bc 1,74-138
+  s_ede280a0185526::t_ab05f2ace1d357 372,375
+packages/utoo-web/src/webpackLoaders/sourceUrl.ts
+  s_ede280a0185526::t_9da80a9f6bd5e0 1-10
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  s_ede280a0185526::t_f9231d0c3c1ecb 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "791358d7d71b60e3dabb48302d5915cee3c08b32",
+  "prompts": {},
+  "sessions": {
+    "s_ede280a0185526": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f619d3cf-1c61-4d9f-9769-6fffc521db82",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0177f2ad938116": 23,
+    "t_02ee44f1daf099": 23,
+    "t_0ff6484fae21a4": 23,
+    "t_5b91e4b6d285bc": 23,
+    "t_9da80a9f6bd5e0": 23,
+    "t_f9231d0c3c1ecb": 23
+  }
+}

@@ -1,0 +1,50 @@
+packages/utoo-web/src/project/ForkedProject.ts
+  s_b814251326b0c1::t_3247a911b2e689 12,85
+packages/utoo-web/src/types.ts
+  s_b814251326b0c1::t_520bfc211aa5b1 20,101-103
+  s_b814251326b0c1::t_3247a911b2e689 115-122
+  s_b814251326b0c1::t_023fdc06e01958 104-105
+  s_b814251326b0c1::t_55b654e4443e8a 20,101-103
+  s_ab8e7f70ec5262::t_ebb1bddab4cc6f 104-105
+packages/utoo-web/src/project/Project.ts
+  s_b814251326b0c1::t_3247a911b2e689 21,733-734
+packages/utoo-web/src/project/InternalProject.ts
+  s_b814251326b0c1::t_520bfc211aa5b1 204-220
+  s_b814251326b0c1::t_834212995566b8 212-213
+  s_b814251326b0c1::t_55b654e4443e8a 204-211,214-219
+  s_ab8e7f70ec5262::t_0d19210344c71b 220
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_b814251326b0c1::t_520bfc211aa5b1 177-210
+  s_ab8e7f70ec5262::t_30f599506e476f 177-210
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_b814251326b0c1::t_520bfc211aa5b1 22-36
+  s_b814251326b0c1::t_834212995566b8 22-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5169729300c5519af244b9be9653cde64c530d8e",
+  "prompts": {},
+  "sessions": {
+    "s_ab8e7f70ec5262": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c61a-606e-79b0-ba48-5f2a0bbfd790",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    },
+    "s_b814251326b0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c644-7085-7471-834b-c8be63e43958",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_3247a911b2e689": 10,
+    "t_520bfc211aa5b1": 10
+  }
+}

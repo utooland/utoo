@@ -1,0 +1,78 @@
+packages/pack/docs/features-list.md
+  s_2005a13339e727::t_5eddc6b823181c 57
+crates/pack-core/src/client/context.rs
+  s_2005a13339e727::t_a9a6d3997bcfdc 831-834,839-842
+  s_2005a13339e727::t_6076c40f5229a8 811,830,835-838
+  s_2005a13339e727::t_5eddc6b823181c 54,826-829
+packages/pack/docs/features-list.json
+  s_2005a13339e727::t_75e98af53fc244 324
+  s_2005a13339e727::t_5eddc6b823181c 325
+packages/pack/README.md
+  s_2005a13339e727::t_75e98af53fc244 424-442,448
+  s_2005a13339e727::t_5eddc6b823181c 443-447
+packages/pack/src/__test__/serveLazyHmrChild.ts
+  s_2005a13339e727::t_1a271046d3bb62 69,72,88-90,124-125,133,166-170,178,199-202,205-206,208-209,211-213,216,241-242,253,256,291-292,297-301,303-307,311,314
+  s_2005a13339e727::t_426a5ff6f85bcd 6,30,32,151-152,154-160,162-165,171,175,177,184,191-192,198,210,217-219,243-244,251-252,254-255,257
+  s_2005a13339e727::t_c52546edd6a782 181
+  s_2005a13339e727::t_e1b38fd43a1d8d 172-173,176,179-180,182-183,185-190,193
+  s_2005a13339e727::t_13940ca9dc24c9 214-215,302
+  s_2005a13339e727::t_aabd98be02da4a 174
+  s_2005a13339e727::t_4de056efe21b3c 194-197
+  s_2005a13339e727::t_bea147f1053240 293-296
+  s_2005a13339e727::t_da7bcba2e8077a 153,161,203-204,207
+packages/pack-shared/src/config.ts
+  s_2005a13339e727::t_75e98af53fc244 401-402,405
+  s_2005a13339e727::t_5eddc6b823181c 403-404
+packages/pack/src/commands/dev.ts
+  s_2005a13339e727::t_bc6f4c441b6247 111-113
+packages/pack/src/__test__/serveLazyHmr.test.ts
+  s_2005a13339e727::t_13940ca9dc24c9 50
+  s_2005a13339e727::t_ce1fae22a39179 76
+  s_2005a13339e727::t_d7ae4c247ad879 1,19-23,31,48-49,51-64
+  s_2005a13339e727::t_66f5e303f39e20 65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6e59b467268df6fcdc7c7e84ddfdca2a40440edc",
+  "prompts": {},
+  "sessions": {
+    "s_2005a13339e727": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c65f-ccd4-73a2-a2a7-0406d88e6906",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_13940ca9dc24c9": 4,
+    "t_1a271046d3bb62": 4,
+    "t_31123fb530ec23": 4,
+    "t_37960fc25958be": 4,
+    "t_426a5ff6f85bcd": 4,
+    "t_4de056efe21b3c": 4,
+    "t_4f9c1455e90724": 4,
+    "t_5eddc6b823181c": 4,
+    "t_6076c40f5229a8": 4,
+    "t_7154f1bce7a5fe": 4,
+    "t_75e98af53fc244": 4,
+    "t_7a5f09444e46bf": 4,
+    "t_8acfee5bea4d49": 4,
+    "t_8b78bbe8c44c0f": 4,
+    "t_a9a6d3997bcfdc": 4,
+    "t_aabd98be02da4a": 4,
+    "t_bc348da29a15a8": 4,
+    "t_bc6f4c441b6247": 4,
+    "t_bea147f1053240": 4,
+    "t_c52546edd6a782": 4,
+    "t_c7f36c34d7dac2": 4,
+    "t_ce1fae22a39179": 4,
+    "t_d7ae4c247ad879": 4,
+    "t_da7bcba2e8077a": 4,
+    "t_e1b38fd43a1d8d": 4,
+    "t_e392d7c3716ee3": 4,
+    "t_fb46d869b91e50": 4
+  }
+}

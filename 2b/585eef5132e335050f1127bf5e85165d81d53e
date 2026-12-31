@@ -1,0 +1,19 @@
+packages/utoo-web/tests/cjs.test.ts
+  s_f6e1f5f5076a5b::t_f60c9e960f73e2 858,862,897-935
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2b585eef5132e335050f1127bf5e85165d81d53e",
+  "prompts": {},
+  "sessions": {
+    "s_f6e1f5f5076a5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a0c9d3-ee80-73c1-bd13-acc8dce401eb",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+packages/utoo-web/cli/umd.js
+  h_d7a261a277bab8 109
+packages/utoo-web/tests/nodePolyFills.test.ts
+  h_d7a261a277bab8 1-2,47-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b7b64aff3d196b37fe25d1a211c86beb09d6c378",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

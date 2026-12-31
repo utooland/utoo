@@ -1,0 +1,14 @@
+e2e/utoo-web/utooweb-demo.spec.ts
+  h_d7a261a277bab8 516-518,699,755
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "5b6db75aa8a228800aaef8b31445050f42874be2",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

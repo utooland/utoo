@@ -1,0 +1,46 @@
+crates/pack-tests/tests/snapshot/basic/public_hmr_api/output/input_index_11lo8plvb-si2.js
+  h_05d0a07afcde4c 5
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/_root-of-the-server___144rmk6z_rwo0.js
+  h_05d0a07afcde4c 12-19,25-31,52-58,60-185,197-198,200-214,229,262,273,323,352
+crates/pack-tests/tests/snapshot/webpack-loaders/internal-runtime/output/input_index_mjs_11lo8plvb-si2.js
+  h_05d0a07afcde4c 5
+crates/utoo-wasm/src/fs.rs
+  h_05d0a07afcde4c 51-53
+crates/utoo-wasm/src/pack.rs
+  h_05d0a07afcde4c 41,81-169,700
+crates/utoo-wasm/src/pm.rs
+  h_05d0a07afcde4c 133-139
+e2e/utoo-web/dev-lifecycle.spec.ts
+  h_05d0a07afcde4c 185-292,442-505,549-644,1479-1531
+next.js
+  h_05d0a07afcde4c 1
+packages/pack/src/__test__/hmrClientIsolation.test.ts
+  h_05d0a07afcde4c 1,12,22,68,98-222
+packages/pack/src/core/hmr.ts
+  h_05d0a07afcde4c 501,850-854,859-866,869,880-895,906-912
+packages/pack/src/core/hmrSubscription.ts
+  h_05d0a07afcde4c 11-12
+packages/utoo-web/cli/patch-wasm-imports.js
+  h_05d0a07afcde4c 82-101,177
+packages/utoo-web/cli/patch-wasm-imports.test.js
+  h_05d0a07afcde4c 50-104
+packages/utoo-web/src/project/ForkedProject.ts
+  h_05d0a07afcde4c 409-412
+packages/utoo-web/src/project/Project.ts
+  h_05d0a07afcde4c 924-928
+packages/utoo-web/tests/ForkedProject.test.ts
+  h_05d0a07afcde4c 400-424
+packages/utoo-web/tests/Project.test.ts
+  h_05d0a07afcde4c 1013-1015,1018-1019
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b768f9798bf9808f1b7582ed459695a7958d4b86",
+  "prompts": {},
+  "humans": {
+    "h_05d0a07afcde4c": {
+      "author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}

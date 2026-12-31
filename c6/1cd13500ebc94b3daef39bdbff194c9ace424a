@@ -1,0 +1,24 @@
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  h_d7a261a277bab8 4-8,12-22,30-49,86-119,121,125-128,130,135-145,171-174,176-184,186-199,210,212-213,218,231,271-272,274-277,283-286,290-317,326-333,353,355,357,364-370,403,406-410,412-421
+packages/utoo-web/src/webpackLoaders/polyfills/nodePolyFills.ts
+  h_d7a261a277bab8 58,63
+packages/utoo-web/src/webpackLoaders/resolvePackage.ts
+  h_d7a261a277bab8 1-250
+packages/utoo-web/tests/cjs.test.ts
+  h_d7a261a277bab8 1-341
+packages/utoo-web/tests/nodePolyFills.test.ts
+  h_d7a261a277bab8 1-45
+packages/utoo-web/tests/resolvePackage.test.ts
+  h_d7a261a277bab8 1-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c61cd13500ebc94b3daef39bdbff194c9ace424a",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

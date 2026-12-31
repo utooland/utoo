@@ -1,0 +1,22 @@
+.github/workflows/pack-codspeed-verify-3544.yml
+  s_3f3f20291d196a::t_0a1455014fcead 1-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c48b526ceaa15946e222ff20a5d17806d3187101",
+  "prompts": {},
+  "sessions": {
+    "s_3f3f20291d196a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20794-2a4f-7722-a002-113ae03a9cf5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a1455014fcead": 14
+  }
+}

@@ -1,0 +1,28 @@
+crates/pack-core/src/server/contexts.rs
+  s_e452e8c1de41fe::t_71c6043dc60a69 547-549
+crates/pack-core/src/library/contexts.rs
+  s_e452e8c1de41fe::t_b48cfc0a45e6d9 159-161
+crates/pack-core/src/client/context.rs
+  s_e452e8c1de41fe::t_a30eefbac1940a 815-817
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "88e2a567439632bf5e9a2b8792da0ef700bd0a43",
+  "prompts": {},
+  "sessions": {
+    "s_e452e8c1de41fe": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e22e44a0-2f08-446d-a29b-285b115f66a4",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_71c6043dc60a69": 40,
+    "t_a30eefbac1940a": 40,
+    "t_b48cfc0a45e6d9": 40
+  }
+}

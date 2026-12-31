@@ -1,0 +1,16 @@
+packages/pack-cli/src/index.ts
+  h_d5afc821a2c98d 20-21,25,37-42
+packages/pack-cli/test/version.test.cjs
+  h_d5afc821a2c98d 9,12-13,17-26,29-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "dcec58b09ab16fc757af759b77409f818dc4bba3",
+  "prompts": {},
+  "humans": {
+    "h_d5afc821a2c98d": {
+      "author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

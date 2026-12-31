@@ -1,0 +1,33 @@
+packages/utoo-web/src/project/Project.ts
+  s_6b917a29e6694c::t_74bb63cfc2b6dd 924-925,928
+  s_6b917a29e6694c::t_bce83f4322ec1e 926-927
+packages/utoo-web/tests/Project.test.ts
+  s_6b917a29e6694c::t_715d2df6b79ea1 1013-1015,1018-1019
+packages/utoo-web/src/project/ForkedProject.ts
+  s_6b917a29e6694c::t_74bb63cfc2b6dd 409,412
+  s_6b917a29e6694c::t_bce83f4322ec1e 410-411
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_6b917a29e6694c::t_715d2df6b79ea1 39-57,61-63
+  s_6b917a29e6694c::t_74bb63cfc2b6dd 58-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5149c5de885ee73d9102c7cc7ebb4dd71d22b467",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_715d2df6b79ea1": 5,
+    "t_74bb63cfc2b6dd": 5,
+    "t_bce83f4322ec1e": 5
+  }
+}

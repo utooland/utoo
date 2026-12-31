@@ -1,0 +1,81 @@
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.8d87ace6.js
+  s_15cd6b5c48b741::t_37d2f5b188c782 1469-1472,1579
+crates/pack-tests/tests/snapshot/basic/sourcemap_filename_hash/output/scripts/main.8d87ace6.js.map
+  s_15cd6b5c48b741::t_e6981d22d2679d 8
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-11wjrvzz1z1pv.js
+  s_a13f09f4063bce::t_aac810a952fcea 1677-1680,1787
+crates/pack-tests/tests/snapshot/externals/basic/output/turbopack-11wjrvzz1z1pv.js.map
+  s_a13f09f4063bce::t_36572fc099e46c 11
+crates/pack-tests/tests/snapshot/hmr/lazy_dynamic_imports/output/main.js
+  s_15cd6b5c48b741::t_fc6a3ffefade1e 2783-2786
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/stats.json
+  s_15cd6b5c48b741::t_b0a96f187c904d 9,22,31,41,112,116,183,190
+crates/pack-tests/tests/snapshot/optimization/merge_entry_chunks/output/turbopack-3my3z5xas0wjv.js
+  s_15cd6b5c48b741::t_181b1917adb86c 1
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-00neike1_aql8.js
+  s_15cd6b5c48b741::t_9f0a7f209cd98d 1469-1472,1579
+crates/pack-tests/tests/snapshot/public_path/auto/output/turbopack-00neike1_aql8.js.map
+  s_e84d5869dabc7a::t_748536c6ac9057 8
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-3uo36jimzs1c3.js
+  s_15cd6b5c48b741::t_8ce243253b0da8 1469-1472,1579
+crates/pack-tests/tests/snapshot/public_path/basic/output/turbopack-3uo36jimzs1c3.js.map
+  s_15cd6b5c48b741::t_66acfadf08c599 8
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-2gm4u9vcuajts.js
+  s_15cd6b5c48b741::t_e3cb315efe7722 1469-1472,1579
+crates/pack-tests/tests/snapshot/public_path/runtime/output/turbopack-2gm4u9vcuajts.js.map
+  s_15cd6b5c48b741::t_18dcb51b613ac0 8
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-1ki6wbmoel7sb.js
+  s_15cd6b5c48b741::t_892d78063db827 1469-1472,1579
+crates/pack-tests/tests/snapshot/public_path/runtime_isolation/output/turbopack-1ki6wbmoel7sb.js.map
+  s_15cd6b5c48b741::t_8a63f483cca979 1-9
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-3eo0aj2tycl49.js
+  s_e84d5869dabc7a::t_95690c5863fdd8 1469-1472,1579
+crates/pack-tests/tests/snapshot/runtime/app_build_runtime/output/turbopack-3eo0aj2tycl49.js.map
+  s_e84d5869dabc7a::t_f4ad6ed698c34d 1-9
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-1592_cw9cqbys.js
+  s_e84d5869dabc7a::t_b762e875b2e928 2783-2786,3005
+crates/pack-tests/tests/snapshot/runtime/app_dev_runtime/output/turbopack-1592_cw9cqbys.js.map
+  s_e84d5869dabc7a::t_a70e7a3174f962 12
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-0l0-mq6yeqi_n.js
+  s_15cd6b5c48b741::t_f5a739bd39f8e5 1469-1472,1579
+crates/pack-tests/tests/snapshot/runtime/cross_origin_loading_anonymous/output/turbopack-0l0-mq6yeqi_n.js.map
+  s_15cd6b5c48b741::t_4e9254940b478c 1-9
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-25956arkxrgb_.js
+  s_15cd6b5c48b741::t_03abcac27350d9 1510-1513,1636
+crates/pack-tests/tests/snapshot/runtime/export_entry_exports/output/turbopack-25956arkxrgb_.js.map
+  s_15cd6b5c48b741::t_1eda85167634cc 9
+next.js
+  s_15cd6b5c48b741::t_52266405dd4925 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6423a213f4448e5d17aa3e5a110ac933f03c9185",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    },
+    "s_a13f09f4063bce": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b686-cdf0-7193-ba16-eaa5b92c2c8c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    },
+    "s_e84d5869dabc7a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b686-22dc-71b2-8856-fef69ac1efa2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

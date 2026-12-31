@@ -1,0 +1,30 @@
+crates/utoo-wasm/Cargo.toml
+  s_4923a504d1ff0b::t_8763e806162fa6 20
+packages/utoo-web/vitest.config.ts
+  s_4923a504d1ff0b::t_1dabd7fdaf90be 10-17
+.github/workflows/utooweb-ci.yml
+  s_4923a504d1ff0b::t_63a1751a6426a2 60-61
+Cargo.lock
+  s_4923a504d1ff0b::t_2c0126bb998aff 4250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "92898d52cd8948ca132041765c83d585bc8664cb",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1dabd7fdaf90be": 62,
+    "t_63a1751a6426a2": 62,
+    "t_8763e806162fa6": 62
+  }
+}

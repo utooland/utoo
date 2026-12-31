@@ -1,0 +1,51 @@
+crates/pack-tests/tests/snapshot/basic/alias/output/13emaom527arb.css
+  s_15cd6b5c48b741::t_41ebaac93f22de 6
+crates/pack-tests/tests/snapshot/basic/alias/output/13emaom527arb.css.map
+  s_15cd6b5c48b741::t_32908a10719e50 5
+crates/pack-tests/tests/snapshot/basic/alias/output/turbopack-0ekycgimznw8g.js
+  s_15cd6b5c48b741::t_4f366e447d4a5f 3
+crates/pack-tests/tests/snapshot/library/inline_css_dual_import/output/index.morpho.min.css.map
+  s_15cd6b5c48b741::t_fe159837f80099 5
+crates/pack-tests/tests/snapshot/library/less_css_modules/output/input_index.less.css.map
+  s_15cd6b5c48b741::t_795bb2922a594e 5
+crates/pack-tests/tests/snapshot/library/less_css_modules/output/stats.json
+  s_15cd6b5c48b741::t_8cbd1d19c28c22 34
+crates/pack-tests/tests/snapshot/style/global_scoped/output/1o0e-ql2snf8z.css
+  s_15cd6b5c48b741::t_63ff10b9f08e0c 87
+crates/pack-tests/tests/snapshot/style/global_scoped/output/1o0e-ql2snf8z.css.map
+  s_15cd6b5c48b741::t_27ecdd49f53dd0 5-6
+crates/pack-tests/tests/snapshot/style/global_scoped/output/turbopack-2ql6k3tf86l3c.js
+  s_15cd6b5c48b741::t_9115604d83dea1 3
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/issues/Module-not-found-Can-t-resolve-2e14fb.txt
+  s_15cd6b5c48b741::t_dbcc469636c401 1,3-6,8,10-13
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/issues/Module-not-found-Can-t-resolve-path-to-image-fe8d28.txt
+  s_15cd6b5c48b741::t_1f718783b82e50 1,3-6,8,10
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/output/3wg0qrenncd01.css
+  s_15cd6b5c48b741::t_229f5018c57782 34
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/output/3wg0qrenncd01.css.map
+  s_15cd6b5c48b741::t_13dd7cc5b9ed60 5
+crates/pack-tests/tests/snapshot/style/invalid_pseudo_class/output/turbopack-00qczvj11yab-.js
+  s_15cd6b5c48b741::t_55ba103db8ed9e 3
+crates/pack-tests/tests/snapshot/style/less/output/1j2lujncoio3b.css
+  s_15cd6b5c48b741::t_38d0fe14bf9fb7 18
+crates/pack-tests/tests/snapshot/style/less/output/1j2lujncoio3b.css.map
+  s_15cd6b5c48b741::t_96dcf17df2c2a8 7
+crates/pack-tests/tests/snapshot/style/less/output/turbopack-1zwansqhs4ddd.js
+  s_15cd6b5c48b741::t_822969764af536 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "af44e5f7cb7496c9cd2c0eecb32be29b074e0ebb",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

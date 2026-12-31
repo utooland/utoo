@@ -1,0 +1,25 @@
+crates/pack-api/src/analyze.rs
+  s_6b917a29e6694c::t_92dff4b70a22b9 139,143-157,159-170,796-797,803-815
+crates/pack-api/src/app.rs
+  s_6b917a29e6694c::t_9c1da8539aec4e 3,128,338-345,539,559,597,624-627,631-632,635-645,647,649,651,653-657,659-664,666-677,679-705,707-721,724,727-737,744-746,749-755,757-766,768-786,788-812,816-824,826-828,830-841,843-860,862-911,915-918,938,944,949-950,953,955-959,990
+crates/pack-core/src/server_reference/server_reference_module.rs
+  s_6b917a29e6694c::t_0ba1b22b945f10 4,6-9,14-15,23-24,65-71,81-102
+packages/pack/src/__test__/devBuildPublication.test.ts
+  s_6b917a29e6694c::t_e5981d45ee3a2f 8-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cf7045913014b645102a04d25ae6b1e432d9bf4e",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  }
+}
