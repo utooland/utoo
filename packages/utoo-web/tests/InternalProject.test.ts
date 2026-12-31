@@ -1,7 +1,10 @@
 import { compatOptionsFromWebpack } from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import { describe, expect, it, vi } from "vitest";
-import { DevTaskTracker } from "../src/project/devTaskTracker";
+import {
+  DevTaskTracker,
+  releaseComlinkProxy,
+} from "../src/project/devTaskTracker";
 import { serializeConfigForWasm } from "../src/project/serializeConfig";
 
 const installSpy = vi.hoisted(() => vi.fn(async () => {}));
@@ -205,6 +208,152 @@ describe("DevTaskTracker lifecycle", () => {
     expect(tracker.registerHmrListener(cap, "main.js", () => {})).toEqual({
       kind: "start",
     });
+  });
+
+  it("fences and releases onPersistentCacheSave proxies across sessions", () => {
+    const tracker = new DevTaskTracker();
+    const saveRelease1 = vi.fn();
+    const saveRelease2 = vi.fn();
+    const save1 = vi.fn();
+    const save2 = vi.fn();
+    const cb1 = Object.assign(save1, { [comlink.releaseProxy]: saveRelease1 });
+    const cb2 = Object.assign(save2, { [comlink.releaseProxy]: saveRelease2 });
+
+    const gen1 = tracker.beginDev();
+    const session1 = tracker.commitDev(gen1, { free: vi.fn() }, undefined, cb1);
+    tracker.dispatchPersistentCacheSave(gen1, {
+      saveStatus: "written",
+      slot: "a",
+      generation: 1,
+    });
+    expect(save1).toHaveBeenCalledTimes(1);
+
+    tracker.stopSession(session1);
+    expect(saveRelease1).toHaveBeenCalledTimes(1);
+
+    const gen2 = tracker.beginDev();
+    tracker.commitDev(gen2, { free: vi.fn() }, undefined, cb2);
+    // Stale event from gen1 is dropped.
+    tracker.dispatchPersistentCacheSave(gen1, { saveStatus: "skipped" });
+    expect(save1).toHaveBeenCalledTimes(1);
+    expect(save2).not.toHaveBeenCalled();
+
+    tracker.dispatchPersistentCacheSave(gen2, {
+      saveStatus: "budget-exceeded",
+      attemptedRawBytes: 512,
+      budgetLimitBytes: 128,
+    });
+    expect(save2).toHaveBeenCalledTimes(1);
+
+    tracker.freeAll();
+    expect(saveRelease2).toHaveBeenCalledTimes(1);
+
+    // Late commitDev after freeAll releases the cache save proxy immediately.
+    const staleRelease = vi.fn();
+    const staleCb = Object.assign(vi.fn(), {
+      [comlink.releaseProxy]: staleRelease,
+    });
+    expect(() =>
+      tracker.commitDev(gen2, { free: vi.fn() }, undefined, staleCb),
+    ).toThrow(/AbortError/);
+    expect(staleRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases proxies idempotently across repeated releaseComlinkProxy calls", () => {
+    const release = vi.fn();
+    const proxyFn = Object.assign(() => {}, {
+      [comlink.releaseProxy]: release,
+    });
+
+    releaseComlinkProxy(proxyFn);
+    releaseComlinkProxy(proxyFn);
+
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("catches both sync throws and async rejections from onUpdate and onPersistentCacheSave", async () => {
+    const tracker = new DevTaskTracker();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      const gen1 = tracker.beginDev(
+        () => {
+          throw new Error("sync update boom");
+        },
+        () => {
+          throw new Error("sync save boom");
+        },
+      );
+      tracker.commitDev(gen1, { free: vi.fn() });
+      tracker.dispatchDevUpdate(gen1, { issues: [] });
+      tracker.dispatchPersistentCacheSave(gen1, { saveStatus: "written" });
+
+      const gen2 = tracker.beginDev(
+        async () => {
+          throw new Error("async update boom");
+        },
+        async () => {
+          throw new Error("async save boom");
+        },
+      );
+      tracker.commitDev(gen2, { free: vi.fn() });
+      tracker.dispatchDevUpdate(gen2, { issues: [] });
+      tracker.dispatchPersistentCacheSave(gen2, { saveStatus: "failed" });
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(unhandled).toEqual([]);
+      expect(errorSpy).toHaveBeenCalledTimes(4);
+    } finally {
+      errorSpy.mockRestore();
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("transfers callback ownership in beginDev(), releases on abortDev(), and keeps stale abortDev() isolated", () => {
+    const tracker = new DevTaskTracker();
+    const updateRelease1 = vi.fn();
+    const saveRelease1 = vi.fn();
+    const update1 = Object.assign(vi.fn(), {
+      [comlink.releaseProxy]: updateRelease1,
+    });
+    const save1 = Object.assign(vi.fn(), {
+      [comlink.releaseProxy]: saveRelease1,
+    });
+
+    const gen1 = tracker.beginDev(update1, save1);
+    tracker.abortDev(gen1);
+    expect(updateRelease1).toHaveBeenCalledTimes(1);
+    expect(saveRelease1).toHaveBeenCalledTimes(1);
+
+    // Calling abortDev again or after a newer session starts is a safe no-op.
+    const updateRelease2 = vi.fn();
+    const saveRelease2 = vi.fn();
+    const update2 = Object.assign(vi.fn(), {
+      [comlink.releaseProxy]: updateRelease2,
+    });
+    const save2 = Object.assign(vi.fn(), {
+      [comlink.releaseProxy]: saveRelease2,
+    });
+
+    const gen2 = tracker.beginDev(update2, save2);
+    tracker.abortDev(gen1);
+    expect(updateRelease1).toHaveBeenCalledTimes(1);
+    expect(saveRelease1).toHaveBeenCalledTimes(1);
+    expect(updateRelease2).not.toHaveBeenCalled();
+    expect(saveRelease2).not.toHaveBeenCalled();
+
+    // Stale commitDev after freeAll throws AbortError without double-releasing.
+    tracker.freeAll();
+    expect(updateRelease2).toHaveBeenCalledTimes(1);
+    expect(saveRelease2).toHaveBeenCalledTimes(1);
+    expect(() =>
+      tracker.commitDev(gen2, { free: vi.fn() }, update2, save2),
+    ).toThrow(/AbortError/);
+    expect(updateRelease2).toHaveBeenCalledTimes(1);
+    expect(saveRelease2).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1271,6 +1271,7 @@ async fn create_pack_project(
     watch_enable: bool,
     start_watcher: bool,
     dependency_tracking: bool,
+    on_persistent_cache_save: Option<js_sys::Function>,
 ) -> Result<Arc<PackProject>> {
     let options = build_project_options(effective, dev, watch_enable);
     let container_name: RcStr = if effective.persistent_caching {
@@ -1443,6 +1444,7 @@ async fn create_pack_project(
                 pack_context.turbo_tasks.clone(),
                 pack_context.cache_epoch,
                 pack_context.cache_limits,
+                on_persistent_cache_save,
             ));
         }
     }
@@ -1700,7 +1702,8 @@ async fn init_and_store_build_project(
     project_root: String,
     effective: &EffectivePackConfig,
 ) -> Result<Arc<PackProject>> {
-    let created = create_pack_project(project_root, effective, false, true, true, true).await?;
+    let created =
+        create_pack_project(project_root, effective, false, true, true, true, None).await?;
 
     let evicted = {
         // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS.
@@ -1799,6 +1802,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             true,
             false,
             false,
+            None,
         )
         .await
         .map_err(|e| to_pack_js_error(&e))?;
@@ -1894,7 +1898,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 Ok(stats) => save_stats = Some(stats),
                 Err(err) => {
                     tracing::warn!("[persistent-cache] failed to save snapshot: {err:?}");
-                    save_stats = Some(PersistentCacheSaveStats::status_only("failed"));
+                    save_stats = Some(PersistentCacheSaveStats::failed(err.to_string()));
                 }
             }
         }
@@ -1929,6 +1933,7 @@ pub async fn project_entrypoints_subscribe(
     persistent_cache_max_raw_bytes: Option<f64>,
     persistent_cache_max_compressed_bytes: Option<f64>,
     callback: js_sys::Function,
+    on_persistent_cache_save: Option<js_sys::Function>,
 ) -> Result<RootTask, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
@@ -1981,7 +1986,16 @@ pub async fn project_entrypoints_subscribe(
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path).await?;
         }
-        create_pack_project(project_root, &effective, true, true, true, true).await
+        create_pack_project(
+            project_root,
+            &effective,
+            true,
+            true,
+            true,
+            true,
+            on_persistent_cache_save,
+        )
+        .await
     }
     .await;
 
@@ -2073,25 +2087,32 @@ pub async fn project_entrypoints_subscribe(
     // We cannot use runtime().spawn() here because `callback` (js_sys::Function) is !Send.
     let turbo_tasks_for_receiver = turbo_tasks.clone();
     let dev_persist = pack_project.dev_persist.clone();
+    let cache_store = pack_project.cache_store.clone();
+    let cache_limits = pack_project.cache_limits;
     let open_cache_stats = pack_project.open_cache_stats.clone();
     wasm_bindgen_futures::spawn_local(async move {
         while let Some((json_str, has_fatal_issue, compile_ms)) = rx.recv().await {
-            // Mark dirty synchronously BEFORE invoking JS `onUpdate` so an immediate
-            // `session.close()` inside or right after `onUpdate` still flushes this snapshot.
-            if !has_fatal_issue {
+            // Decide persistence status once per update before invoking JS `onUpdate` so an
+            // immediate `session.close()` inside or right after `onUpdate` still flushes when
+            // no circuit breaker is open, while skipping redundant `mark_dirty()` wake-ups once
+            // a circuit breaker has already tripped.
+            let save_stats = if has_fatal_issue || dev_persist.is_none() {
+                PersistentCacheSaveStats::status_only("skipped")
+            } else if let Some(circuit_stats) = cache_store
+                .as_ref()
+                .and_then(|store| store.open_circuit_save_stats(cache_limits))
+            {
+                circuit_stats
+            } else {
                 if let Some(ref handle) = dev_persist {
                     handle.mark_dirty();
                 }
-            }
+                PersistentCacheSaveStats::status_only("pending-async")
+            };
             // Deliver updates to JS immediately; persistent cache writes run on a debounced
             // background handle and are flushed on `stopDev()`/`dispose()`.
             if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
                 if let Some(ref open_stats) = open_cache_stats {
-                    let save_stats = if has_fatal_issue || dev_persist.is_none() {
-                        PersistentCacheSaveStats::status_only("skipped")
-                    } else {
-                        PersistentCacheSaveStats::status_only("pending-async")
-                    };
                     let stats = PersistentCacheStats::from_parts(
                         open_stats,
                         Some(compile_ms),

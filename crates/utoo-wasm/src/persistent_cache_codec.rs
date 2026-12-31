@@ -191,18 +191,56 @@ pub(crate) fn current_fingerprint(cache_version: &str) -> u64 {
     hash_xxh3_hash64(material.as_bytes())
 }
 
+#[derive(Debug)]
+pub(crate) enum CacheEncodeError {
+    RawLimitExceeded {
+        raw_bytes: usize,
+        limit_bytes: usize,
+    },
+    CompressedLimitExceeded {
+        raw_bytes: usize,
+        compressed_bytes: usize,
+        limit_bytes: usize,
+    },
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Display for CacheEncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RawLimitExceeded {
+                raw_bytes,
+                limit_bytes,
+            } => write!(
+                f,
+                "snapshot raw size ({raw_bytes} bytes) exceeds limit ({limit_bytes} bytes)"
+            ),
+            Self::CompressedLimitExceeded {
+                compressed_bytes,
+                limit_bytes,
+                ..
+            } => write!(
+                f,
+                "compressed cache blob ({compressed_bytes} bytes) exceeds limit ({limit_bytes} bytes)"
+            ),
+            Self::Other(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for CacheEncodeError {}
+
 pub(crate) fn encode_wasm_cache_blob(
     raw: &[u8],
     fingerprint: u64,
     generation: u64,
     limits: PersistentCacheLimits,
-) -> Result<(Vec<u8>, u64)> {
+) -> std::result::Result<(Vec<u8>, u64), CacheEncodeError> {
     if raw.len() > limits.max_raw_bytes {
-        bail!(
-            "snapshot raw size ({} bytes) exceeds limit ({} bytes)",
-            raw.len(),
-            limits.max_raw_bytes,
-        );
+        return Err(CacheEncodeError::RawLimitExceeded {
+            raw_bytes: raw.len(),
+            limit_bytes: limits.max_raw_bytes,
+        });
     }
 
     let mut out = vec![0u8; WASM_CACHE_HEADER_LEN];
@@ -214,18 +252,23 @@ pub(crate) fn encode_wasm_cache_blob(
     };
 
     for chunk in raw.chunks(WASM_CACHE_CHUNK_BYTES) {
-        let written = lz4_flex::block::compress_into(chunk, &mut scratch)?;
-        let chunk_len_u32 = u32::try_from(written)?;
+        let written = lz4_flex::block::compress_into(chunk, &mut scratch)
+            .map_err(|err| CacheEncodeError::Other(err.into()))?;
+        let chunk_len_u32 =
+            u32::try_from(written).map_err(|err| CacheEncodeError::Other(err.into()))?;
         let next_total = out
             .len()
             .checked_add(4)
             .and_then(|n| n.checked_add(written))
-            .ok_or_else(|| anyhow::anyhow!("compressed cache blob size overflow"))?;
+            .ok_or_else(|| {
+                CacheEncodeError::Other(anyhow::anyhow!("compressed cache blob size overflow"))
+            })?;
         if next_total > limits.max_compressed_bytes {
-            bail!(
-                "compressed cache blob ({next_total} bytes) exceeds limit ({} bytes)",
-                limits.max_compressed_bytes
-            );
+            return Err(CacheEncodeError::CompressedLimitExceeded {
+                raw_bytes: raw.len(),
+                compressed_bytes: next_total,
+                limit_bytes: limits.max_compressed_bytes,
+            });
         }
         out.extend_from_slice(&chunk_len_u32.to_le_bytes());
         out.extend_from_slice(&scratch[..written]);

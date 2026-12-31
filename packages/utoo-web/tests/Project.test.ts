@@ -17,6 +17,7 @@ class MockWorker extends EventTarget {
     ignorePersistentCache: unknown;
     persistentCacheMaxRawBytes: unknown;
     persistentCacheMaxCompressedBytes: unknown;
+    onPersistentCacheSave: unknown;
   }> = [];
   static stopDevCalls: Array<number | undefined> = [];
   static buildCalls: Array<{ options: unknown }> = [];
@@ -37,6 +38,7 @@ class MockWorker extends EventTarget {
     ignorePersistentCache: unknown,
     persistentCacheMaxRawBytes: unknown,
     persistentCacheMaxCompressedBytes: unknown,
+    onPersistentCacheSave: unknown,
   ) => Promise<{ sessionId: number }>;
   static stopDevImpl?: (sessionId?: number) => Promise<void>;
   static nextSessionId = 0;
@@ -75,6 +77,7 @@ class MockWorker extends EventTarget {
             ignorePersistentCache: unknown,
             persistentCacheMaxRawBytes: unknown,
             persistentCacheMaxCompressedBytes: unknown,
+            onPersistentCacheSave: unknown,
           ) => {
             MockWorker.devCalls.push({
               config,
@@ -84,6 +87,7 @@ class MockWorker extends EventTarget {
               ignorePersistentCache,
               persistentCacheMaxRawBytes,
               persistentCacheMaxCompressedBytes,
+              onPersistentCacheSave,
             });
             if (MockWorker.devImpl) {
               return MockWorker.devImpl(
@@ -94,6 +98,7 @@ class MockWorker extends EventTarget {
                 ignorePersistentCache,
                 persistentCacheMaxRawBytes,
                 persistentCacheMaxCompressedBytes,
+                onPersistentCacheSave,
               );
             }
             return { sessionId: ++MockWorker.nextSessionId };
@@ -811,53 +816,122 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
 });
 
 describe("Project persistent cache crash invalidation", () => {
-  it("forwards persistentCaching, ignorePersistentCache, and size limits in dev() and build()", async () => {
+  it("forwards nested cache options (with precedence over deprecated flags) and gates cache.onSave on close", async () => {
     MockWorker.buildImpl = async () => ({ issues: [] });
     project = createProject();
 
+    const saveEvents: unknown[] = [];
     const session = await project.dev({
       config: { mode: "development" } as any,
       watchOptions: { ignored: [".cache-tmp"] },
-      persistentCaching: true,
-      ignorePersistentCache: true,
-      persistentCacheMaxRawBytes: 192 * 1024 * 1024,
-      persistentCacheMaxCompressedBytes: 96 * 1024 * 1024,
-    });
-    await session.close();
-
-    await project.build({
-      config: { mode: "production" } as any,
-      persistentCaching: true,
-      ignorePersistentCache: true,
-      persistentCacheMaxRawBytes: 256 * 1024 * 1024,
-      persistentCacheMaxCompressedBytes: 128 * 1024 * 1024,
+      cache: {
+        enabled: true,
+        ignore: true,
+        maxRawBytes: 192 * 1024 * 1024,
+        maxCompressedBytes: 96 * 1024 * 1024,
+        onSave: (event) => saveEvents.push(event),
+      },
+      // Deprecated top-level fields should be ignored when cache.* is present.
+      persistentCaching: false,
+      ignorePersistentCache: false,
+      persistentCacheMaxRawBytes: 1,
+      persistentCacheMaxCompressedBytes: 1,
     });
 
     expect(MockWorker.devCalls).toHaveLength(1);
-    expect(MockWorker.devCalls[0].config).toEqual({ mode: "development" });
-    expect(MockWorker.devCalls[0].watchOptions).toEqual({
-      ignored: [".cache-tmp"],
+    const devCall = MockWorker.devCalls[0];
+    expect(devCall.config).toEqual({ mode: "development" });
+    expect(devCall.watchOptions).toEqual({ ignored: [".cache-tmp"] });
+    expect(devCall.persistentCaching).toBe(true);
+    expect(devCall.ignorePersistentCache).toBe(true);
+    expect(devCall.persistentCacheMaxRawBytes).toBe(192 * 1024 * 1024);
+    expect(devCall.persistentCacheMaxCompressedBytes).toBe(96 * 1024 * 1024);
+    expect(typeof devCall.onPersistentCacheSave).toBe("function");
+
+    await (devCall.onPersistentCacheSave as (e: unknown) => Promise<void>)({
+      saveStatus: "written",
+      slot: "a",
+      generation: 1,
     });
-    expect(MockWorker.devCalls[0].persistentCaching).toBe(true);
-    expect(MockWorker.devCalls[0].ignorePersistentCache).toBe(true);
-    expect(MockWorker.devCalls[0].persistentCacheMaxRawBytes).toBe(
-      192 * 1024 * 1024,
-    );
-    expect(MockWorker.devCalls[0].persistentCacheMaxCompressedBytes).toBe(
-      96 * 1024 * 1024,
-    );
+    await vi.waitFor(() => {
+      expect(saveEvents).toEqual([
+        { saveStatus: "written", slot: "a", generation: 1 },
+      ]);
+    });
+
+    await session.close();
+    await (devCall.onPersistentCacheSave as (e: unknown) => Promise<void>)({
+      saveStatus: "skipped",
+    });
+    expect(saveEvents).toHaveLength(1);
+
+    const buildCache = {
+      enabled: true,
+      ignore: true,
+      maxRawBytes: 256 * 1024 * 1024,
+      maxCompressedBytes: 128 * 1024 * 1024,
+    };
+    await project.build({
+      config: { mode: "production" } as any,
+      cache: buildCache,
+    });
 
     expect(MockWorker.buildCalls).toEqual([
       {
         options: {
           config: { mode: "production" },
-          persistentCaching: true,
-          ignorePersistentCache: true,
-          persistentCacheMaxRawBytes: 256 * 1024 * 1024,
-          persistentCacheMaxCompressedBytes: 128 * 1024 * 1024,
+          cache: buildCache,
         },
       },
     ]);
+  });
+
+  it("strips non-cloneable cache.onSave when build() receives a shared DevPersistentCacheOptions object", async () => {
+    MockWorker.buildImpl = async () => ({ issues: [] });
+    project = createProject();
+
+    await project.build({
+      config: { mode: "production" } as any,
+      cache: {
+        enabled: true,
+        ignore: true,
+        maxRawBytes: 128 * 1024 * 1024,
+        onSave: () => {},
+      } as any,
+    });
+
+    expect(MockWorker.buildCalls).toEqual([
+      {
+        options: {
+          config: { mode: "production" },
+          cache: {
+            enabled: true,
+            ignore: true,
+            maxRawBytes: 128 * 1024 * 1024,
+          },
+        },
+      },
+    ]);
+  });
+
+  it("tracks persistent cache directory from cache.enabled on crash invalidation", async () => {
+    const opfs = createMockOpfs({});
+    opfs.install();
+    MockWorker.buildImpl = async () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    };
+
+    project = createProject();
+    await expect(
+      project.build({
+        config: { cacheDirectory: ".nested-cache" } as any,
+        cache: { enabled: true },
+      }),
+    ).rejects.toThrow(/unreachable/);
+
+    const markerPath =
+      "/project/.nested-cache/.cache/turbopack/__turbo_tasks_invalidated_db";
+    expect(opfs.files.get(markerPath)).toBeDefined();
   });
 
   it("reads persistentCaching and cacheDirectory from utoopack.json when build() omits config", async () => {
