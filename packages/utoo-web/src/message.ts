@@ -14,6 +14,8 @@ export enum SWMessageType {
   HeartbeatPong,
   BindPreview,
   Disconnect,
+  Reconnect,
+  PreviewClient,
 }
 
 /** @deprecated use SWMessageType */

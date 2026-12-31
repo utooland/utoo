@@ -247,10 +247,15 @@ async function startPreview(page: Page, id: string, scope = "/preview/") {
   return errors;
 }
 
-async function checkPreview(page: Page, id: string, scope = "/preview/") {
-  const result = await page.evaluate(async (scope) => {
+async function checkPreview(
+  page: Page,
+  id: string,
+  scope = "/preview/",
+  frameFirst = false,
+) {
+  const result = await page.evaluate(async ({ scope, frameFirst }) => {
     const url = `${scope}index.html`;
-    const response = await fetch(url);
+    const first = frameFirst ? undefined : await fetch(url);
     const frame = document.createElement("iframe");
     frame.src = url;
     frame.id = "preview";
@@ -260,6 +265,7 @@ async function checkPreview(page: Page, id: string, scope = "/preview/") {
     });
     document.body.append(frame);
     await loaded;
+    const response = first ?? await fetch(url);
     return {
       status: response.status,
       source: await response.text(),
@@ -267,7 +273,7 @@ async function checkPreview(page: Page, id: string, scope = "/preview/") {
       script: frame.contentDocument?.body.dataset.id,
       path: frame.contentWindow?.location.pathname,
     };
-  }, scope);
+  }, { scope, frameFirst });
   expect(result).toEqual({
     status: 200,
     source: `<!doctype html><body>${id}<script src="./id.js"></script>`,
@@ -315,6 +321,79 @@ for (const scope of ["/preview/", "/other/"]) {
     expect([...errors, ...otherErrors]).toEqual([]);
   });
 }
+
+async function stopPreviewWorker(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const url = await page.evaluate(
+      () => navigator.serviceWorker.controller!.scriptURL,
+    );
+    let version: { versionId: string; runningStatus: string } | undefined;
+    cdp.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
+      version = versions.find((worker) => worker.scriptURL === url) ?? version;
+    });
+    await cdp.send("ServiceWorker.enable");
+    await expect.poll(() => version?.runningStatus).toBe("running");
+    await cdp.send("ServiceWorker.stopWorker", { versionId: version!.versionId });
+    await expect.poll(() => version?.runningStatus).toBe("stopped");
+  } finally {
+    await cdp.detach();
+  }
+}
+
+test("the first preview requests after a worker restart recover both hosts and existing frames", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Stopping a live worker requires CDP");
+  const errors = await startPreview(page, "A");
+  await checkPreview(page, "A");
+  const other = await context.newPage();
+  const otherErrors = await startPreview(other, "B");
+  await checkPreview(other, "B");
+  const firstReads = (host: Page) =>
+    host.evaluate(async () => {
+      const frame = document.querySelector("iframe")!.contentWindow!;
+      return Promise.all(
+        [window, frame].map(async (client) => {
+          const response = await client.fetch("/preview/id.js", {
+            signal: AbortSignal.timeout(5_000),
+          });
+          return [response.status, await response.text()];
+        }),
+      );
+    });
+  await stopPreviewWorker(page);
+  const expected = (id: string) => [
+    200,
+    `document.body.dataset.id = "${id}"`,
+  ];
+  expect(await Promise.all([firstReads(page), firstReads(other)])).toEqual([
+    [expected("A"), expected("A")],
+    [expected("B"), expected("B")],
+  ]);
+  await stopPreviewWorker(page);
+  await Promise.all([
+    checkPreview(page, "A", "/preview/", true),
+    checkPreview(other, "B", "/preview/", true),
+  ]);
+  await other.evaluate(() => (window as any).project.dispose());
+  await stopPreviewWorker(page);
+  await checkPreview(page, "A");
+  // An old iframe can still issue requests after its host has been disposed.
+  // Its ID is absent from the live hosts' handshakes after this restart.
+  const orphanReads = await other.evaluate(async () => {
+    const frame = document.querySelector("iframe")!.contentWindow!;
+    const first = await frame.fetch("/preview/id.js");
+    const second = await frame.fetch("/preview/id.js");
+    return [first.status, second.status];
+  });
+  expect(orphanReads).toEqual([503, 503]);
+  await other.close();
+  await page.evaluate(() => (window as any).project.dispose());
+  expect([...errors, ...otherErrors]).toEqual([]);
+});
 
 const WRITE_FIXTURE_SCRIPT = `
   function makeViewSource(label) {

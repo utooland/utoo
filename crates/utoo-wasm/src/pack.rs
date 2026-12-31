@@ -78,6 +78,16 @@ const MAX_CACHED_BUILD_PROJECTS: usize = 2;
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 static GLOBAL_BUILD_PROJECTS: RwLock<Vec<Arc<PackProject>>> = RwLock::new(Vec::new());
 
+// Only fingerprints enter the task graph. The source stays in the loader worker.
+static LOADER_INPUTS: RwLock<Vec<(RcStr, RcStr)>> = RwLock::new(Vec::new());
+
+pub(crate) fn register_loader_input(name: &str, source: &str) {
+    LOADER_INPUTS.write().push((
+        format!("UTOO_WEB_LOADER_{name}").into(),
+        format!("{:016x}", hash_xxh3_hash64(source)).into(),
+    ));
+}
+
 // node_modules is deliberately ignored by the watcher. Keep only the identity
 // of each installed link so a repeated install does not invalidate every read.
 type InstalledPackages = rustc_hash::FxHashMap<String, u64>;
@@ -140,6 +150,10 @@ pub(crate) async fn refresh_installed_packages(
     if paths.is_empty() {
         return Ok(());
     }
+
+    // Loader workers cache resolved CJS packages separately from the graph.
+    // Publish the change before any invalidated transform can run again.
+    crate::fs::bump_install_version();
 
     // Invalidate package subtrees and parent directory lookups (including
     // previous misses) before install resolves, without replacing live roots.
@@ -698,6 +712,7 @@ async fn await_active_shutdowns() -> Result<()> {
 }
 
 pub async fn dispose_pack_project() -> Result<()> {
+    LOADER_INPUTS.write().clear();
     INSTALLED_PACKAGES.lock().clear();
     await_in_flight_cache_saves().await;
     let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
@@ -1356,7 +1371,7 @@ fn build_project_options(
         },
         dev,
         pack_path: rcstr!("./"),
-        process_env: Default::default(),
+        process_env: LOADER_INPUTS.read().clone(),
     }
 }
 

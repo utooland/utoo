@@ -12,7 +12,7 @@ let stopListening: (() => void) | undefined;
 let latestConnectedWorker: ServiceWorker | undefined;
 const liveSignals = new Map<
   AbortSignal,
-  { scope: string; targetDirToCwd?: string }
+  { scope: string; targetDirToCwd?: string; clients: Set<string> }
 >();
 const pendingWaiters = new Set<InstallWaiter>();
 
@@ -35,9 +35,13 @@ function settlePendingWaiters() {
 }
 
 function handshake(sw: ServiceWorker, signal: AbortSignal) {
+  const mapping = liveSignals.get(signal);
+  if (!mapping || signal.aborted) return;
   sw.postMessage({
     [SWMessageType.HandShake]: true,
-    ...liveSignals.get(signal),
+    scope: mapping.scope,
+    targetDirToCwd: mapping.targetDirToCwd,
+    clients: [...mapping.clients],
   });
 }
 
@@ -52,7 +56,16 @@ function startHeartbeat(sw: ServiceWorker, signal: AbortSignal) {
   let lastHeartbeat = Date.now();
 
   const onMessage = (event: MessageEvent) => {
-    if (event.data && event.data[SWMessageType.HeartbeatPong] === true) {
+    if (event.source !== sw || signal.aborted) return;
+    const data = event.data;
+    if (data?.[SWMessageType.Reconnect] === true) {
+      handshake(sw, signal);
+    } else if (typeof data?.[SWMessageType.PreviewClient] === "string") {
+      const clients = liveSignals.get(signal)?.clients;
+      const id = data[SWMessageType.PreviewClient];
+      if (data.removed) clients?.delete(id);
+      else clients?.add(id);
+    } else if (data?.[SWMessageType.HeartbeatPong] === true) {
       lastHeartbeat = Date.now();
     }
   };
@@ -153,7 +166,11 @@ export async function installServiceWorker(
         { once: true },
       );
     }
-    liveSignals.set(signal, { scope, targetDirToCwd });
+    liveSignals.set(signal, {
+      scope,
+      targetDirToCwd,
+      clients: liveSignals.get(signal)?.clients ?? new Set(),
+    });
 
     // Only the latest install listens on the registration; earlier active
     // waiters stay in `pendingWaiters` and `liveSignals` keeps `stopListening`
