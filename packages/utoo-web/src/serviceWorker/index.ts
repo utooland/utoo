@@ -4,6 +4,7 @@ import { SWMessageType, WorkerMessageType } from "../message";
 declare const self: ServiceWorkerGlobalScope;
 
 const HANDSHAKE_TIMEOUT = 10000; // 10 seconds
+const RECOVERY_TIMEOUT = 1000;
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   ".avif": "image/avif",
@@ -87,6 +88,41 @@ const pendingFrames = new Map<
   { ready: Promise<Preview | undefined>; bind: (owner?: Preview) => void }
 >();
 
+// Activation runs once per registration. A restart loses all ports without
+// another activation, so discover the live hosts once on the first event.
+let cold = true;
+let recovering: Set<() => void> | undefined;
+const newDocuments = new Set<string>();
+
+async function recoverHosts() {
+  cold = false;
+  const listeners = new Set<() => void>();
+  recovering = listeners;
+  setTimeout(() => {
+    recovering = undefined;
+    newDocuments.clear();
+    for (const notify of listeners) notify();
+  }, RECOVERY_TIMEOUT);
+  for (const client of await self.clients.matchAll()) {
+    if (!hosts.has(client.id)) {
+      client.postMessage({ [SWMessageType.Reconnect]: true });
+    }
+  }
+}
+
+function waitForHost(matches: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    function check() {
+      if (!recovering || matches()) {
+        recovering?.delete(check);
+        resolve();
+      }
+    }
+    recovering?.add(check);
+    check();
+  });
+}
+
 function disconnect(id: string) {
   const preview = hosts.get(id);
   if (!preview) return;
@@ -109,13 +145,19 @@ async function pruneClients() {
     }
   }
   for (const id of childIds) {
-    if (!live.has(id)) owners.delete(id);
+    if (!live.has(id)) {
+      ownerOf(id)?.host.postMessage({
+        [SWMessageType.PreviewClient]: id,
+        removed: true,
+      });
+      owners.delete(id);
+    }
   }
 }
 
 function connect(
   host: Client,
-  data: { scope?: string; targetDirToCwd?: string },
+  data: { scope?: string; targetDirToCwd?: string; clients?: string[] },
 ) {
   // Older hosts only supplied these values in the registration URL.
   const params = new URLSearchParams(self.location.search);
@@ -125,6 +167,11 @@ function connect(
     data.scope === undefined
       ? (params.get("targetDirToCwd") ?? undefined)
       : data.targetDirToCwd;
+  if (Array.isArray(data.clients)) {
+    for (const id of data.clients) {
+      if (typeof id === "string" && !owners.has(id)) owners.set(id, host.id);
+    }
+  }
   const current = hosts.get(host.id);
   if (current) {
     current.scope = scope;
@@ -173,6 +220,11 @@ function bindFrame(id: string): Response {
 function serve(event: FetchEvent, preview: Preview, path: string) {
   if (event.resultingClientId) {
     owners.set(event.resultingClientId, preview.host.id);
+    // The host remembers frame ownership across worker restarts. No file
+    // data, project configuration or ports are written to browser storage.
+    preview.host.postMessage({
+      [SWMessageType.PreviewClient]: event.resultingClientId,
+    });
   }
   return readFileFromProject(preview, path);
 }
@@ -181,59 +233,95 @@ function unavailable() {
   return new Response("Preview has no matching host", { status: 503 });
 }
 
-function route(event: FetchEvent) {
+function handleFetch(event: FetchEvent) {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  const pathFor = (preview: Preview) =>
-    resolveScopedProjectPath(
-      url.pathname,
-      preview.scope,
-      preview.targetDirToCwd,
+  if (cold) event.waitUntil(recoverHosts());
+  if (
+    recovering &&
+    event.request.destination === "document" &&
+    event.resultingClientId
+  ) {
+    // A brand new document has no previous preview to restore. Its normal
+    // startup scripts must be able to load before it can install a preview.
+    newDocuments.add(event.resultingClientId);
+  }
+  if (
+    recovering &&
+    !newDocuments.has(event.clientId) &&
+    !ownerOf(event.clientId) &&
+    !pendingFrames.has(event.clientId) &&
+    (event.clientId ||
+      event.request.destination === "iframe" ||
+      (event.request.destination === "document" &&
+        resolveScopedProjectPath(
+          url.pathname,
+          new URLSearchParams(self.location.search).get("scope") ?? "/",
+        ) !== null))
+  ) {
+    // Multiple hosts can answer in any order. Never use a sibling's port for
+    // the first request while its actual owner is still reconnecting.
+    const ready = () =>
+      event.clientId
+        ? Boolean(ownerOf(event.clientId))
+        : [...hosts.values()].some(
+            (host) =>
+              resolveScopedProjectPath(url.pathname, host.scope) !== null,
+          );
+    event.respondWith(
+      waitForHost(ready).then(() => {
+        if (event.clientId && !ownerOf(event.clientId))
+          return fetch(event.request);
+        return route(event, url.pathname) ?? fetch(event.request);
+      }),
     );
+    return;
+  }
+  const response = route(event, url.pathname);
+  if (response) event.respondWith(response);
+}
+
+function route(
+  event: FetchEvent,
+  pathname: string,
+): Response | Promise<Response> | undefined {
+  const pathFor = (preview: Preview) =>
+    resolveScopedProjectPath(pathname, preview.scope, preview.targetDirToCwd);
   const known = ownerOf(event.clientId);
   if (known) {
     const path = pathFor(known);
-    if (path !== null) event.respondWith(serve(event, known, path));
-    return;
+    return path === null ? undefined : serve(event, known, path);
   }
 
   const pending = pendingFrames.get(event.clientId);
   if (pending) {
     // The reload can arrive before the parent's message.
-    event.respondWith(
-      pending.ready.then((owner) => {
-        const path = owner && pathFor(owner);
-        return owner && path ? serve(event, owner, path) : unavailable();
-      }),
-    );
-    return;
+    return pending.ready.then((owner) => {
+      const path = owner && pathFor(owner);
+      return owner && path ? serve(event, owner, path) : unavailable();
+    });
   }
   let match: Preview | undefined;
   for (const preview of hosts.values()) {
     if (pathFor(preview) === null) continue;
     if (owners.has(event.clientId)) {
-      event.respondWith(unavailable());
-      return;
+      return unavailable();
     }
     if (
-      hosts.size > 1 &&
+      (hosts.size > 1 || recovering) &&
       event.request.destination === "iframe" &&
       !event.clientId &&
       event.resultingClientId &&
       event.request.referrer !== event.request.url
     ) {
-      event.respondWith(bindFrame(event.resultingClientId));
-      return;
+      return bindFrame(event.resultingClientId);
     }
     if (match) {
-      event.respondWith(
-        new Response("Ambiguous preview host", { status: 409 }),
-      );
-      return;
+      return new Response("Ambiguous preview host", { status: 409 });
     }
     match = preview;
   }
-  if (match) event.respondWith(serve(event, match, pathFor(match)!));
+  return match && serve(event, match, pathFor(match)!);
 }
 
 if (
@@ -245,6 +333,7 @@ if (
     event.waitUntil(self.skipWaiting());
   });
   self.addEventListener("activate", (event) => {
+    cold = false;
     event.waitUntil(self.clients.claim());
   });
   self.addEventListener("message", (event) => {
@@ -253,18 +342,25 @@ if (
     const data = event.data;
     if (data?.[SWMessageType.HandShake] === true) {
       connect(host, data);
+      for (const notify of recovering ?? []) notify();
     } else if (data?.[SWMessageType.Disconnect] === true) {
       disconnect(host.id);
     } else if (typeof data?.[SWMessageType.BindPreview] === "string") {
-      pendingFrames
-        .get(data[SWMessageType.BindPreview])
-        ?.bind(ownerOf(host.id));
+      const pending = pendingFrames.get(data[SWMessageType.BindPreview]);
+      if (pending) {
+        event.waitUntil(
+          waitForHost(() => Boolean(ownerOf(host.id))).then(() =>
+            pending.bind(ownerOf(host.id)),
+          ),
+        );
+      }
     } else if (data?.[SWMessageType.HeartbeatPing] === true) {
+      if (cold) event.waitUntil(recoverHosts());
       host.postMessage({ [SWMessageType.HeartbeatPong]: true });
       if (hosts.size > 1 || owners.size > 32) event.waitUntil(pruneClients());
     }
   });
-  self.addEventListener("fetch", route);
+  self.addEventListener("fetch", handleFetch);
 }
 
 export function buildProjectResponseHeaders(
