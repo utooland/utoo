@@ -1,22 +1,35 @@
 import * as comlink from "comlink";
 import type { PersistentCacheSaveEvent } from "../types";
 
-export interface DisposableTask {
+export interface FreeableTask {
   free(): void;
 }
 
-type HmrListener = (update: unknown) => void;
+export type HmrListener = (update: unknown) => void;
 
 interface HmrChannel {
-  rootTask?: DisposableTask;
-  listeners: Set<HmrListener>;
+  rootTask?: FreeableTask;
   pending?: Promise<void>;
+  listeners: Set<HmrListener>;
+}
+
+interface DedicatedHmrSubscription {
+  sessionId: number;
+  generation: number;
+  identifier: string;
+  listener: HmrListener;
+  rootTask?: FreeableTask;
+  disposed: boolean;
 }
 
 export type HmrListenerRegistration =
   | { kind: "stale" }
   | { kind: "attached"; pending?: Promise<void> }
   | { kind: "start" };
+
+export type DedicatedHmrRegistration =
+  | { kind: "stale" }
+  | { kind: "start"; subscriptionId: number };
 
 const releasedProxies = new WeakSet<object>();
 
@@ -51,16 +64,18 @@ function invokeComlinkCallback<TArgs extends unknown[]>(
 
 /**
  * Coordinates lifecycle and generation fencing for active dev and HMR RootTasks
- * so tasks resolving after `stopDev()` or `dispose()` are freed immediately.
+ * so tasks resolving after `stopDev()`, `hmrUnsubscribe()`, or `dispose()` are freed immediately.
  */
 export class DevTaskTracker {
-  private rootTask?: DisposableTask;
+  private rootTask?: FreeableTask;
   private hmrChannels = new Map<string, HmrChannel>();
+  private dedicatedSubscriptions = new Map<number, DedicatedHmrSubscription>();
+  private nextSubscriptionId = 0;
+  private devUpdateCallback?: (result: unknown) => unknown;
+  private devCacheSaveCallback?: (event: PersistentCacheSaveEvent) => unknown;
   private devSessionId = 0;
   private devGeneration = 0;
   private activeDevSessionId: number | null = null;
-  private devUpdateCallback?: (result: unknown) => unknown;
-  private devCacheSaveCallback?: (event: PersistentCacheSaveEvent) => unknown;
 
   public get activeSessionId(): number | null {
     return this.activeDevSessionId;
@@ -89,7 +104,7 @@ export class DevTaskTracker {
 
   public commitDev(
     generation: number,
-    rootTask: DisposableTask,
+    rootTask: FreeableTask,
     onUpdate?: (result: unknown) => unknown,
     onPersistentCacheSave?: (event: PersistentCacheSaveEvent) => unknown,
   ): number {
@@ -158,6 +173,97 @@ export class DevTaskTracker {
     );
   }
 
+  /**
+   * Create an isolated per-subscriber HMR RootTask entry (each owning its own
+   * `VersionState` baseline in WASM) that can be individually disposed via
+   * `disposeDedicatedHmrSubscription`.
+   */
+  public createDedicatedHmrSubscription(
+    captured: { sessionId: number; generation: number },
+    identifier: string,
+    listener: HmrListener,
+  ): DedicatedHmrRegistration {
+    if (!this.isCapturedActive(captured)) {
+      releaseComlinkProxy(listener);
+      return { kind: "stale" };
+    }
+    const subscriptionId = ++this.nextSubscriptionId;
+    this.dedicatedSubscriptions.set(subscriptionId, {
+      sessionId: captured.sessionId,
+      generation: captured.generation,
+      identifier,
+      listener,
+      disposed: false,
+    });
+    return { kind: "start", subscriptionId };
+  }
+
+  public dispatchDedicatedHmrUpdate(
+    captured: { sessionId: number; generation: number },
+    subscriptionId: number,
+    update: unknown,
+  ): void {
+    if (!this.isCapturedActive(captured)) {
+      return;
+    }
+    const sub = this.dedicatedSubscriptions.get(subscriptionId);
+    if (!sub || sub.disposed) {
+      return;
+    }
+    try {
+      sub.listener(update);
+    } catch (err) {
+      console.error(
+        `[DevTaskTracker] HMR listener failed for ${sub.identifier} (#${subscriptionId}):`,
+        err,
+      );
+    }
+  }
+
+  public commitDedicatedHmrSubscription(
+    captured: { sessionId: number; generation: number },
+    subscriptionId: number,
+    rootTask: FreeableTask,
+  ): boolean {
+    const sub = this.dedicatedSubscriptions.get(subscriptionId);
+    if (!this.isCapturedActive(captured) || !sub || sub.disposed) {
+      rootTask.free();
+      if (sub) {
+        this.dedicatedSubscriptions.delete(subscriptionId);
+        releaseComlinkProxy(sub.listener);
+      }
+      return false;
+    }
+    sub.rootTask = rootTask;
+    return true;
+  }
+
+  public failDedicatedHmrSubscription(subscriptionId: number): void {
+    const sub = this.dedicatedSubscriptions.get(subscriptionId);
+    if (!sub) {
+      return;
+    }
+    this.dedicatedSubscriptions.delete(subscriptionId);
+    sub.disposed = true;
+    sub.rootTask?.free();
+    releaseComlinkProxy(sub.listener);
+  }
+
+  public disposeDedicatedHmrSubscription(subscriptionId: number): boolean {
+    const sub = this.dedicatedSubscriptions.get(subscriptionId);
+    if (!sub) {
+      return false;
+    }
+    this.dedicatedSubscriptions.delete(subscriptionId);
+    sub.disposed = true;
+    if (sub.rootTask) {
+      sub.rootTask.free();
+      sub.rootTask = undefined;
+    }
+    releaseComlinkProxy(sub.listener);
+    return true;
+  }
+
   public registerHmrListener(
     captured: { sessionId: number; generation: number },
     identifier: string,
@@ -215,7 +321,7 @@ export class DevTaskTracker {
   public commitHmrSubscription(
     captured: { sessionId: number; generation: number },
     identifier: string,
-    rootTask: DisposableTask,
+    rootTask: FreeableTask,
   ): boolean {
     if (!this.isCapturedActive(captured)) {
       rootTask.free();
@@ -268,6 +374,7 @@ export class DevTaskTracker {
   }
 
   public freeAll(): void {
+    this.activeDevSessionId = null;
     this.devGeneration += 1;
     this.rootTask?.free();
     this.rootTask = undefined;
@@ -280,6 +387,14 @@ export class DevTaskTracker {
       channel.listeners.clear();
     }
     this.hmrChannels.clear();
+
+    for (const sub of this.dedicatedSubscriptions.values()) {
+      sub.disposed = true;
+      sub.rootTask?.free();
+      sub.rootTask = undefined;
+      releaseComlinkProxy(sub.listener);
+    }
+    this.dedicatedSubscriptions.clear();
 
     const callback = this.devUpdateCallback;
     this.devUpdateCallback = undefined;

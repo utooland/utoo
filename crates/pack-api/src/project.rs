@@ -897,8 +897,8 @@ fn dev_asset_options(server: &DevServer) -> DevAssetOptions {
     let lazy_dynamic_imports = server.lazy_dynamic_imports.unwrap_or_default();
     DevAssetOptions {
         lazy_dynamic_imports,
-        remember_chunk_lists: server.dynamic_hmr_enabled()
-            && lazy_dynamic_imports
+        remember_chunk_lists: server.hot.unwrap_or_default()
+            && server.dynamic_hmr_chunk_lists.unwrap_or(true)
             && server.share_async_chunks_enabled(),
     }
 }
@@ -1701,16 +1701,15 @@ impl Project {
             let project = self.await?;
             if let Some(map) = project.versioned_content_map {
                 // Insert the main output assets
-                let _ = map
-                    .insert_output_assets(
-                        all_output_assets_op,
-                        output_root.clone(),
-                        client_root.clone(),
-                        client_output.clone(),
-                        project.dev_asset_options,
-                    )
-                    .resolve()
-                    .await?;
+                map.insert_output_assets(
+                    all_output_assets_op,
+                    output_root.clone(),
+                    client_root.clone(),
+                    client_output.clone(),
+                    project.dev_asset_options,
+                )
+                .as_side_effect()
+                .await?;
 
                 Ok(())
             } else {
@@ -1736,8 +1735,11 @@ impl Project {
     #[turbo_tasks::function]
     async fn hmr_content(self: Vc<Self>, identifier: RcStr) -> Result<Vc<OptionVersionedContent>> {
         if let Some(map) = self.await?.versioned_content_map {
-            let content = map.get(self.client_root().await?.join(identifier.as_str())?);
-            Ok(content)
+            let client_root = self.client_root().await?;
+            let Some(resolved) = client_root.try_join(identifier.as_str()) else {
+                return Ok(Vc::cell(None));
+            };
+            Ok(map.get(resolved))
         } else {
             bail!("must be in dev mode to hmr")
         }
@@ -1763,12 +1765,21 @@ impl Project {
     ) -> Result<Vc<VersionState>> {
         // Each session owns a separate baseline. A lazy import can change the
         // chunk list between the HTTP response and the initial subscription.
+        // Normalize relative script paths (such as `./static/...`) against
+        // `client_root` so lookups match the client-relative keys recorded in
+        // `VersionedContentMap`, while callers keep the original `identifier`
+        // for `resource.path` delivery.
         if let Some(expected) = session.as_ref()
             && self.await?.dev_asset_options.remember_chunk_lists
             && let Some(map) = self.await?.versioned_content_map
-            && let Some(version) = map.await?.chunk_list_version(&identifier, expected)
         {
-            return VersionState::new(version).await;
+            let client_root = self.client_root().await?;
+            if let Some(resolved) = client_root.try_join(identifier.as_str())
+                && let Some(lookup_key) = client_root.get_path_to(&resolved)
+                && let Some(version) = map.await?.chunk_list_version(lookup_key, expected.as_str())
+            {
+                return VersionState::new(version).await;
+            }
         }
 
         #[turbo_tasks::function(operation, root)]
@@ -2191,7 +2202,7 @@ mod tests {
     use turbo_unix_path::unix_to_sys;
 
     #[test]
-    fn only_keep_chunk_list_history_for_shared_lazy_hmr() {
+    fn keep_chunk_list_history_for_active_hmr_unless_disabled() {
         let mut server = DevServer {
             hot: Some(true),
             lazy_dynamic_imports: Some(true),
@@ -2209,12 +2220,14 @@ mod tests {
         assert!(dev_asset_options(&server).remember_chunk_lists);
         server.dynamic_hmr_chunk_lists = Some(false);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
-        server.dynamic_hmr_chunk_lists = Some(true);
+        server.dynamic_hmr_chunk_lists = None;
         server.hot = Some(false);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
         server.hot = Some(true);
         server.lazy_dynamic_imports = Some(false);
         assert!(!dev_asset_options(&server).lazy_dynamic_imports);
+        assert!(dev_asset_options(&server).remember_chunk_lists);
+        server.dynamic_hmr_chunk_lists = Some(false);
         assert!(!dev_asset_options(&server).remember_chunk_lists);
     }
 

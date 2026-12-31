@@ -446,3 +446,95 @@ https://example.test/docs/module-not-found
     }
   });
 });
+
+describe("browser runtime safety without Node process global", () => {
+  it("formats code frames, styled strings, and handleIssues when process is undefined", () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "process",
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      Object.defineProperty(globalThis, "process", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+
+      const errorIssue = createBaseIssue({
+        filePath: "[project]/src/App.tsx",
+        title: {
+          type: "line",
+          value: [
+            { type: "strong", value: "Parsing ecmascript source code failed" },
+            { type: "text", value: " in " },
+            { type: "code", value: "src/App.tsx" },
+          ],
+        },
+        description: {
+          type: "stack",
+          value: [
+            { type: "text", value: "Expected ';', '}' or <eof>" },
+            { type: "code", value: "const broken =" },
+          ],
+        },
+        source: {
+          source: {
+            ident: "[project]/src/App.tsx",
+            content: [
+              "const a = 1;",
+              "export function App() {",
+              "  const broken = ;",
+              "  return <div>{a}</div>;",
+              "}",
+            ].join("\n"),
+          },
+          range: {
+            start: { line: 2, column: 17 },
+            end: { line: 2, column: 18 },
+          },
+        },
+      });
+
+      const warningIssue = createBaseIssue({
+        severity: "warning",
+        filePath: "[project]/src/warn.ts",
+        title: { type: "text", value: "Unused export" },
+        source: {
+          source: {
+            ident: "[project]/src/warn.ts",
+            content: "export const first = 1;\nexport const second = 2;\n",
+          },
+          range: {
+            start: { line: 0, column: 7 },
+            end: { line: 1, column: 13 },
+          },
+        },
+      });
+
+      const plainFormatted = formatIssue(errorIssue, false);
+      expect(plainFormatted).toContain("./src/App.tsx:3:18");
+      expect(plainFormatted).toContain("> 3 |   const broken = ;");
+      expect(plainFormatted).toContain("^");
+      expect(plainFormatted).not.toContain("\x1b[");
+
+      const ansiFormatted = formatIssue(errorIssue, true);
+      expect(ansiFormatted).toContain("\x1b[");
+      expect(ansiFormatted).toContain("Parsing ecmascript source code failed");
+
+      expect(() =>
+        handleIssues([errorIssue, warningIssue], false, false),
+      ).not.toThrow();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, "process", originalDescriptor);
+      }
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+});
