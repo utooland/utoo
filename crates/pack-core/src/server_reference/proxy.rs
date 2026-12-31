@@ -297,7 +297,9 @@ pub fn create_server_registration_ast(
         })],
         src: Box::new(register_module.into()),
         type_only: false,
-        with: None,
+        // Keep registration in the same module as the function exports. A
+        // separate evaluation fragment could be discarded by sideEffects.
+        with: Some(with_clause(&[(TURBOPACK_HELPER.as_str(), "true")])),
         span: DUMMY_SP,
         phase: Default::default(),
     })));

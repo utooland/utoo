@@ -1,14 +1,18 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use turbo_rcstr::rcstr;
-use turbo_tasks::{ResolvedVc, Vc};
+use turbo_tasks::{ResolvedVc, ValueToString, Vc};
 use turbopack_core::{
-    chunk::{AsyncModuleInfo, ChunkItem, ChunkType, ChunkableModule, ChunkingContext},
+    chunk::{
+        AsyncModuleInfo, ChunkGroupType, ChunkItem, ChunkType, ChunkableModule, ChunkingContext,
+        ChunkingType,
+    },
     ident::AssetIdent,
     module::{Module, ModuleSideEffects},
     module_graph::ModuleGraph,
     output::OutputAssetsReference,
-    reference::ModuleReferences,
+    reference::{ModuleReference, ModuleReferences},
+    resolve::ModuleResolveResult,
     source::OptionSource,
 };
 use turbopack_ecmascript::chunk::{
@@ -16,16 +20,8 @@ use turbopack_ecmascript::chunk::{
     EcmascriptExports,
 };
 
-/// A **marker module** in the client module graph for `"use server"` modules.
-///
-/// This module is created by `ServerReferenceTransition` and placed into the
-/// client module graph via the proxy's ghost transition import. It produces
-/// **empty content** in client chunks — its sole purpose is to be discoverable
-/// via `ResolvedVc::try_downcast_type::<ServerReferenceModule>()` during graph
-/// traversal so the build can collect server modules and build them as Node.js.
-///
-/// The actual server code lives in `self.server_module`, which is built
-/// separately by the `AppEndpoint` using the Node.js chunking context.
+/// The client proxy's ghost import exposes its server implementation to
+/// graph traversals. Only the server chunking context emits that module.
 #[turbo_tasks::value]
 pub struct ServerReferenceModule {
     pub server_ident: ResolvedVc<AssetIdent>,
@@ -66,17 +62,41 @@ impl Module for ServerReferenceModule {
     }
 
     #[turbo_tasks::function]
-    async fn references(&self) -> Result<Vc<ModuleReferences>> {
-        // No references — the server module is NOT part of the client chunk graph.
-        // It will be discovered via graph traversal and built separately
-        // using project.server_fn_module_graph().
-        Ok(Vc::cell(vec![]))
+    fn references(&self) -> Vc<ModuleReferences> {
+        Vc::cell(vec![ResolvedVc::upcast(
+            ServerReference {
+                module: ResolvedVc::upcast(self.server_module),
+            }
+            .resolved_cell(),
+        )])
     }
 
     #[turbo_tasks::function]
     fn side_effects(self: Vc<Self>) -> Vc<ModuleSideEffects> {
         // Side-effectful to ensure it's not tree-shaken from the graph
         ModuleSideEffects::SideEffectful.cell()
+    }
+}
+
+#[turbo_tasks::value]
+#[derive(ValueToString)]
+#[value_to_string("server reference to {}", self.module.ident())]
+struct ServerReference {
+    module: ResolvedVc<Box<dyn Module>>,
+}
+
+#[turbo_tasks::value_impl]
+impl ModuleReference for ServerReference {
+    #[turbo_tasks::function]
+    fn resolve_reference(&self) -> Vc<ModuleResolveResult> {
+        *ModuleResolveResult::module(self.module)
+    }
+
+    fn chunking_type(&self) -> Option<ChunkingType> {
+        Some(ChunkingType::Isolated {
+            _ty: ChunkGroupType::Entry,
+            merge_tag: None,
+        })
     }
 }
 
