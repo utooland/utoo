@@ -1,0 +1,25 @@
+crates/pack-api/src/app.rs
+  s_6b917a29e6694c::t_87a929c6ec62d8 31,903,910-922
+crates/pack-api/src/project.rs
+  s_6b917a29e6694c::t_20210d368d15e9 2050-2054,2062-2073
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2aea93e4bb2e71713589100df10bc75a170a01e1",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_20210d368d15e9": 5,
+    "t_87a929c6ec62d8": 5
+  }
+}
