@@ -546,6 +546,102 @@ test("rebuild repairs missing and modified assets without removing user files", 
   expect(errors).toEqual([]);
 });
 
+test("install refreshes missing and changed packages in cached builds and live dev", async ({
+  page,
+}) => {
+  const errors = await bootMinimalProject(page, "/install-refresh");
+  await page.evaluate(async () => {
+    const project = (window as any).project;
+    await project.writeFile(
+      "src/main.js",
+      'import value from "demo-dep"; console.log(value)',
+    );
+    for (const version of [1, 2]) {
+      const dir = `packages/v${version}`;
+      await project.mkdir(dir, { recursive: true });
+      await project.writeFile(
+        `${dir}/package.json`,
+        JSON.stringify({
+          name: "demo-dep",
+          version: `${version}.0.0`,
+          main: "index.js",
+        }),
+      );
+      await project.writeFile(
+        `${dir}/index.js`,
+        `export default "VERSION_${version}"`,
+      );
+    }
+  });
+  const install = (version: number) =>
+    page.evaluate(async (version) => {
+      const dir = `packages/v${version}`;
+      await (window as any).project.install(
+        JSON.stringify({
+          name: "app",
+          version: "1.0.0",
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            [dir]: { version: `${version}.0.0` },
+            "node_modules/demo-dep": { link: true, resolved: dir },
+          },
+        }),
+      );
+    }, version);
+  const config = {
+    entry: [{ import: "./src/main.js", name: "main" }],
+    output: { path: "dist", filename: "[name].js", clean: true },
+    sourceMaps: false,
+  };
+  const build = () =>
+    page.evaluate(async (config) => {
+      const { issues } = await (window as any).project.build({ config });
+      return issues;
+    }, config);
+  const marker = (dir: string) =>
+    page.evaluate(async (dir) => {
+      const project = (window as any).project;
+      const versions = new Set<string>();
+      for (const { name } of await project.readdir(dir)) {
+        if (!name.endsWith(".js")) continue;
+        const content = await project.readFile(`${dir}/${name}`, "utf8");
+        for (const tag of content.match(/VERSION_[12]/g) ?? []) {
+          versions.add(tag);
+        }
+      }
+      return [...versions];
+    }, dir);
+  expect(JSON.stringify(await build())).toContain("demo-dep");
+  await install(1);
+  expect(await build()).toEqual([]);
+  expect(await marker("dist")).toEqual(["VERSION_1"]);
+  await page.evaluate(async (config) => {
+    const state = window as any;
+    state.updates = [];
+    await state.project.dev({
+      config: { ...config, output: { ...config.output, path: "preview" } },
+      onUpdate: ({ issues }: { issues: unknown[] }) =>
+        state.updates.push(issues),
+    });
+  }, config);
+  await page.waitForFunction(() => (window as any).updates.length > 0);
+  expect(await marker("preview")).toEqual(["VERSION_1"]);
+  await install(2);
+  expect(await build()).toEqual([]);
+  expect(await marker("dist")).toEqual(["VERSION_2"]);
+  await expect.poll(() => marker("preview"), { timeout: 10_000 }).toEqual([
+    "VERSION_2",
+  ]);
+  const updates = await page.evaluate(() => (window as any).updates.length);
+  await install(2);
+  expect(await build()).toEqual([]);
+  expect(await page.evaluate(() => (window as any).updates.length)).toBe(updates);
+  expect(await page.evaluate(() => (window as any).updates.flat())).toEqual([]);
+  await page.evaluate(() => (window as any).project.dispose());
+  expect(errors).toEqual([]);
+});
+
 test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
   test("disconnects FileSystemObserver on DevSession.close() and emits per-edit aggregated updateInfoSubscribe events across dev() restarts", async ({
     page,

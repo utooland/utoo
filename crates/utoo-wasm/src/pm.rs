@@ -130,5 +130,12 @@ pub async fn install(
     // Bump even on Err so partial omit removals invalidate cached FS views.
     bump_fs_mutation_version();
 
+    #[cfg(feature = "utoopack")]
+    {
+        let refresh =
+            crate::pack::refresh_installed_packages(lock, &opts, install_res.is_ok()).await;
+        install_res.and(refresh)
+    }
+    #[cfg(not(feature = "utoopack"))]
     install_res
 }
