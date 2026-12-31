@@ -1,10 +1,9 @@
-import { SWMessageType } from "../message";
-import { Project } from "../project/Project";
+import * as comlink from "comlink";
+import { SWMessageType, WorkerMessageType } from "../message";
 
 declare const self: ServiceWorkerGlobalScope;
 
 const HANDSHAKE_TIMEOUT = 10000; // 10 seconds
-const HANDSHAKE_WARNING_INTERVAL = 3000; // 3 seconds
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   ".avif": "image/avif",
@@ -72,113 +71,200 @@ export function resolveScopedProjectPath(
   return `${baseDir}${subPath}`;
 }
 
-let _resolve: () => void;
-let _handshakeCompleted = false;
-let _promise: Promise<void> = new Promise((resolve) => {
-  _resolve = () => {
-    _handshakeCompleted = true;
-    resolve();
-  };
-});
+interface Preview {
+  host: Client;
+  scope: string;
+  targetDirToCwd?: string;
+  endpoint: comlink.Remote<{
+    readFile(path: string): Promise<Uint8Array<ArrayBuffer>>;
+  }>;
+}
 
-let _projectEndpoint: ReturnType<typeof Project.fork>;
+const hosts = new Map<string, Preview>();
+const owners = new Map<string, string>();
+const pendingFrames = new Map<
+  string,
+  { ready: Promise<Preview | undefined>; bind: (owner?: Preview) => void }
+>();
 
-const isServiceWorkerRuntime =
-  typeof self !== "undefined" &&
-  typeof (self as Partial<ServiceWorkerGlobalScope>).skipWaiting ===
-    "function" &&
-  typeof self.location?.search === "string";
+function disconnect(id: string) {
+  const preview = hosts.get(id);
+  if (!preview) return;
+  preview.endpoint[comlink.releaseProxy]();
+  hosts.delete(id);
+  // Keep the IDs until the documents disappear. A disposed tab and its old
+  // frames must never fall back to another tab's only remaining preview.
+  owners.set(id, id);
+}
 
-const params = isServiceWorkerRuntime
-  ? new URLSearchParams(self.location.search)
-  : null;
-const _serviceWorkerScope = params?.get("scope") ?? null;
-const _targetDirToCwd = params?.get("targetDirToCwd") ?? null;
-
-if (isServiceWorkerRuntime && typeof self.addEventListener === "function") {
-  self.addEventListener("install", (event: ExtendableEvent) => {
-    event.waitUntil(self.skipWaiting());
-  });
-
-  self.addEventListener("activate", (event: ExtendableEvent) => {
-    event.waitUntil(self.clients.claim());
-  });
-
-  self.addEventListener("message", (event: ExtendableMessageEvent) => {
-    if (event.data && event.data[SWMessageType.HandShake] === true) {
-      console.log("[ServiceWorker] Handshake message received");
-      _projectEndpoint = Project.fork(
-        new MessageChannel(),
-        event.source as Client,
-      );
-      _resolve();
-      console.log("[ServiceWorker] Handshake completed, ProjectEndpoint ready");
-    } else if (event.data && event.data[SWMessageType.HeartbeatPing] === true) {
-      (event.source as Client).postMessage({
-        [SWMessageType.HeartbeatPong]: true,
-      });
+async function pruneClients() {
+  const hostIds = [...hosts.keys()];
+  const childIds = [...owners.keys()];
+  const clients = await self.clients.matchAll({ type: "all" });
+  const live = new Set(clients.map((client) => client.id));
+  for (const id of hostIds) {
+    if (!live.has(id)) {
+      disconnect(id);
+      owners.delete(id);
     }
-  });
+  }
+  for (const id of childIds) {
+    if (!live.has(id)) owners.delete(id);
+  }
+}
 
-  self.addEventListener("fetch", (event: FetchEvent) => {
-    if (typeof _serviceWorkerScope !== "string") {
-      return;
-    }
-    const url = new URL(event.request.url);
-    const relativePathToCwd = resolveScopedProjectPath(
-      url.pathname,
-      _serviceWorkerScope,
-      _targetDirToCwd,
-    );
-    if (relativePathToCwd === null) {
-      return;
-    }
-
-    event.respondWith(
-      (async () => {
-        try {
-          await waitForHandshake(event.request.url);
-        } catch (e) {
-          console.error((e as Error).message);
-          return new Response((e as Error).message, {
-            status: 503,
-            statusText: "Service Unavailable",
-          });
-        }
-        return readFileFromProject(relativePathToCwd);
-      })(),
-    );
+function connect(
+  host: Client,
+  data: { scope?: string; targetDirToCwd?: string },
+) {
+  // Older hosts only supplied these values in the registration URL.
+  const params = new URLSearchParams(self.location.search);
+  const scope = data.scope ?? params.get("scope");
+  if (scope === null) return;
+  const targetDirToCwd =
+    data.scope === undefined
+      ? (params.get("targetDirToCwd") ?? undefined)
+      : data.targetDirToCwd;
+  const current = hosts.get(host.id);
+  if (current) {
+    current.scope = scope;
+    current.targetDirToCwd = targetDirToCwd;
+    return;
+  }
+  const { port1, port2 } = new MessageChannel();
+  host.postMessage(WorkerMessageType.RequestFork, [port2]);
+  hosts.set(host.id, {
+    host,
+    scope,
+    targetDirToCwd,
+    endpoint: comlink.wrap(port1),
   });
 }
 
-async function waitForHandshake(requestUrl: string): Promise<void> {
-  if (_handshakeCompleted) return;
+function ownerOf(id: string): Preview | undefined {
+  return hosts.get(id) ?? hosts.get(owners.get(id) ?? "");
+}
 
-  const startTime = Date.now();
-  const warningTimer = setInterval(() => {
-    const elapsed = Date.now() - startTime;
-    console.warn(
-      `[ServiceWorker] Still waiting for handshake... (${elapsed}ms elapsed, request: ${requestUrl})`,
-    );
-  }, HANDSHAKE_WARNING_INTERVAL);
-
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    setTimeout(() => {
-      reject(
-        new Error(
-          `[ServiceWorker] Handshake timeout after ${HANDSHAKE_TIMEOUT}ms. ` +
-            `Make sure the main thread calls installServiceWorker() and sends the handshake message. ` +
-            `Request: ${requestUrl}`,
-        ),
-      );
-    }, HANDSHAKE_TIMEOUT);
+function bindFrame(id: string): Response {
+  // A new iframe navigation has no clientId, even when both parents have the
+  // same referrer. Ask the parent controller to identify its client, then
+  // reload the original URL. The reload carries this temporary document's ID.
+  // Single-host previews and normal asset requests never need this step.
+  let resolve!: (owner?: Preview) => void;
+  const ready = new Promise<Preview | undefined>((done) => {
+    resolve = done;
   });
-
-  try {
-    await Promise.race([_promise, timeoutPromise]);
-  } finally {
-    clearInterval(warningTimer);
+  const timer = setTimeout(() => bind(), HANDSHAKE_TIMEOUT);
+  function bind(owner?: Preview) {
+    clearTimeout(timer);
+    pendingFrames.delete(id);
+    if (owner) owners.set(id, owner.host.id);
+    resolve(owner);
   }
+  pendingFrames.set(id, { ready, bind });
+  const script = `parent.navigator.serviceWorker.controller.postMessage({
+    [${SWMessageType.BindPreview}]: ${JSON.stringify(id)}
+  }); location.reload();`;
+  return new Response(`<!doctype html><script>${script}</script>`, {
+    headers: buildProjectResponseHeaders("text/html"),
+  });
+}
+
+function serve(event: FetchEvent, preview: Preview, path: string) {
+  if (event.resultingClientId) {
+    owners.set(event.resultingClientId, preview.host.id);
+  }
+  return readFileFromProject(preview, path);
+}
+
+function unavailable() {
+  return new Response("Preview has no matching host", { status: 503 });
+}
+
+function route(event: FetchEvent) {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  const pathFor = (preview: Preview) =>
+    resolveScopedProjectPath(
+      url.pathname,
+      preview.scope,
+      preview.targetDirToCwd,
+    );
+  const known = ownerOf(event.clientId);
+  if (known) {
+    const path = pathFor(known);
+    if (path !== null) event.respondWith(serve(event, known, path));
+    return;
+  }
+
+  const pending = pendingFrames.get(event.clientId);
+  if (pending) {
+    // The reload can arrive before the parent's message.
+    event.respondWith(
+      pending.ready.then((owner) => {
+        const path = owner && pathFor(owner);
+        return owner && path ? serve(event, owner, path) : unavailable();
+      }),
+    );
+    return;
+  }
+  let match: Preview | undefined;
+  for (const preview of hosts.values()) {
+    if (pathFor(preview) === null) continue;
+    if (owners.has(event.clientId)) {
+      event.respondWith(unavailable());
+      return;
+    }
+    if (
+      hosts.size > 1 &&
+      event.request.destination === "iframe" &&
+      !event.clientId &&
+      event.resultingClientId &&
+      event.request.referrer !== event.request.url
+    ) {
+      event.respondWith(bindFrame(event.resultingClientId));
+      return;
+    }
+    if (match) {
+      event.respondWith(
+        new Response("Ambiguous preview host", { status: 409 }),
+      );
+      return;
+    }
+    match = preview;
+  }
+  if (match) event.respondWith(serve(event, match, pathFor(match)!));
+}
+
+if (
+  typeof self !== "undefined" &&
+  typeof self.skipWaiting === "function" &&
+  typeof self.addEventListener === "function"
+) {
+  self.addEventListener("install", (event) => {
+    event.waitUntil(self.skipWaiting());
+  });
+  self.addEventListener("activate", (event) => {
+    event.waitUntil(self.clients.claim());
+  });
+  self.addEventListener("message", (event) => {
+    const host = event.source;
+    if (!host || !("id" in host)) return;
+    const data = event.data;
+    if (data?.[SWMessageType.HandShake] === true) {
+      connect(host, data);
+    } else if (data?.[SWMessageType.Disconnect] === true) {
+      disconnect(host.id);
+    } else if (typeof data?.[SWMessageType.BindPreview] === "string") {
+      pendingFrames
+        .get(data[SWMessageType.BindPreview])
+        ?.bind(ownerOf(host.id));
+    } else if (data?.[SWMessageType.HeartbeatPing] === true) {
+      host.postMessage({ [SWMessageType.HeartbeatPong]: true });
+      if (hosts.size > 1 || owners.size > 32) event.waitUntil(pruneClients());
+    }
+  });
+  self.addEventListener("fetch", route);
 }
 
 export function buildProjectResponseHeaders(
@@ -193,9 +279,12 @@ export function buildProjectResponseHeaders(
   };
 }
 
-async function readFileFromProject(projectPath: string): Promise<Response> {
+async function readFileFromProject(
+  preview: Preview,
+  projectPath: string,
+): Promise<Response> {
   try {
-    const content = await _projectEndpoint.readFile(projectPath);
+    const content = await preview.endpoint.readFile(projectPath);
     const mimeType = resolveMimeType(projectPath);
 
     return new Response(content, {
