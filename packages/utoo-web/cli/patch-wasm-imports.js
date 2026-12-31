@@ -79,6 +79,26 @@ const RETURN_ANCHOR = 'return imports;';
 // Current wasm-bindgen emits a returned import object with `"env": import1`.
 const ENV_PROPERTY_RE = /(\n\s*)(["']env["']\s*:\s*)([$A-Z_a-z][$\w]*)(\s*,)/;
 
+// Tokio uses wasmtimer's Performance.now() on wasm32. Its instants move
+// between workers, each of which starts performance.now() at a different
+// time. Translate only this import, leaving Date.now and the host untouched.
+// Debug glue adds a logError wrapper on the function's opening line.
+const PERFORMANCE_NOW_RE =
+  /(__wbg_now_\w+\s*[:=][^\n]*\n\s*const ret = )arg0\.now\(\);/g;
+
+function patchWorkerClock(glue) {
+  if (!glue.includes('__wbg_performance_')) return glue;
+  const matches = glue.match(PERFORMANCE_NOW_RE);
+  // Revisit this workaround if a dependency starts adding timeOrigin itself.
+  if (matches?.length !== 1 || glue.includes('.timeOrigin')) {
+    throw new Error('patch-wasm-imports: unexpected Performance.now binding');
+  }
+  return (
+    'const __utooTimeOrigin = globalThis.performance?.timeOrigin ?? 0;\n' +
+    glue.replace(PERFORMANCE_NOW_RE, '$1__utooTimeOrigin + arg0.now();')
+  );
+}
+
 // Reader definition, injected once just before `__wbg_get_imports`. The inner
 // function name is scoped to the expression, so it cannot collide with glue
 // symbols. `wasm` (the glue's `let wasm` holding `instance.exports`) and
@@ -154,7 +174,7 @@ function patchSource(source) {
     );
   }
 
-  const out = `${source.slice(0, fnStart)}${READER_DEF}\n\n${patchedRest}`;
+  const out = `${source.slice(0, fnStart)}${READER_DEF}\n\n${patchWorkerClock(patchedRest)}`;
   return { source: out, patched: true };
 }
 

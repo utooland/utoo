@@ -38,7 +38,7 @@ use turbo_tasks_backend::{
     noop_backing_storage, wasm_backing_storage, BackendOptions, EvictionMode, StartupCacheState,
     StorageMode, TurboTasksBackend,
 };
-use turbo_tasks_fs::{rebase, FileContent, FileSystem};
+use turbo_tasks_fs::{invalidation, rebase, DiskFileSystem, FileContent, FileSystem};
 use turbo_tasks_hash::hash_xxh3_hash64;
 use turbopack_core::{
     asset::{Asset, AssetContent},
@@ -77,6 +77,95 @@ unsafe extern "C" {
 const MAX_CACHED_BUILD_PROJECTS: usize = 2;
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 static GLOBAL_BUILD_PROJECTS: RwLock<Vec<Arc<PackProject>>> = RwLock::new(Vec::new());
+
+// node_modules is deliberately ignored by the watcher. Keep only the identity
+// of each installed link so a repeated install does not invalidate every read.
+type InstalledPackages = rustc_hash::FxHashMap<String, u64>;
+static INSTALLED_PACKAGES: LazyLock<parking_lot::Mutex<InstalledPackages>> =
+    LazyLock::new(Default::default);
+
+pub(crate) async fn refresh_installed_packages(
+    lock: opfs_project::package_lock::PackageLock,
+    options: &opfs_project::InstallOptions,
+    success: bool,
+) -> Result<()> {
+    let omit_dev = options.omit.contains(&opfs_project::OmitType::Dev);
+    let omit_optional = options.omit.contains(&opfs_project::OmitType::Optional);
+    let projects = {
+        let dev = GLOBAL_DEV_PROJECT.read();
+        let builds = GLOBAL_BUILD_PROJECTS.read();
+        dev.iter().chain(builds.iter()).cloned().collect::<Vec<_>>()
+    };
+    let paths = {
+        let mut previous = INSTALLED_PACKAGES.lock();
+        let mut current = InstalledPackages::default();
+        current.reserve(lock.packages.len());
+        let mut paths = Vec::new();
+        let root = Path::new(VIRTUAL_PROJECT_ROOT);
+        for (path, pkg) in lock.packages {
+            if !path.contains("node_modules/") || Path::new(&path).has_root() {
+                continue;
+            }
+            let link = pkg.link == Some(true);
+            let may_omit_dev = pkg.dev == Some(true) || pkg.dev_optional == Some(true) || link;
+            let may_omit_optional = pkg.is_optional() || link;
+            let identity = hash_xxh3_hash64((
+                pkg.name,
+                pkg.version,
+                pkg.resolved,
+                pkg.integrity,
+                pkg.shasum,
+                pkg.link,
+                pkg.dev,
+                pkg.optional,
+                pkg.dev_optional,
+                pkg.os.is_some() || pkg.cpu.is_some(),
+                omit_dev && may_omit_dev,
+                omit_optional && may_omit_optional,
+            ));
+            if !projects.is_empty() && (previous.remove(&path) != Some(identity) || !success) {
+                paths.push(root.join(&path));
+            }
+            if success {
+                current.insert(path, identity);
+            }
+        }
+        if !projects.is_empty() {
+            paths.extend(previous.keys().map(|path| root.join(path)));
+        }
+        // A failed install may have updated only a subset of the links.
+        *previous = current;
+        paths
+    };
+    if paths.is_empty() {
+        return Ok(());
+    }
+
+    // Invalidate package subtrees and parent directory lookups (including
+    // previous misses) before install resolves, without replacing live roots.
+    runtime()
+        .spawn(async move {
+            for project in projects {
+                let container = project.container;
+                let fs = project
+                    .turbo_tasks
+                    .run(async move {
+                        let root = container.project().project_root().await?;
+                        let fs = ResolvedVc::try_downcast_type::<DiskFileSystem>(root.fs)
+                            .context("expected an OPFS project filesystem")?;
+                        fs.await
+                    })
+                    .await?;
+                fs.invalidate_path_and_children_with_reason(paths.iter().cloned(), |path| {
+                    invalidation::Initialize {
+                        path: path.to_string_lossy().into(),
+                    }
+                });
+            }
+            Ok(())
+        })
+        .await?
+}
 
 #[derive(Clone)]
 enum UpdateInfoTarget {
@@ -608,6 +697,7 @@ async fn await_active_shutdowns() -> Result<()> {
 }
 
 pub async fn dispose_pack_project() -> Result<()> {
+    INSTALLED_PACKAGES.lock().clear();
     await_in_flight_cache_saves().await;
     let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
