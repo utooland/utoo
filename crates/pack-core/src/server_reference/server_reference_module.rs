@@ -1,24 +1,15 @@
 use anyhow::Result;
-use async_trait::async_trait;
 use turbo_rcstr::rcstr;
 use turbo_tasks::{ResolvedVc, ValueToString, Vc};
 use turbopack_core::{
-    chunk::{
-        AsyncModuleInfo, ChunkGroupType, ChunkItem, ChunkType, ChunkableModule, ChunkingContext,
-        ChunkingType,
-    },
+    chunk::{ChunkGroupType, ChunkingType},
     ident::AssetIdent,
     module::{Module, ModuleSideEffects},
-    module_graph::ModuleGraph,
-    output::OutputAssetsReference,
     reference::{ModuleReference, ModuleReferences},
     resolve::ModuleResolveResult,
     source::OptionSource,
 };
-use turbopack_ecmascript::chunk::{
-    EcmascriptChunkItem, EcmascriptChunkItemContent, EcmascriptChunkPlaceable, EcmascriptChunkType,
-    EcmascriptExports,
-};
+use turbopack_ecmascript::chunk::EcmascriptChunkPlaceable;
 
 /// The client proxy's ghost import exposes its server implementation to
 /// graph traversals. Only the server chunking context emits that module.
@@ -97,87 +88,5 @@ impl ModuleReference for ServerReference {
             _ty: ChunkGroupType::Entry,
             merge_tag: None,
         })
-    }
-}
-
-#[turbo_tasks::value_impl]
-impl ChunkableModule for ServerReferenceModule {
-    #[turbo_tasks::function]
-    async fn as_chunk_item(
-        self: ResolvedVc<Self>,
-        _module_graph: Vc<ModuleGraph>,
-        chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
-    ) -> Result<Vc<Box<dyn ChunkItem>>> {
-        Ok(Vc::upcast(
-            ServerReferenceChunkItem {
-                inner_module: self,
-                chunking_context,
-            }
-            .cell(),
-        ))
-    }
-}
-
-#[turbo_tasks::value_impl]
-impl EcmascriptChunkPlaceable for ServerReferenceModule {
-    #[turbo_tasks::function]
-    fn get_exports(&self) -> Vc<EcmascriptExports> {
-        // Empty exports — the client proxy uses callServer stubs, not these exports
-        EcmascriptExports::None.cell()
-    }
-
-    #[turbo_tasks::function]
-    fn chunk_item_content(
-        self: Vc<Self>,
-        _chunking_context: Vc<Box<dyn ChunkingContext>>,
-        _module_graph: Vc<ModuleGraph>,
-        _async_module_info: Option<Vc<AsyncModuleInfo>>,
-        _estimated: bool,
-    ) -> Result<Vc<EcmascriptChunkItemContent>> {
-        // Empty — this module is a graph marker, not real code
-        Ok(EcmascriptChunkItemContent::default().cell())
-    }
-}
-
-/// Chunk item that produces empty content for the client bundle.
-#[turbo_tasks::value]
-struct ServerReferenceChunkItem {
-    inner_module: ResolvedVc<ServerReferenceModule>,
-    chunking_context: ResolvedVc<Box<dyn ChunkingContext>>,
-}
-
-#[turbo_tasks::value_impl]
-impl OutputAssetsReference for ServerReferenceChunkItem {}
-
-#[turbo_tasks::value_impl]
-impl ChunkItem for ServerReferenceChunkItem {
-    #[turbo_tasks::function]
-    fn asset_ident(&self) -> Vc<AssetIdent> {
-        self.inner_module.ident()
-    }
-
-    fn chunking_context(&self) -> Vc<Box<dyn ChunkingContext>> {
-        *self.chunking_context
-    }
-
-    fn ty(&self) -> Vc<Box<dyn ChunkType>> {
-        Vc::upcast(Vc::<EcmascriptChunkType>::default())
-    }
-
-    #[turbo_tasks::function]
-    fn module(&self) -> Vc<Box<dyn Module>> {
-        Vc::upcast(*self.inner_module)
-    }
-}
-
-#[async_trait]
-#[turbo_tasks::value_impl]
-impl EcmascriptChunkItem for ServerReferenceChunkItem {
-    async fn content_with_async_module_info(
-        &self,
-        _async_module_info: Option<Vc<AsyncModuleInfo>>,
-        _estimated: bool,
-    ) -> Result<Vc<EcmascriptChunkItemContent>> {
-        Ok(EcmascriptChunkItemContent::default().cell())
     }
 }

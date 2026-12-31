@@ -153,10 +153,8 @@ pub fn collect_exports(module: &Module) -> Vec<(String, Option<Ident>)> {
 /// For each exported function, generates a `callServer` wrapper that invokes
 /// the configured transport module.
 ///
-/// Also includes a "ghost" transition import (`import * as _server from "./self"
-/// with { __turbopack_transition__: "server-reference" }`) that doesn't produce
-/// any runtime code but allows the build system to discover server modules in
-/// the module graph and build them as Node.js targets.
+/// A side-effect import with the server-reference transition connects the
+/// proxy to its server module without emitting browser code for the marker.
 ///
 /// Generated code for a module with `createUser` and `deleteUser` exports:
 /// ```js
@@ -177,9 +175,8 @@ pub fn create_server_proxy_module(
     let mut body: Vec<ModuleItem> = Vec::new();
 
     // import "./self" with { __turbopack_transition__: "server-reference" };
-    // This import is for module graph discovery only — the ServerReferenceModule
-    // produces empty content in client chunks. Keep it side-effect-only so
-    // TypeScript import elision cannot remove the transition edge.
+    // Keep this side-effect-only so TypeScript import elision cannot remove
+    // the transition edge. The marker has no client chunk item.
     body.push(ModuleItem::ModuleDecl(ModuleDecl::Import(ImportDecl {
         specifiers: vec![],
         src: Box::new(target_import.into()),

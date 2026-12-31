@@ -1064,6 +1064,8 @@ async function serverScenario(
       'export const shared = globalThis.shared ?? "shared-in-each-environment";';
     sources["server-main.js"] +=
       'import { perform } from "./actions.js"; globalThis.serverAction = perform;';
+    sources["secondary.js"] =
+      'import { perform } from "./actions.js"; globalThis.secondaryAction = perform;';
   }
   fs.mkdirSync(inputPath, { recursive: true });
   // The implicit entry is discovered only through the proxy's transition.
@@ -1144,6 +1146,7 @@ async function serverScenario(
         serverConfig.entry = [
           { name: "alpha", import: "./src/server-main.js" },
           { name: "admin", import: "./src/server-admin.js" },
+          { name: "secondary", import: "./src/secondary.js" },
         ];
       } else if (withFragments) {
         config.optimization = { minify: true, treeShaking: true };
@@ -1172,11 +1175,13 @@ async function serverScenario(
   await assertExportedReport(reportPath, result.entries);
   assert.equal(
     result.entries.length,
-    scenario === "mixed" || withFunctionEntry
-      ? 3
-      : scenario === "server-only"
-        ? 1
-        : 2,
+    withFunctionEntry
+      ? 4
+      : scenario === "mixed"
+        ? 3
+        : scenario === "server-only"
+          ? 1
+          : 2,
   );
   assert.equal(
     new Set(result.entries.map((entry) => entry.path)).size,
@@ -1356,6 +1361,12 @@ async function serverScenario(
         ["/src/function-client.js", "/src/transport.js"],
       );
     if (withFunctionEntry) {
+      verify(
+        findReport("/src/secondary.js", "server"),
+        "/src/secondary.js",
+        ["/src/actions.js", "/src/action-private.js"],
+        ["/src/transport.js", "/src/admin-only.js"],
+      );
       assert.equal(
         server.entry.path,
         findReport("/src/server-main.js", "server").entry.path,
@@ -1450,6 +1461,11 @@ async function serverScenario(
         .join("\n");
       assert.match(server, /server-action-secret/);
       assert.match(server, /node:sqlite/);
+      assert.equal(
+        server.match(/SELECT 123 AS server_value/g)?.length,
+        1,
+        "Share one function implementation across the server entries",
+      );
       // Node 20 can still build and inspect the bundles without node:sqlite.
       if (isBuiltin("node:sqlite")) {
         const entry = fs
@@ -1493,6 +1509,7 @@ async function serverScenario(
       assert.deepEqual(Object.keys(statsAt(serverOutput).entrypoints).sort(), [
         "admin",
         "alpha",
+        ...(withFunctionEntry ? ["secondary"] : []),
       ]);
   }
 }

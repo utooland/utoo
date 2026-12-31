@@ -783,6 +783,15 @@ impl Project {
         } else {
             Vec::new()
         };
+        // Only explicit entry modules must stay in their own wrappers. A
+        // discovered function can be evaluated by the primary entry and
+        // still share its implementation with other named entries.
+        let explicit_roots = (entries.len() > 1).then(|| {
+            entries
+                .iter()
+                .flat_map(|entry| entry.modules.iter().copied())
+                .collect::<FxHashSet<_>>()
+        });
         let mut has_additional_roots = false;
         if server.function.is_some() {
             let mut functions = turbo_tasks::FxIndexSet::default();
@@ -823,8 +832,8 @@ impl Project {
             }
         }
 
-        let shared = if entries.len() > 1 {
-            shared_server_groups(&*base.await?, &entries)?
+        let shared = if let Some(roots) = explicit_roots {
+            shared_server_groups(&*base.await?, &entries, &roots)?
         } else {
             Vec::new()
         };
@@ -840,6 +849,7 @@ impl Project {
 fn shared_server_groups(
     graph: &ModuleGraph,
     entries: &[ServerEntryModules],
+    explicit_roots: &FxHashSet<ResolvedVc<Box<dyn Module>>>,
 ) -> Result<Vec<SharedServerGroup>> {
     let mut module_usage = FxHashMap::default();
     for (entry_index, entry) in entries.iter().enumerate() {
@@ -857,14 +867,10 @@ fn shared_server_groups(
         )?;
     }
 
-    let roots = entries
-        .iter()
-        .flat_map(|entry| entry.modules.iter().copied())
-        .collect::<FxHashSet<_>>();
     let mut groups = FxHashMap::default();
     for (module, indices) in module_usage {
         if indices.len() > 1
-            && !roots.contains(&module)
+            && !explicit_roots.contains(&module)
             && ResolvedVc::try_sidecast::<Box<dyn ChunkableModule>>(module).is_some()
         {
             groups.entry(indices).or_insert_with(Vec::new).push(module);
