@@ -1,12 +1,15 @@
+use std::{fmt::Debug, mem::take, ops::Deref};
+
 use anyhow::{Result, bail};
 use bincode::{Decode, Encode};
 use pack_core::emit_assets;
-use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use parking_lot::{Mutex, MutexGuard};
+use rustc_hash::{FxHashMap, FxHashSet};
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    FxIndexSet, GcRoot, NonLocalValue, OperationValue, OperationVc, ResolvedVc, State, TraitRef,
-    TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat, turbo_tasks,
+    FxIndexSet, GcRoot, Invalidator, NonLocalValue, OperationValue, OperationVc, ResolvedVc,
+    TraitRef, TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat, get_invalidator,
+    turbo_tasks,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
 use turbopack_browser::ecmascript::EcmascriptDevChunkList;
@@ -94,15 +97,97 @@ fn remember_version<T>(recent: &mut Vec<(RcStr, T)>, id: RcStr, version: T) {
     recent.push((id, version));
 }
 
+struct SessionStateInner<T> {
+    value: T,
+    invalidators: FxHashSet<Invalidator>,
+}
+
+/// Session-only mutable state for `serialization = "skip"` values.
+///
+/// Unlike [`turbo_tasks::State`], this intentionally does not capture or trigger a
+/// `SerializationInvalidator`. `VersionedContentMap::new()` runs inside
+/// `ProjectContainer::new_operation`, so using `turbo_tasks::State` marks the host
+/// `ProjectContainer` task dirty for serialization on every `dev()` reload even
+/// though `VersionedContentMap` itself is never persisted.
+struct SessionState<T> {
+    inner: Mutex<SessionStateInner<T>>,
+}
+
+struct SessionStateRef<'a, T> {
+    inner: MutexGuard<'a, SessionStateInner<T>>,
+}
+
+impl<T> Deref for SessionStateRef<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner.value
+    }
+}
+
+impl<T: Debug> Debug for SessionState<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionState")
+            .field("value", &self.inner.lock().value)
+            .finish()
+    }
+}
+
+impl<T> PartialEq for SessionState<T> {
+    fn eq(&self, _other: &Self) -> bool {
+        false
+    }
+}
+
+impl<T> Eq for SessionState<T> {}
+
+// Matches `turbo_tasks::State<T>`: interior mutability holds only `NonLocalValue` data.
+unsafe impl<T: NonLocalValue> NonLocalValue for SessionState<T> {}
+
+impl<T> SessionState<T> {
+    fn new(value: T) -> Self {
+        Self {
+            inner: Mutex::new(SessionStateInner {
+                value,
+                invalidators: FxHashSet::default(),
+            }),
+        }
+    }
+
+    fn get(&self) -> SessionStateRef<'_, T> {
+        let invalidator = get_invalidator();
+        let mut inner = self.inner.lock();
+        if let Some(invalidator) = invalidator {
+            inner.invalidators.insert(invalidator);
+        }
+        SessionStateRef { inner }
+    }
+
+    fn update_conditionally(&self, update: impl FnOnce(&mut T) -> bool) {
+        let invalidators = {
+            let mut inner = self.inner.lock();
+            if !update(&mut inner.value) {
+                return;
+            }
+            take(&mut inner.invalidators)
+        };
+        // Drop the mutex guard before invalidating tasks to avoid lock-order inversion
+        // with backend task-storage shard locks.
+        if !invalidators.is_empty() {
+            Invalidator::invalidate_all(invalidators, &*turbo_tasks());
+        }
+    }
+}
+
 // Changing CSS grouping on restart can replace paths tracked by the previous
 // HMR session. Rebuild the map and its invalidators from cached asset operations,
-// and keep active operations pinned against `turbopackGc` while retained in `State`.
-// Each task reading or writing either State must therefore be session-dependent.
+// and keep active operations pinned against `turbopackGc` while retained in memory.
+// Each task reading or writing either SessionState must therefore be session-dependent.
 #[turbo_tasks::value(serialization = "skip", evict = "never", eq = "manual", cell = "new")]
 pub struct VersionedContentMap {
     // TODO: turn into a bi-directional multimap, OutputAssets -> FxIndexSet<FileSystemPath>
-    map_path_to_op: State<PathToOutputOperation>,
-    map_op_to_compute_entry: State<OutputOperationToComputeEntry>,
+    map_path_to_op: SessionState<PathToOutputOperation>,
+    map_op_to_compute_entry: SessionState<OutputOperationToComputeEntry>,
     // Lazy imports can repartition an already served list before its WebSocket
     // subscription arrives. Retain immutable versions for that short window.
     // This cache is only consulted at subscription time. It must neither
@@ -116,8 +201,8 @@ impl VersionedContentMap {
     // should be a singleton for each project.
     pub fn new() -> ResolvedVc<Self> {
         VersionedContentMap {
-            map_path_to_op: State::new(PathToOutputOperation(FxHashMap::default())),
-            map_op_to_compute_entry: State::new(FxHashMap::default()),
+            map_path_to_op: SessionState::new(PathToOutputOperation(FxHashMap::default())),
+            map_op_to_compute_entry: SessionState::new(FxHashMap::default()),
             chunk_list_history: Mutex::default(),
         }
         .resolved_cell()
