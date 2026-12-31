@@ -1,4 +1,10 @@
-import { handleIssues, type UpdateMessage } from "@utoo/pack-shared";
+import {
+  type CompilationError,
+  formatIssue,
+  HMR_ACTIONS_SENT_TO_BROWSER,
+  handleIssues,
+  type UpdateMessage,
+} from "@utoo/pack-shared";
 import * as comlink from "comlink";
 import { HmrClient, HmrServer } from "../hmr";
 import { WorkerMessageType } from "../message";
@@ -208,6 +214,50 @@ function stopListeningForWorkerConnections(): void {
   }
 
   ConnectedPorts.clear();
+}
+
+function logIssuesSafely(issues: BuildOutput["issues"] | undefined): void {
+  if (!Array.isArray(issues) || issues.length === 0) {
+    return;
+  }
+  try {
+    handleIssues(issues, false, false);
+  } catch (err) {
+    console.error("[Project] Failed to log build issues:", err);
+  }
+}
+
+function splitIssuesForHmrBuilt(issues: BuildOutput["issues"] | undefined): {
+  errors: CompilationError[];
+  warnings: CompilationError[];
+} {
+  const errors: CompilationError[] = [];
+  const warnings: CompilationError[] = [];
+  if (!Array.isArray(issues) || issues.length === 0) {
+    return { errors, warnings };
+  }
+  for (const issue of issues) {
+    let message: string;
+    try {
+      message = formatIssue(issue, false);
+    } catch {
+      message = issue.filePath || "Compilation issue";
+    }
+    const entry: CompilationError = {
+      moduleName: issue.filePath,
+      message,
+    };
+    if (
+      issue.severity === "error" ||
+      issue.severity === "fatal" ||
+      issue.severity === "bug"
+    ) {
+      errors.push(entry);
+    } else if (issue.severity === "warning") {
+      warnings.push(entry);
+    }
+  }
+  return { errors, warnings };
 }
 
 function createAbortError(): DOMException {
@@ -529,7 +579,7 @@ export class Project implements ProjectEndpoint {
     this.#trackPersistentCache(options);
     try {
       const res = await this.#call(() => this.remote.build(options));
-      handleIssues(res.issues, false, false);
+      logIssuesSafely(res.issues);
       return res;
     } catch (error) {
       if (isWasmCrashError(error)) {
@@ -567,29 +617,98 @@ export class Project implements ProjectEndpoint {
     let closePromise: Promise<void> | undefined;
     let removeAbortListener: (() => void) | undefined;
 
-    const subscribedHmrPaths = new Set<string>();
-    const pendingHmrSubscriptions = new Map<string, Promise<void>>();
+    const clientSubscriptions = new Map<
+      string,
+      {
+        cancelled: boolean;
+        unsubscribe?: () => void;
+      }
+    >();
+    const directSessionUnsubscribes = new Set<() => void>();
+    const makeSubKey = (clientId: string, path: string) =>
+      `${clientId}\0${path}`;
+    const releaseClientSubscription = (subKey: string) => {
+      const entry = clientSubscriptions.get(subKey);
+      if (!entry) {
+        return;
+      }
+      clientSubscriptions.delete(subKey);
+      entry.cancelled = true;
+      entry.unsubscribe?.();
+      entry.unsubscribe = undefined;
+    };
+
     const hmrServer = new HmrServer({
-      onSubscribe: (path) => {
-        if (subscribedHmrPaths.has(path) || pendingHmrSubscriptions.has(path)) {
+      browserToTerminal: options?.config?.devServer?.browserToTerminal,
+      onSubscribe: (path, client, version, subscriptionId) => {
+        if (closed) {
           return;
         }
-        const subPromise = this.hmrSubscribe(path, (update) => {
-          hmrServer.sendUpdate(path, update as any);
-        })
-          .then(() => {
-            subscribedHmrPaths.add(path);
+        const subKey = makeSubKey(client.id, path);
+        releaseClientSubscription(subKey);
+        const entry: {
+          cancelled: boolean;
+          unsubscribe?: () => void;
+        } = { cancelled: false };
+        clientSubscriptions.set(subKey, entry);
+
+        void this.hmrSubscribe(
+          path,
+          (update) => {
+            if (
+              entry.cancelled ||
+              closed ||
+              clientSubscriptions.get(subKey) !== entry
+            ) {
+              return;
+            }
+            hmrServer.sendClientUpdate(
+              client,
+              path,
+              update as any,
+              subscriptionId,
+            );
+          },
+          version,
+        )
+          .then((unsubscribe) => {
+            if (
+              entry.cancelled ||
+              closed ||
+              clientSubscriptions.get(subKey) !== entry
+            ) {
+              unsubscribe();
+              return;
+            }
+            entry.unsubscribe = unsubscribe;
           })
           .catch((err) => {
-            console.error("[Project] Failed to subscribe HMR path:", path, err);
-          })
-          .finally(() => {
-            pendingHmrSubscriptions.delete(path);
+            if (clientSubscriptions.get(subKey) === entry) {
+              clientSubscriptions.delete(subKey);
+            }
+            if (!entry.cancelled && !closed) {
+              console.error(
+                "[Project] Failed to subscribe HMR path:",
+                path,
+                err,
+              );
+              client.send({
+                action: HMR_ACTIONS_SENT_TO_BROWSER.RELOAD,
+                data: `error in HMR event subscription for ${path}: ${err}`,
+              });
+              client.close();
+            }
           });
-        pendingHmrSubscriptions.set(path, subPromise);
+      },
+      onUnsubscribe: (path, client) => {
+        releaseClientSubscription(makeSubKey(client.id, path));
       },
     });
     this.hmrServer = hmrServer;
+
+    let onUpdateCallback:
+      | (((result: BuildOutput) => void) & comlink.ProxyMarked)
+      | undefined;
 
     const markClosedLocally = () => {
       if (closed) {
@@ -598,10 +717,21 @@ export class Project implements ProjectEndpoint {
       closed = true;
       removeAbortListener?.();
       removeAbortListener = undefined;
+      for (const subKey of [...clientSubscriptions.keys()]) {
+        releaseClientSubscription(subKey);
+      }
+      for (const unsub of [...directSessionUnsubscribes]) {
+        unsub();
+      }
+      directSessionUnsubscribes.clear();
       if (this.hmrServer === hmrServer) {
         this.hmrServer = undefined;
       }
       hmrServer.close();
+      (
+        onUpdateCallback as { [comlink.releaseProxy]?: () => void } | undefined
+      )?.[comlink.releaseProxy]?.();
+      onUpdateCallback = undefined;
     };
 
     const closeSession = (): Promise<void> => {
@@ -656,15 +786,15 @@ export class Project implements ProjectEndpoint {
       };
     }
 
-    const onUpdateCallback = options?.onUpdate
-      ? comlink.proxy((result: BuildOutput) => {
-          if (closed) {
-            return;
-          }
-          handleIssues(result.issues, false, false);
-          options.onUpdate!(result);
-        })
-      : undefined;
+    onUpdateCallback = comlink.proxy((result: BuildOutput) => {
+      if (closed) {
+        return;
+      }
+      logIssuesSafely(result?.issues);
+      const { errors, warnings } = splitIssuesForHmrBuilt(result?.issues);
+      hmrServer.sendBuilt(errors, warnings);
+      options?.onUpdate?.(result);
+    });
 
     try {
       startPromise = this.#raceDisposal(
@@ -710,11 +840,36 @@ export class Project implements ProjectEndpoint {
       hmrSubscribe: async (
         identifier: string,
         callback: (update: unknown) => void,
+        expectedVersion?: string,
       ) => {
         if (closed) {
           throw new Error("DevSession is closed");
         }
-        await this.hmrSubscribe(identifier, callback);
+        let unsubscribed = false;
+        const rawUnsubscribe = await this.hmrSubscribe(
+          identifier,
+          (update) => {
+            if (closed || unsubscribed) {
+              return;
+            }
+            callback(update);
+          },
+          expectedVersion,
+        );
+        const wrappedUnsubscribe = () => {
+          if (unsubscribed) {
+            return;
+          }
+          unsubscribed = true;
+          directSessionUnsubscribes.delete(wrappedUnsubscribe);
+          rawUnsubscribe();
+        };
+        if (closed) {
+          wrappedUnsubscribe();
+          throw new Error("DevSession is closed");
+        }
+        directSessionUnsubscribes.add(wrappedUnsubscribe);
+        return wrappedUnsubscribe;
       },
       close: closeSession,
       [Symbol.asyncDispose]: closeSession,
@@ -726,20 +881,86 @@ export class Project implements ProjectEndpoint {
   public async hmrSubscribe(
     identifier: string,
     callback: (update: unknown) => void,
-  ): Promise<void> {
-    await this.#call(() =>
-      Promise.resolve(
-        this.remote.hmrSubscribe(identifier, comlink.proxy(callback)),
-      ),
-    );
+    expectedVersion?: string,
+  ): Promise<() => void> {
+    const proxied = comlink.proxy(callback);
+    const releaseProxied = () => {
+      (proxied as { [comlink.releaseProxy]?: () => void })[
+        comlink.releaseProxy
+      ]?.();
+    };
+    let subscriptionId: number | undefined;
+    try {
+      subscriptionId = await this.#call(() =>
+        Promise.resolve(
+          this.remote.hmrSubscribe(identifier, proxied, expectedVersion),
+        ),
+      );
+    } catch (error) {
+      releaseProxied();
+      throw error;
+    }
+
+    let unsubscribed = false;
+    return () => {
+      if (unsubscribed) {
+        return;
+      }
+      unsubscribed = true;
+      releaseProxied();
+      if (!this.#disposed && typeof subscriptionId === "number") {
+        void Promise.resolve(this.remote.hmrUnsubscribe(subscriptionId)).catch(
+          () => {},
+        );
+      }
+    };
   }
 
   public updateInfoSubscribe(
     aggregationMs: number,
     callback: (message: UpdateMessage) => void,
-  ): void {
+  ): () => void {
     this.#throwIfDisposed();
-    this.remote.updateInfoSubscribe(aggregationMs, comlink.proxy(callback));
+    let unsubscribed = false;
+    let subscriberId: number | undefined;
+    const proxied = comlink.proxy(callback);
+    const releaseProxied = () => {
+      (proxied as { [comlink.releaseProxy]?: () => void })[
+        comlink.releaseProxy
+      ]?.();
+    };
+
+    void this.#mount
+      .then(() => {
+        if (unsubscribed || this.#disposed) {
+          return undefined;
+        }
+        return this.remote.updateInfoSubscribe(aggregationMs, proxied);
+      })
+      .then((id) => {
+        if (typeof id === "number") {
+          subscriberId = id;
+          if (unsubscribed && !this.#disposed) {
+            void Promise.resolve(this.remote.updateInfoUnsubscribe(id)).catch(
+              () => {},
+            );
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      if (unsubscribed) {
+        return;
+      }
+      unsubscribed = true;
+      releaseProxied();
+      if (!this.#disposed && subscriberId !== undefined) {
+        void Promise.resolve(
+          this.remote.updateInfoUnsubscribe(subscriberId),
+        ).catch(() => {});
+      }
+    };
   }
 
   public async readFile(path: string, encoding?: "utf8") {

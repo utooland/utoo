@@ -2,19 +2,42 @@ import { SWMessageType } from "../message";
 
 const HEARTBEAT_INTERVAL = 10000;
 
+interface InstallWaiter {
+  signal: AbortSignal;
+  resolve: () => void;
+}
+
 let stopHeartbeat: (() => void) | undefined;
 let stopListening: (() => void) | undefined;
-const pendingInstalls: Array<() => void> = [];
+let latestConnectedWorker: ServiceWorker | undefined;
+const liveSignals = new Set<AbortSignal>();
+const pendingWaiters = new Set<InstallWaiter>();
 
-function settleInstalls() {
-  for (const settle of pendingInstalls.splice(0)) {
-    settle();
+function pickLatestLiveSignal(): AbortSignal | undefined {
+  let latest: AbortSignal | undefined;
+  for (const sig of liveSignals) {
+    if (!sig.aborted) {
+      latest = sig;
+    }
+  }
+  return latest;
+}
+
+function settlePendingWaiters() {
+  const waiters = [...pendingWaiters];
+  pendingWaiters.clear();
+  for (const waiter of waiters) {
+    waiter.resolve();
   }
 }
 
 function startHeartbeat(sw: ServiceWorker, signal: AbortSignal) {
   // The page talks to one Service Worker at a time.
   stopHeartbeat?.();
+  if (signal.aborted) {
+    return;
+  }
+  latestConnectedWorker = sw;
 
   let lastHeartbeat = Date.now();
 
@@ -38,9 +61,21 @@ function startHeartbeat(sw: ServiceWorker, signal: AbortSignal) {
   const stop = () => {
     clearInterval(timer);
     navigator.serviceWorker.removeEventListener("message", onMessage);
-    signal.removeEventListener("abort", stop);
+    signal.removeEventListener("abort", onHeartbeatSignalAbort);
+    if (stopHeartbeat === stop) {
+      stopHeartbeat = undefined;
+    }
   };
-  signal.addEventListener("abort", stop);
+
+  const onHeartbeatSignalAbort = () => {
+    stop();
+    const fallbackSignal = pickLatestLiveSignal();
+    if (fallbackSignal && latestConnectedWorker) {
+      startHeartbeat(latestConnectedWorker, fallbackSignal);
+    }
+  };
+
+  signal.addEventListener("abort", onHeartbeatSignalAbort);
   stopHeartbeat = stop;
 }
 
@@ -50,6 +85,10 @@ export async function installServiceWorker(
   targetDirToCwd: string | undefined,
   signal: AbortSignal,
 ) {
+  if (signal.aborted) {
+    return;
+  }
+
   const swUrl = new URL(url, window.location.href);
   swUrl.searchParams.set("scope", scope);
   if (targetDirToCwd) {
@@ -68,27 +107,52 @@ export async function installServiceWorker(
   }
 
   return new Promise<void>((resolve) => {
-    // Only the latest install listens. Earlier ones settle together with it.
+    const waiter: InstallWaiter = { signal, resolve };
+    pendingWaiters.add(waiter);
+
+    if (!liveSignals.has(signal)) {
+      liveSignals.add(signal);
+      signal.addEventListener(
+        "abort",
+        () => {
+          liveSignals.delete(signal);
+          for (const pending of [...pendingWaiters]) {
+            if (pending.signal === signal) {
+              pendingWaiters.delete(pending);
+              pending.resolve();
+            }
+          }
+          if (liveSignals.size === 0) {
+            latestConnectedWorker = undefined;
+            stopListening?.();
+          }
+        },
+        { once: true },
+      );
+    }
+
+    // Only the latest install listens on the registration; earlier active
+    // waiters stay in `pendingWaiters` and `liveSignals` keeps `stopListening`
+    // active until every live caller's AbortSignal aborts.
     stopListening?.();
-    pendingInstalls.push(resolve);
 
     const listeners = new AbortController();
-    stopListening = () => listeners.abort();
-    signal.addEventListener(
-      "abort",
-      () => {
-        listeners.abort();
-        settleInstalls();
-      },
-      { signal: listeners.signal },
-    );
+    stopListening = () => {
+      listeners.abort();
+      stopListening = undefined;
+    };
 
     function sendMessage(sw: ServiceWorker) {
+      const targetSignal = !signal.aborted ? signal : pickLatestLiveSignal();
+      if (!targetSignal) {
+        settlePendingWaiters();
+        return;
+      }
       sw.postMessage({
         [SWMessageType.HandShake]: true,
       });
-      startHeartbeat(sw, signal);
-      settleInstalls();
+      startHeartbeat(sw, targetSignal);
+      settlePendingWaiters();
     }
 
     function onStateChange(event: Event) {
