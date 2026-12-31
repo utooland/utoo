@@ -1,3 +1,4 @@
+import type { TurbopackUpdate } from "@utoo/pack-shared";
 import { once } from "events";
 import fs from "fs";
 import { createServer } from "http";
@@ -8,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
 const projectMocks = vi.hoisted(() => {
-  const restart = {
+  const restart: TurbopackUpdate = {
     issues: [],
     resource: { headers: null, path: "entry.js" },
     type: "restart",
@@ -18,7 +19,7 @@ const projectMocks = vi.hoisted(() => {
       (async function* () {
         yield { apps: [], issues: [], libraries: [] };
       })(),
-    hmrEvents: vi.fn(() =>
+    hmrEvents: vi.fn<() => AsyncIterableIterator<TurbopackUpdate>>(() =>
       (async function* () {
         yield restart;
       })(),
@@ -64,6 +65,7 @@ function createClient(): TestClient {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   await hotReloader?.close();
   hotReloader = undefined;
   for (const dir of tempDirs) {
@@ -93,6 +95,131 @@ function createTestReloader(persistentCaching?: boolean) {
 }
 
 describe("HMR client isolation", () => {
+  function register() {
+    const client = createClient();
+    hotReloader!.registerClient(client);
+    client.messages.length = 0;
+    return client;
+  }
+
+  function subscribe(client: TestClient, path: string, version?: string) {
+    let stream!: ReadableStreamDefaultController<TurbopackUpdate>;
+    const events = new ReadableStream<TurbopackUpdate>({
+      start(controller) {
+        stream = controller;
+      },
+    });
+    const reader = events.getReader();
+    projectMocks.project.hmrEvents.mockReturnValueOnce({
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+      async next() {
+        const { done, value } = await reader.read();
+        return done ? { done, value: undefined } : { done, value };
+      },
+      async return() {
+        await reader.cancel();
+        return { done: true, value: undefined };
+      },
+    });
+    hotReloader!.handleClientMessage(
+      client,
+      JSON.stringify({ type: "turbopack-subscribe", path, version }),
+    );
+    return stream;
+  }
+
+  function unsubscribe(client: TestClient, path: string) {
+    hotReloader!.handleClientMessage(
+      client,
+      JSON.stringify({ type: "turbopack-unsubscribe", path }),
+    );
+  }
+
+  function partial(path: string, broken = false): TurbopackUpdate {
+    return {
+      type: "partial",
+      resource: { path },
+      instruction: { type: "ChunkListUpdate", merged: [] },
+      issues: broken
+        ? [
+            {
+              severity: "error",
+              stage: "parse",
+              title: { type: "text", value: "Unexpected token" },
+              filePath: path,
+              documentationLink: "",
+            },
+          ]
+        : [],
+    };
+  }
+
+  it("drops late events without tearing down the replacement subscription", async () => {
+    hotReloader = await createTestReloader();
+    vi.useFakeTimers();
+    const client = register();
+    const old = subscribe(client, "a.js", "v1");
+    old.enqueue(partial("a.js", true));
+    unsubscribe(client, "a.js");
+    const current = subscribe(client, "a.js", "v2");
+    expect(projectMocks.project.hmrEvents).toHaveBeenLastCalledWith(
+      "a.js",
+      "v2",
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    current.enqueue(partial("a.js"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(client.messages).toEqual([
+      { action: "turbopack-message", data: [partial("a.js")] },
+    ]);
+  });
+
+  it("accepts a fresh subscription after notFound or stream completion", async () => {
+    hotReloader = await createTestReloader();
+    vi.useFakeTimers();
+    const client = register();
+    const missing: TurbopackUpdate = {
+      type: "notFound",
+      resource: { path: "a.js" },
+      issues: [],
+    };
+    subscribe(client, "a.js").enqueue(missing);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(client.messages).toEqual([
+      { action: "turbopack-message", data: [missing] },
+    ]);
+    subscribe(client, "a.js", "v2").close();
+    await vi.advanceTimersByTimeAsync(10);
+    subscribe(client, "a.js", "v3").enqueue(partial("a.js"));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(client.messages[1]).toEqual({
+      action: "turbopack-message",
+      data: [partial("a.js")],
+    });
+  });
+
+  it("skips a blocked tab and releases only its remaining updates on unsubscribe", async () => {
+    hotReloader = await createTestReloader();
+    vi.useFakeTimers();
+    const blocked = register();
+    const healthy = register();
+    subscribe(blocked, "lazy.js").enqueue(partial("lazy.js", true));
+    subscribe(blocked, "entry.js").enqueue(partial("entry.js"));
+    subscribe(healthy, "entry.js").enqueue(partial("entry.js"));
+    await vi.advanceTimersByTimeAsync(10);
+    const expected = [
+      { action: "turbopack-message", data: [partial("entry.js")] },
+    ];
+    expect(blocked.messages).toEqual([]);
+    expect(healthy.messages).toEqual(expected);
+    unsubscribe(blocked, "lazy.js");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(blocked.messages).toEqual(expected);
+    expect(healthy.messages).toEqual(expected);
+  });
+
   it("validates the origin before upgrading legacy HMR clients", async () => {
     const reloader = await createTestReloader();
     hotReloader = reloader;
