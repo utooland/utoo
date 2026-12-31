@@ -139,6 +139,10 @@ impl DevPersistHandle {
                     }
                 };
                 if let Some(ref callback) = on_save {
+                    // Closing still flushes dirty snapshots, but the JS listener is gone.
+                    if runner.state.lock().stopped {
+                        continue;
+                    }
                     if let Ok(json_str) = serde_json::to_string(&save_stats) {
                         if let Ok(js_val) = js_sys::JSON::parse(&json_str) {
                             let _ = callback.call1(&JsValue::NULL, &js_val);
@@ -151,15 +155,20 @@ impl DevPersistHandle {
         handle
     }
 
-    pub(crate) fn mark_dirty(&self) {
+    pub(crate) fn schedule_save(&self) -> PersistentCacheSaveStats {
+        // Report the prior failure without waking the debounce loop on every edit.
+        if let Some(stats) = self.store.open_circuit_save_stats(self.cache_limits) {
+            return stats;
+        }
         let mut st = self.state.lock();
         if st.stopped {
-            return;
+            return PersistentCacheSaveStats::status_only("skipped");
         }
         st.dirty = true;
         st.revision = st.revision.wrapping_add(1);
         drop(st);
         self.notify.notify_one();
+        PersistentCacheSaveStats::status_only("pending-async")
     }
 
     pub(crate) async fn flush_and_stop(&self) {

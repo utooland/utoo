@@ -1154,11 +1154,11 @@ fn extract_optional_f64_field(obj: &mut serde_json::Map<String, Value>, key: &st
 }
 
 #[derive(Clone, Copy, Default)]
-struct PersistentCacheOverrides {
-    persistent_caching: Option<bool>,
-    ignore_persistent_cache: bool,
-    max_raw_bytes: Option<f64>,
-    max_compressed_bytes: Option<f64>,
+pub(crate) struct PersistentCacheOverrides {
+    pub(crate) persistent_caching: Option<bool>,
+    pub(crate) ignore_persistent_cache: bool,
+    pub(crate) max_raw_bytes: Option<f64>,
+    pub(crate) max_compressed_bytes: Option<f64>,
 }
 
 async fn load_effective_config(
@@ -2042,10 +2042,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
 pub async fn project_entrypoints_subscribe(
     config: Option<String>,
     watch_ignored: Option<Vec<String>>,
-    persistent_caching: Option<bool>,
-    ignore_persistent_cache: Option<bool>,
-    persistent_cache_max_raw_bytes: Option<f64>,
-    persistent_cache_max_compressed_bytes: Option<f64>,
+    cache: PersistentCacheOverrides,
     callback: js_sys::Function,
     on_persistent_cache_save: Option<js_sys::Function>,
 ) -> Result<RootTask, wasm_bindgen::JsError> {
@@ -2054,20 +2051,9 @@ pub async fn project_entrypoints_subscribe(
     let project_root = resolve_project_root()
         .await
         .map_err(|e| to_pack_js_error(&e))?;
-    let effective = load_effective_config(
-        &project_root,
-        config,
-        true,
-        watch_ignored,
-        PersistentCacheOverrides {
-            persistent_caching,
-            ignore_persistent_cache: ignore_persistent_cache.unwrap_or(false),
-            max_raw_bytes: persistent_cache_max_raw_bytes,
-            max_compressed_bytes: persistent_cache_max_compressed_bytes,
-        },
-    )
-    .await
-    .map_err(|e| to_pack_js_error(&e))?;
+    let effective = load_effective_config(&project_root, config, true, watch_ignored, cache)
+        .await
+        .map_err(|e| to_pack_js_error(&e))?;
 
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
@@ -2201,32 +2187,20 @@ pub async fn project_entrypoints_subscribe(
     // We cannot use runtime().spawn() here because `callback` (js_sys::Function) is !Send.
     let turbo_tasks_for_receiver = turbo_tasks.clone();
     let dev_persist = pack_project.dev_persist.clone();
-    let cache_store = pack_project.cache_store.clone();
-    let cache_limits = pack_project.cache_limits;
     let open_cache_stats = pack_project.open_cache_stats.clone();
     wasm_bindgen_futures::spawn_local(async move {
         while let Some((json_str, has_fatal_issue, compile_ms)) = rx.recv().await {
-            // Decide persistence status once per update before invoking JS `onUpdate` so an
-            // immediate `session.close()` inside or right after `onUpdate` still flushes when
-            // no circuit breaker is open, while skipping redundant `mark_dirty()` wake-ups once
-            // a circuit breaker has already tripped.
-            let save_stats = if has_fatal_issue || dev_persist.is_none() {
-                PersistentCacheSaveStats::status_only("skipped")
-            } else if let Some(circuit_stats) = cache_store
+            // Schedule before onUpdate so closing the session from JS still flushes this edit.
+            let save_stats = dev_persist
                 .as_ref()
-                .and_then(|store| store.open_circuit_save_stats(cache_limits))
-            {
-                circuit_stats
-            } else {
-                if let Some(ref handle) = dev_persist {
-                    handle.mark_dirty();
-                }
-                PersistentCacheSaveStats::status_only("pending-async")
-            };
+                .filter(|_| !has_fatal_issue)
+                .map(|handle| handle.schedule_save());
             // Deliver updates to JS immediately; persistent cache writes run on a debounced
             // background handle and are flushed on `stopDev()`/`dispose()`.
             if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
                 if let Some(ref open_stats) = open_cache_stats {
+                    let save_stats = save_stats
+                        .unwrap_or_else(|| PersistentCacheSaveStats::status_only("skipped"));
                     let stats = PersistentCacheStats::from_parts(
                         open_stats,
                         Some(compile_ms),

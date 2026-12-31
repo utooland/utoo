@@ -2275,29 +2275,37 @@ test("nested cache options report onSave and budget-exceeded details in build() 
   await cleanProjectRoot(page);
   await writeProjectFilesAndInstall(page, simple);
 
-  // 1. build() with a tiny maxRawBytes returns structured budget-exceeded details.
-  const buildRes = await page.evaluate(async () => {
+  // 1. Check both budgets, including the serialized result crossing the Worker boundary.
+  const [raw, compressed] = await page.evaluate(async () => {
     const project = (window as any).project;
-    return await project.build({
-      cache: {
-        enabled: true,
-        maxRawBytes: 64,
+    const config = {
+      entry: [{ import: "./src/index.tsx", name: "index" }],
+      output: {
+        path: ".cache-api-dist",
+        publicPath: "/preview/.cache-api-dist",
+        clean: true,
       },
-      config: {
-        entry: [{ import: "./src/index.tsx", name: "index" }],
-        output: {
-          path: ".cache-api-dist",
-          publicPath: "/preview/.cache-api-dist",
-          clean: true,
-        },
-        nodePolyFill: true,
-      },
+      nodePolyFill: true,
+    };
+    const raw = await project.build({
+      config,
+      cache: { enabled: true, maxRawBytes: 64 },
     });
+    const compressed = await project.build({
+      config,
+      persistentCaching: false,
+      cache: { enabled: true, maxCompressedBytes: 64 },
+    });
+    return [raw.persistentCacheStats, compressed.persistentCacheStats];
   });
-  expect(buildRes.persistentCacheStats?.saveStatus).toBe("budget-exceeded");
-  expect(buildRes.persistentCacheStats?.attemptedRawBytes).toBeGreaterThan(64);
-  expect(buildRes.persistentCacheStats?.budgetLimitBytes).toBe(64);
-  expect(buildRes.persistentCacheStats?.saveReason).toContain("exceeds limit");
+  for (const stats of [raw, compressed]) {
+    expect(stats.saveStatus).toBe("budget-exceeded");
+    expect(stats.attemptedRawBytes).toBeGreaterThan(64);
+    expect(stats.budgetLimitBytes).toBe(64);
+    expect(stats.saveReason).toContain("exceeds limit");
+  }
+  expect(raw.attemptedCompressedBytes).toBeUndefined();
+  expect(compressed.attemptedCompressedBytes).toBeGreaterThan(64);
 
   // 2. dev() with cache.onSave receives written stats.
   const devWritten = await page.evaluate(async () => {
