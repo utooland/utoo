@@ -1,6 +1,14 @@
 import { getEventListeners } from "node:events";
 import * as comlink from "comlink";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { SWMessageType } from "../src/message";
 import { Project } from "../src/project/Project";
 import { installServiceWorker } from "../src/serviceWorker/install";
@@ -508,6 +516,35 @@ describe("Project preview heartbeat", () => {
 });
 
 describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", () => {
+  it("propagates async onUpdate and cache.onSave errors back to the worker through Comlink", async () => {
+    project = createProject();
+    const session = await project.dev({
+      async onUpdate() {
+        throw new Error("async update failed");
+      },
+      cache: {
+        enabled: true,
+        async onSave() {
+          throw new Error("async save failed");
+        },
+      },
+    });
+
+    const { onUpdate, onPersistentCacheSave } = MockWorker.devCalls[0];
+    assert(typeof onUpdate === "function");
+    assert(typeof onPersistentCacheSave === "function");
+    const update = () => onUpdate({ issues: [] });
+    const save = () => onPersistentCacheSave({ saveStatus: "written" });
+    await Promise.all([
+      expect(update()).rejects.toThrow("async update failed"),
+      expect(save()).rejects.toThrow("async save failed"),
+    ]);
+
+    await session.close();
+    await expect(update()).resolves.toBeUndefined();
+    await expect(save()).resolves.toBeUndefined();
+  });
+
   it("returns a DevSession handle that closes idempotently without terminating the worker", async () => {
     project = createProject();
     const session = await project.dev({

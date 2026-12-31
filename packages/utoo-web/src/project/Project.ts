@@ -673,21 +673,23 @@ export class Project implements ProjectEndpoint {
     }
 
     const cache = resolveDevPersistentCacheOptions(options);
+    // Void callbacks can be async. Await them so Comlink forwards rejections
+    // without trying to clone callback return values.
     const onUpdateCallback = options?.onUpdate
-      ? comlink.proxy((result: BuildOutput) => {
+      ? comlink.proxy(async (result: BuildOutput) => {
           if (closed) {
             return;
           }
           handleIssues(result.issues, false, false);
-          options.onUpdate!(result);
+          await options.onUpdate!(result);
         })
       : undefined;
     const onPersistentCacheSaveCallback = cache.onSave
-      ? comlink.proxy((event: PersistentCacheSaveEvent) => {
+      ? comlink.proxy(async (event: PersistentCacheSaveEvent) => {
           if (closed) {
             return;
           }
-          cache.onSave!(event);
+          await cache.onSave!(event);
         })
       : undefined;
 
