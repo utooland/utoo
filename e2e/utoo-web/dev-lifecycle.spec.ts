@@ -263,6 +263,30 @@ test("unchanged dev reloads skip the persistent snapshot and edits still commit"
     return chunks.join("\n");
   });
   expect(output).toContain('"edited"');
+
+  // A larger dependency set can change the iteration order of hydrated
+  // follower maps. Its first unchanged reload must keep the original slot.
+  await page.evaluate(async () => {
+    const { project } = window as any;
+    const parts = Array.from({ length: 64 }, (_, i) => `part${i}`);
+    await Promise.all(
+      parts.map((name) =>
+        project.writeFile(`src/${name}.ts`, `export const ${name} = "${name}";`),
+      ),
+    );
+    await project.writeFile(
+      "src/index.ts",
+      [
+        ...parts.map((name) => `import { ${name} } from "./${name}";`),
+        `console.log(${parts.join(", ")});`,
+      ].join("\n"),
+    );
+  });
+  const expanded = await reload();
+  const restored = await reload();
+  expect(expanded.logs).toContain("skipped_write=false");
+  expect(restored.logs).toContain("had_new_data=false, skipped_write=true");
+  expect(restored.manifest).toBe(expanded.manifest);
   expect(errors).toEqual([]);
 });
 
