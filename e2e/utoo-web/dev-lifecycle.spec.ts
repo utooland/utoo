@@ -1044,6 +1044,111 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
     expect(result.fsoStats.created).toBe(1);
     expect(result.fsoStats.disconnected).toBe(1);
   });
+
+  test("completes Project.dispose() without hitting the 5000ms watchdog when disposed mid-fanout with active async loaders", async ({
+    page,
+  }) => {
+    const warnings: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "warning") {
+        warnings.push(msg.text());
+      }
+    });
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-dispose-3571");
+    const modCount = 40;
+    const initialModBody = makeHeavyModule(0, 20);
+
+    const result = await page.evaluate(
+      async ({ count, initBody }) => {
+        const project = (window as any).project;
+        let maxEnteredId = 0;
+        let resolveEnter4: (() => void) | null = null;
+        const entered4 = new Promise<void>((r) => {
+          resolveEnter4 = r;
+        });
+        const loaderBc = new BroadcastChannel("__loader_sync__");
+        loaderBc.onmessage = (ev) => {
+          if (ev.data?.type === "enter") {
+            maxEnteredId = Math.max(maxEnteredId, ev.data.id);
+            if (ev.data.id >= 4 && resolveEnter4) {
+              const fn = resolveEnter4;
+              resolveEnter4 = null;
+              fn();
+            }
+          }
+        };
+
+        const imports: string[] = [];
+        const sums: string[] = [];
+        for (let i = 0; i < count; i += 1) {
+          await project.writeFile(`src/m_${i}.ts`, initBody, "utf8");
+          imports.push(`import { total as t_${i} } from "./m_${i}";`);
+          sums.push(`t_${i}`);
+        }
+        const fullHome = `${imports.join("\n")}\nexport const total = ${sums.join(" + ")};\n`;
+        const stubHome = `export const total = 0;\n`;
+        await project.writeFile("src/Home.ts", stubHome, "utf8");
+        await project.writeFile(
+          "src/index.ts",
+          `import { total } from "./Home";\nconsole.log(total);\n`,
+          "utf8",
+        );
+
+        let resolveFirst!: () => void;
+        const firstUpdate = new Promise<void>((r) => {
+          resolveFirst = r;
+        });
+        let seenFirst = false;
+        await project.dev({
+          config: {
+            entry: [{ import: "./src/index.ts" }],
+            output: { path: "dist" },
+            module: {
+              rules: {
+                "*.ts": {
+                  loaders: [{ loader: "async-pure-loader" }],
+                },
+              },
+            },
+          },
+          onUpdate: () => {
+            if (!seenFirst) {
+              seenFirst = true;
+              resolveFirst();
+            }
+          },
+        });
+        await firstUpdate;
+
+        // Trigger fanout so loader workers are actively running, then dispose directly.
+        await project.writeFile("src/Home.ts", fullHome, "utf8");
+        await entered4;
+
+        const t0 = performance.now();
+        await project.dispose();
+        const disposeMs = Math.round(performance.now() - t0);
+        loaderBc.close();
+        await new Promise((r) => setTimeout(r, 50));
+
+        return {
+          disposeMs,
+          maxEnteredId,
+          fsoStats: (window as any).__fsoStats,
+        };
+      },
+      { count: modCount, initBody: initialModBody },
+    );
+
+    expect(pageErrors).toEqual([]);
+    expect(
+      warnings.filter((w) =>
+        /Rust project disposal exceeded 5000ms/i.test(w),
+      ),
+    ).toEqual([]);
+    expect(result.disposeMs).toBeLessThan(4_500);
+    expect(result.fsoStats.created).toBe(1);
+    expect(result.fsoStats.disconnected).toBe(1);
+  });
 });
 
 test("rejects missing Worker and WASM assets during mount and allows retry", async ({
