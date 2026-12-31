@@ -421,6 +421,33 @@ This keeps lazy routes up to date and can add a request per import group.
 Set `dynamicHmrChunkLists` explicitly to override that choice. Forcing a
 single list during lazy compilation can cause page reloads as routes activate.
 
+### Share CSS across routes in development
+
+By default, each dynamic import group gets its own CSS in development.
+If several routes import the same component styles, the browser can load
+those rules multiple times. Enable `devServer.shareAsyncCss` to share them.
+
+```json
+{
+  "devServer": { "shareAsyncCss": true }
+}
+```
+
+Sharing uses strict grouping to preserve each route's CSS import order.
+It can increase the number of CSS requests, especially with
+`devServer.lazyDynamicImports`, which keeps styles separate so previously
+loaded files stay in place as routes activate.
+
+Global overrides can persist across navigation. For example, if routes A and B
+both import the same button styles and only A overrides `.button`, visiting B
+after A can leave A's override active because B reuses the loaded base styles.
+Scope overrides to the route (for example, `.route-a .button`) or keep
+`shareAsyncCss` off if you rely on the base styles loading again.
+
+Omit `shareAsyncCss` or set it to `false` to restore per-group CSS. This option
+is independent of `devServer.shareAsyncChunks` (JavaScript) and
+`optimization.cssChunking` (production).
+
 ### Group dynamic imports
 
 In browser applications, literal dynamic imports with the same group name

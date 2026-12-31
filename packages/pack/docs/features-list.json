@@ -578,6 +578,12 @@
           "remarks": "Share JavaScript across dynamic imports by default in development"
         },
         {
+          "featureLevel2": "`shareAsyncCss`",
+          "featureStatus": "✅",
+          "featureDetails": "[Share CSS across routes](../README.md#share-css-across-routes-in-development)",
+          "remarks": "Share CSS across dynamic imports in development. Off by default. Global overrides can persist across routes."
+        },
+        {
           "featureLevel2": "`lazyDynamicImports`",
           "featureStatus": "✅",
           "featureDetails": "[Shared configuration types](../../pack-shared/src/config.ts)",

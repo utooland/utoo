@@ -267,6 +267,12 @@ export interface DevServerConfig {
    */
   shareAsyncChunks?: boolean;
   /**
+   * Share CSS across dynamic imports in development. Defaults to false.
+   * Preserves each route's import order, but global overrides can persist
+   * when navigating between routes.
+   */
+  shareAsyncCss?: boolean;
+  /**
    * Register HMR chunk lists as dynamic chunks load. Enabled by default
    * with HMR when lazyDynamicImports is true.
    */
@@ -398,7 +404,10 @@ export interface ConfigComplete {
       };
       css?: SplitChunkConfig;
     };
-    /** Use "strict" to preserve per-entry stylesheet order and scope. The boolean false is unsupported. */
+    /**
+     * Production CSS grouping. Use "strict" to preserve per-entry stylesheet
+     * order and scope. Production builds do not support false.
+     */
     cssChunking?: CssChunkingConfig;
     modularizeImports?: Record<
       string,
