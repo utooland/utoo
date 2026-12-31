@@ -5,7 +5,9 @@ use pack_api::{
         all_output_assets_operation, get_all_written_entrypoints_with_issues_operation,
         get_entrypoints_with_issues_operation, EntrypointsWithIssues,
     },
-    hmr::{hmr_update_with_issues_operation, HmrUpdateWithIssues},
+    hmr::{
+        hmr_subscription_state_operation, hmr_update_with_issues_operation, HmrUpdateWithIssues,
+    },
     project::{ProjectContainer, ProjectOptions, WatchOptions},
     turbo_tasks::UtooTurboTasks,
     utils::StyledStringSerialize,
@@ -20,7 +22,7 @@ use std::{
     path::{Path, PathBuf},
     str::FromStr,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, LazyLock,
     },
     time::Duration,
@@ -2201,10 +2203,12 @@ pub fn project_write_all_to_disk(callback: js_sys::Function) {
 pub async fn project_hmr_events(
     identifier: String,
     callback: js_sys::Function,
+    expected_version: Option<String>,
 ) -> Result<RootTask, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
     let identifier: RcStr = identifier.into();
+    let expected_version: Option<RcStr> = expected_version.map(Into::into);
 
     let pack_project = GLOBAL_DEV_PROJECT
         .read()
@@ -2215,7 +2219,8 @@ pub async fn project_hmr_events(
     let turbo_tasks = pack_project.turbo_tasks.clone();
     let container = pack_project.container;
     let project_root_for_issues = pack_project.project_root.clone();
-    let session = TransientInstance::new(None);
+    let check_expected_version = Arc::new(AtomicBool::new(expected_version.is_some()));
+    let session = TransientInstance::new(expected_version);
 
     // Create channel for communication between root task and JS callback
     let (tx, mut rx) = unbounded_channel::<String>();
@@ -2226,84 +2231,121 @@ pub async fn project_hmr_events(
         .spawn({
             let identifier = identifier.clone();
             let session = session.clone();
+            let check_expected_version = check_expected_version.clone();
             let project_root_for_issues = project_root_for_issues.clone();
             async move {
                 turbo_tasks_clone.spawn_root_task(move || {
                     let identifier = identifier.clone();
                     let session = session.clone();
+                    let check_expected_version = check_expected_version.clone();
                     let tx = tx.clone();
                     let project_root_for_issues = project_root_for_issues.clone();
                     async move {
-                        tracing::debug!("hmrSubscribe root task executing for {}", identifier);
+                        let err_identifier = identifier.clone();
+                        let res: Result<Vc<Completion>> = async move {
+                            tracing::debug!("hmrSubscribe root task executing for {}", identifier);
 
-                        let project = container.project().to_resolved().await?;
-                        let state = project
-                            .hmr_version_state(identifier.clone(), session)
-                            .to_resolved()
+                            let should_check_expected_version =
+                                check_expected_version.load(Ordering::Acquire);
+                            let subscription = hmr_subscription_state_operation(
+                                container,
+                                identifier.clone(),
+                                session,
+                                should_check_expected_version,
+                            )
+                            .read_strongly_consistent()
                             .await?;
+                            let state = subscription.state;
 
-                        let update_op =
-                            hmr_update_with_issues_operation(project, identifier.clone(), state);
-                        let update =
-                            read_strongly_consistent_and_apply_effects(update_op, |v| &v.effects)
-                                .await?;
-                        let HmrUpdateWithIssues {
-                            update,
-                            issues,
-                            effects: _,
-                        } = &*update;
-
-                        // Update the version state (same as NAPI)
-                        match &**update {
-                            Update::Missing | Update::None => {}
-                            Update::Total(TotalUpdate { to }) => {
-                                state.set(to.clone()).await?;
-                            }
-                            Update::Partial(PartialUpdate { to, .. }) => {
-                                state.set(to.clone()).await?;
-                            }
-                        }
-
-                        // Convert issues to JSON (matching NAPI's NapiIssue format)
-                        let real_root =
-                            crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
-                        let issues_json: Vec<_> = issues
-                            .iter()
-                            .map(|issue| Issue::from_plain_with_root(issue, real_root.as_deref()))
-                            .collect();
-
-                        let result_json = match &**update {
-                            Update::Missing => serde_json::json!({
-                                "type": "notFound",
-                                "resource": { "path": identifier.to_string() },
-                                "issues": []
-                            }),
-                            Update::None => serde_json::json!({
-                                "type": "issues",
-                                "resource": { "path": identifier.to_string() },
-                                "issues": issues_json
-                            }),
-                            Update::Total(_) => serde_json::json!({
-                                "type": "restart",
-                                "resource": { "path": identifier.to_string() },
-                                "issues": issues_json
-                            }),
-                            Update::Partial(PartialUpdate { instruction, .. }) => {
-                                serde_json::json!({
-                                    "type": "partial",
-                                    "resource": { "path": identifier.to_string() },
-                                    "instruction": *instruction,
-                                    "issues": issues_json
+                            let update_op = hmr_update_with_issues_operation(
+                                subscription.project,
+                                identifier.clone(),
+                                state,
+                            );
+                            let update =
+                                read_strongly_consistent_and_apply_effects(update_op, |v| {
+                                    &v.effects
                                 })
+                                .await?;
+                            let HmrUpdateWithIssues {
+                                update,
+                                issues,
+                                effects: _,
+                            } = &*update;
+
+                            // Advancing the baseline can immediately re-run this task,
+                            // before the JS callback receives the initial catch-up.
+                            check_expected_version.store(false, Ordering::Release);
+
+                            // Update the version state (same as NAPI)
+                            match &**update {
+                                Update::Missing | Update::None => {}
+                                Update::Total(TotalUpdate { to }) => {
+                                    state.set(to.clone()).await?;
+                                }
+                                Update::Partial(PartialUpdate { to, .. }) => {
+                                    state.set(to.clone()).await?;
+                                }
                             }
-                        };
 
-                        tracing::debug!("hmrSubscribe sending update for {}", identifier);
-                        if let Ok(json_str) = serde_json::to_string(&result_json) {
-                            let _ = tx.send(json_str);
+                            // Convert issues to JSON (matching NAPI's NapiIssue format)
+                            let real_root =
+                                crate::virtual_root::absolute_opfs_root(&project_root_for_issues);
+                            let issues_json: Vec<_> = issues
+                                .iter()
+                                .map(|issue| {
+                                    Issue::from_plain_with_root(issue, real_root.as_deref())
+                                })
+                                .collect();
+
+                            let result_json = match &**update {
+                                Update::Partial(PartialUpdate { instruction, .. })
+                                    if !subscription.version_mismatch =>
+                                {
+                                    serde_json::json!({
+                                        "type": "partial",
+                                        "resource": { "path": identifier.to_string() },
+                                        "instruction": *instruction,
+                                        "issues": issues_json
+                                    })
+                                }
+                                Update::None if !subscription.version_mismatch => {
+                                    serde_json::json!({
+                                        "type": "issues",
+                                        "resource": { "path": identifier.to_string() },
+                                        "issues": issues_json
+                                    })
+                                }
+                                Update::Missing if !subscription.version_mismatch => {
+                                    serde_json::json!({
+                                        "type": "notFound",
+                                        "resource": { "path": identifier.to_string() },
+                                        "issues": []
+                                    })
+                                }
+                                _ => serde_json::json!({
+                                    "type": "restart",
+                                    "resource": { "path": identifier.to_string() },
+                                    "issues": issues_json
+                                }),
+                            };
+
+                            tracing::debug!("hmrSubscribe sending update for {}", identifier);
+                            if let Ok(json_str) = serde_json::to_string(&result_json) {
+                                let _ = tx.send(json_str);
+                            }
+
+                            Ok(Completion::new())
                         }
-
-                        Ok(Completion::new())
+                        .await;
+                        if let Err(ref err) = res {
+                            tracing::error!(
+                                "hmrSubscribe root task failed for {}: {:?}",
+                                err_identifier,
+                                err
+                            );
+                        }
+                        res
                     }
                 })
             }
@@ -2348,7 +2390,7 @@ enum UpdateSubscriberPhase {
 }
 
 struct UpdateInfoSubscriber {
-    id: u64,
+    id: u32,
     aggregation_ms: u32,
     callback: js_sys::Function,
     phase: UpdateSubscriberPhase,
@@ -2356,7 +2398,7 @@ struct UpdateInfoSubscriber {
 
 #[derive(Default)]
 struct UpdateInfoHub {
-    next_subscriber_id: u64,
+    next_subscriber_id: u32,
     next_timer_generation: u64,
     reader_running: bool,
     burst_in_progress: bool,
@@ -2423,7 +2465,7 @@ fn on_update_burst_start() {
     deliver_update_messages(deliveries);
 }
 
-fn on_subscriber_aggregation_elapsed(subscriber_id: u64, expected_generation: u64) {
+fn on_subscriber_aggregation_elapsed(subscriber_id: u32, expected_generation: u64) {
     let delivery = UPDATE_INFO_HUB.with(|hub| {
         let mut h = hub.borrow_mut();
         let sub = h.subscribers.iter_mut().find(|s| s.id == subscriber_id)?;
@@ -2630,11 +2672,15 @@ async fn run_update_info_reader() {
 /// Subscribe to compilation lifecycle events.
 /// Emits "start" when computation begins, "end" when idle for aggregation_ms.
 /// The callback receives { updateType: "start" | "end", value?: { duration: number, tasks: number } }
-pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) {
-    let (immediate_deliveries, should_spawn_reader) = UPDATE_INFO_HUB.with(|hub| {
+pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Function) -> u32 {
+    let (subscriber_id, immediate_deliveries, should_spawn_reader) = UPDATE_INFO_HUB.with(|hub| {
         let mut h = hub.borrow_mut();
-        h.next_subscriber_id = h.next_subscriber_id.wrapping_add(1);
-        let id = h.next_subscriber_id;
+        let mut next_id = h.next_subscriber_id.wrapping_add(1);
+        if next_id == 0 {
+            next_id = 1;
+        }
+        h.next_subscriber_id = next_id;
+        let id = next_id;
         let mut deliveries = Vec::new();
         let phase = if h.burst_in_progress {
             deliveries.push((callback.clone(), update_start_payload()));
@@ -2655,7 +2701,7 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
         if spawn {
             h.reader_running = true;
         }
-        (deliveries, spawn)
+        (id, deliveries, spawn)
     });
 
     deliver_update_messages(immediate_deliveries);
@@ -2663,4 +2709,15 @@ pub fn project_update_info_subscribe(aggregation_ms: u32, callback: js_sys::Func
     if should_spawn_reader {
         wasm_bindgen_futures::spawn_local(run_update_info_reader());
     }
+
+    subscriber_id
+}
+
+pub fn project_update_info_unsubscribe(subscriber_id: u32) -> bool {
+    UPDATE_INFO_HUB.with(|hub| {
+        let mut h = hub.borrow_mut();
+        let before = h.subscribers.len();
+        h.subscribers.retain(|s| s.id != subscriber_id);
+        h.subscribers.len() != before
+    })
 }

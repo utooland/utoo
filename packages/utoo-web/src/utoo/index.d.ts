@@ -140,8 +140,8 @@ export class Project {
      * Subscribe to HMR events for a specific identifier.
      * Returns a RootTask that must be held by JS to keep the subscription active.
      */
-    static hmrEvents(identifier: string, callback: Function): Promise<RootTask>;
-    static init(thread_url: string): void;
+    static hmrEvents(identifier: string, callback: Function, expected_version?: string | null): Promise<RootTask>;
+    static init(thread_url: string): Promise<void>;
     /**
      * Install dependencies from `package-lock.json` into immutable `.pack` archives.
      */
@@ -159,8 +159,13 @@ export class Project {
     /**
      * Subscribe to compilation lifecycle events.
      * Emits "start" when computation begins, "end" when idle for aggregation_ms.
+     * Returns a subscriber ID that can be passed to `updateInfoUnsubscribe`.
      */
-    static updateInfoSubscribe(aggregation_ms: number, callback: Function): void;
+    static updateInfoSubscribe(aggregation_ms: number, callback: Function): number;
+    /**
+     * Unsubscribe a previously registered `updateInfoSubscribe` listener by ID.
+     */
+    static updateInfoUnsubscribe(subscriber_id: number): boolean;
     /**
      * Write all entrypoints to disk.
      */
@@ -233,16 +238,6 @@ export function workerCreated(worker_id: number): void;
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
-    readonly ERR_ABORT: () => [number, number];
-    readonly ERR_INVALID_STATE: () => [number, number];
-    readonly ERR_KEY_ALREADY_EXISTS: () => [number, number];
-    readonly ERR_NOT_ALLOWED: () => [number, number];
-    readonly ERR_NOT_FOUND: () => [number, number];
-    readonly ERR_NO_MODIFICATION_ALLOWED: () => [number, number];
-    readonly ERR_QUOTA_EXCEEDED: () => [number, number];
-    readonly ERR_TYPE_MISMATCH: () => [number, number];
-    readonly getWasmMemory: () => any;
-    readonly getWasmModule: () => any;
     readonly __wbg_direntry_free: (a: number, b: number) => void;
     readonly __wbg_fs_free: (a: number, b: number) => void;
     readonly __wbg_get_direntry_name: (a: number) => [number, number];
@@ -275,6 +270,18 @@ export interface InitOutput {
     readonly fs_write: (a: number, b: number, c: any) => any;
     readonly fs_writeString: (a: number, b: number, c: number, d: number) => any;
     readonly fs_writeSync: (a: number, b: number, c: any) => [number, number];
+    readonly ERR_ABORT: () => [number, number];
+    readonly ERR_INVALID_STATE: () => [number, number];
+    readonly ERR_KEY_ALREADY_EXISTS: () => [number, number];
+    readonly ERR_NOT_ALLOWED: () => [number, number];
+    readonly ERR_NOT_FOUND: () => [number, number];
+    readonly ERR_NO_MODIFICATION_ALLOWED: () => [number, number];
+    readonly ERR_QUOTA_EXCEEDED: () => [number, number];
+    readonly ERR_TYPE_MISMATCH: () => [number, number];
+    readonly initLogFilter: (a: number, b: number) => void;
+    readonly init_pack: () => void;
+    readonly getWasmMemory: () => any;
+    readonly getWasmModule: () => any;
     readonly __wbg_buildoptions_free: (a: number, b: number) => void;
     readonly __wbg_get_buildoptions_cleanup: (a: number) => number;
     readonly __wbg_get_buildoptions_ignorePersistentCache: (a: number) => number;
@@ -301,16 +308,15 @@ export interface InitOutput {
     readonly project_dispose: () => any;
     readonly project_entrypointsSubscribe: (a: any, b: any, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => any;
     readonly project_gzip: (a: any) => any;
-    readonly project_hmrEvents: (a: number, b: number, c: any) => any;
-    readonly project_init: (a: number, b: number) => void;
+    readonly project_hmrEvents: (a: number, b: number, c: any, d: number, e: number) => any;
+    readonly project_init: (a: number, b: number) => any;
     readonly project_install: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly project_setCwd: (a: number, b: number) => void;
     readonly project_sigMd5: (a: any) => any;
     readonly project_stopDev: () => any;
-    readonly project_updateInfoSubscribe: (a: number, b: any) => void;
+    readonly project_updateInfoSubscribe: (a: number, b: any) => number;
+    readonly project_updateInfoUnsubscribe: (a: number) => number;
     readonly project_writeAllToDisk: (a: any) => void;
-    readonly initLogFilter: (a: number, b: number) => void;
-    readonly init_pack: () => void;
     readonly __wbg_get_wasmtaskmessage_taskId: (a: number) => number;
     readonly __wbg_get_webworkercreation_options: (a: number) => number;
     readonly __wbg_get_webworkeroptions_cwd: (a: number) => [number, number];
@@ -332,16 +338,16 @@ export interface InitOutput {
     readonly wasmtaskmessage_data: (a: number) => any;
     readonly __wbg_createsyncaccesshandleoptions_free: (a: number, b: number) => void;
     readonly wasm_thread_entry_point: (a: number) => void;
+    readonly wasm_bindgen_c9e716dccfa2689f___closure__destroy___dyn_core_805f44e54a934153___ops__function__Fn__js_sys_9ab4ddcda7f32a34___Array____Output_______: (a: number, b: number) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___closure__destroy___dyn_core_805f44e54a934153___ops__function__FnMut_____Output_______: (a: number, b: number) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___closure__destroy___dyn_core_805f44e54a934153___ops__function__FnMut__wasm_bindgen_c9e716dccfa2689f___JsValue____Output_______: (a: number, b: number) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___closure__destroy___dyn_core_805f44e54a934153___ops__function__FnMut__web_sys_449cb409e1c423e2___features__gen_MessageEvent__MessageEvent____Output_______: (a: number, b: number) => void;
-    readonly wasm_bindgen_c9e716dccfa2689f___closure__destroy___dyn_core_805f44e54a934153___ops__function__Fn__js_sys_9ab4ddcda7f32a34___Array____Output_______: (a: number, b: number) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___closure__destroy___dyn_core_805f44e54a934153___ops__function__FnMut_____Output________1_: (a: number, b: number) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___closure__destroy___dyn_for__a__core_805f44e54a934153___ops__function__FnMut____a_web_sys_449cb409e1c423e2___features__gen_MessageEvent__MessageEvent____Output_______: (a: number, b: number) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___convert__closures_____invoke___js_sys_9ab4ddcda7f32a34___Function__js_sys_9ab4ddcda7f32a34___Function_____: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_c9e716dccfa2689f___convert__closures_____invoke___js_sys_9ab4ddcda7f32a34___Array_____: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___convert__closures_____invoke___wasm_bindgen_c9e716dccfa2689f___JsValue_____: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___convert__closures_____invoke___web_sys_449cb409e1c423e2___features__gen_MessageEvent__MessageEvent_____: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_c9e716dccfa2689f___convert__closures_____invoke___js_sys_9ab4ddcda7f32a34___Array_____: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___convert__closures________invoke___web_sys_449cb409e1c423e2___features__gen_MessageEvent__MessageEvent_____: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___convert__closures_____invoke______: (a: number, b: number) => void;
     readonly wasm_bindgen_c9e716dccfa2689f___convert__closures_____invoke_______1_: (a: number, b: number) => void;

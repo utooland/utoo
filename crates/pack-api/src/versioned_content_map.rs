@@ -5,8 +5,8 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    NonLocalValue, OperationValue, OperationVc, OrderedAutoSet, ResolvedVc, State, TraitRef,
-    TryFlatJoinIterExt, TryJoinIterExt, ValueDefault, Vc, debug::ValueDebugFormat,
+    FxIndexSet, GcRoot, NonLocalValue, OperationValue, OperationVc, ResolvedVc, State, TraitRef,
+    TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat, turbo_tasks,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
 use turbopack_browser::ecmascript::EcmascriptDevChunkList;
@@ -42,21 +42,28 @@ pub struct PathToOutputOperation(
     /// We need to use an operation for outputs as it's stored for later usage and we want to
     /// reconnect this operation when it's received from the map again.
     ///
-    /// It may not be 100% correct for the key (`FileSystemPath`) to be in a `ResolvedVc` here, but
-    /// it's impractical to make it an `OperationVc`/`OperationValue`, and it's unlikely to
+    /// It may not be 100% correct for the key (`FileSystemPath`) to contain a `ResolvedVc` here,
+    /// but it's impractical to make it an `OperationVc`/`OperationValue`, and it's unlikely to
     /// change/break?
     FxHashMap<FileSystemPath, ExpandedOutputAssetsOperationSet>,
 );
 
+/// The operations that produce the assets at one path, pinned against GC while retained in `State`.
 #[derive(Clone, Default, PartialEq, Eq, ValueDebugFormat, Debug, NonLocalValue)]
-struct ExpandedOutputAssetsOperationSet(OrderedAutoSet<OperationVc<ExpandedOutputAssets>>);
+struct ExpandedOutputAssetsOperationSet(FxIndexSet<GcRoot<ExpandedOutputAssets>>);
 
-// HACK: This is technically incorrect because the map's key is a `ResolvedVc`...
+// HACK: This is technically incorrect because the map's key contains a `ResolvedVc`...
 unsafe impl OperationValue for PathToOutputOperation {}
 
+/// The pinned assets operation and the compute entry derived from it.
+#[derive(Clone, PartialEq, Eq, ValueDebugFormat, Debug, NonLocalValue, OperationValue)]
+struct ComputeEntry {
+    assets_operation: GcRoot<ExpandedOutputAssets>,
+    compute_entry: GcRoot<OptionMapEntry>,
+}
+
 // A precomputed map for quick access to output asset by filepath
-type OutputOperationToComputeEntry =
-    FxHashMap<OperationVc<ExpandedOutputAssets>, OperationVc<OptionMapEntry>>;
+type OutputOperationToComputeEntry = FxHashMap<OperationVc<ExpandedOutputAssets>, ComputeEntry>;
 
 type ChunkListVersions = FxHashMap<RcStr, Vec<(RcStr, TraitRef<Box<dyn Version>>)>>;
 
@@ -88,7 +95,8 @@ fn remember_version<T>(recent: &mut Vec<(RcStr, T)>, id: RcStr, version: T) {
 }
 
 // Changing CSS grouping on restart can replace paths tracked by the previous
-// HMR session. Rebuild the map and its invalidators from cached asset operations.
+// HMR session. Rebuild the map and its invalidators from cached asset operations,
+// and keep active operations pinned against `turbopackGc` while retained in `State`.
 // Each task reading or writing either State must therefore be session-dependent.
 #[turbo_tasks::value(serialization = "skip", evict = "never", eq = "manual", cell = "new")]
 pub struct VersionedContentMap {
@@ -101,12 +109,6 @@ pub struct VersionedContentMap {
     // invalidate active subscriptions nor require a task context to restore.
     #[turbo_tasks(debug_ignore)]
     chunk_list_history: Mutex<ChunkListHistory>,
-}
-
-impl ValueDefault for VersionedContentMap {
-    fn value_default() -> Vc<Self> {
-        *VersionedContentMap::new()
-    }
 }
 
 impl VersionedContentMap {
@@ -127,17 +129,13 @@ impl VersionedContentMap {
         drop(retired);
     }
 
-    pub fn chunk_list_version(
-        &self,
-        path: &RcStr,
-        id: &RcStr,
-    ) -> Option<TraitRef<Box<dyn Version>>> {
+    pub fn chunk_list_version(&self, path: &str, id: &str) -> Option<TraitRef<Box<dyn Version>>> {
         self.chunk_list_history
             .lock()
             .versions
             .get(path)?
             .iter()
-            .find(|(version_id, _)| version_id == id)
+            .find(|(version_id, _)| version_id.as_str() == id)
             .map(|(_, version)| version.clone())
     }
 }
@@ -166,7 +164,21 @@ impl VersionedContentMap {
             options,
         );
         this.map_op_to_compute_entry.update_conditionally(|map| {
-            map.insert(assets_operation, compute_entry) != Some(compute_entry)
+            if let Some(existing) = map.get(&assets_operation)
+                && *existing.compute_entry == compute_entry
+            {
+                return false;
+            }
+
+            let tt = turbo_tasks();
+            map.insert(
+                assets_operation,
+                ComputeEntry {
+                    assets_operation: GcRoot::pin(tt.clone(), assets_operation),
+                    compute_entry: GcRoot::pin(tt, compute_entry),
+                },
+            );
+            true
         });
         Ok(())
     }
@@ -218,6 +230,7 @@ impl VersionedContentMap {
         self.map_path_to_op.update_conditionally(|map| {
             let mut changed = false;
             let mut stale_assets = Vec::new();
+            let tt = turbo_tasks();
             map.0.retain(|path, owners| {
                 if path_to_asset.contains_key(path) || !owners.0.swap_remove(&assets_operation) {
                     return true;
@@ -232,12 +245,11 @@ impl VersionedContentMap {
                 false
             });
             for path in path_to_asset.keys() {
-                changed |= map
-                    .0
-                    .entry(path.clone())
-                    .or_default()
-                    .0
-                    .insert(assets_operation);
+                let set = &mut map.0.entry(path.clone()).or_default().0;
+                if !set.contains(&assets_operation) {
+                    set.insert(GcRoot::pin(tt.clone(), assets_operation));
+                    changed = true;
+                }
             }
 
             // Serialize version registration and eviction with ownership changes.
@@ -342,7 +354,7 @@ impl VersionedContentMap {
     fn raw_get(&self, path: FileSystemPath) -> Vc<OptionMapEntry> {
         let assets = {
             let map = &self.map_path_to_op.get().0;
-            map.get(&path).and_then(|m| m.0.iter().next().copied())
+            map.get(&path).and_then(|m| m.0.first().map(|pin| **pin))
         };
         let Some(assets) = assets else {
             return Vc::cell(None);
@@ -352,7 +364,7 @@ impl VersionedContentMap {
 
         let compute_entry = {
             let map = self.map_op_to_compute_entry.get();
-            map.get(&assets).copied()
+            map.get(&assets).map(|entry| *entry.compute_entry)
         };
         let Some(compute_entry) = compute_entry else {
             return Vc::cell(None);
