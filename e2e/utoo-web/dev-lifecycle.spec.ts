@@ -470,7 +470,7 @@ test("install refreshes missing and changed packages in cached builds and live d
   expect(errors).toEqual([]);
 });
 
-for (const kind of ["inline", "installed"]) {
+for (const kind of ["inline", "installed", "absolute"]) {
   test(`persistent builds track ${kind} loader changes across fresh workers`, async ({
     page,
   }) => {
@@ -481,7 +481,7 @@ for (const kind of ["inline", "installed"]) {
       await project.dispose();
     });
     const build = (version: string, write = true, inline = kind === "inline") =>
-      page.evaluate(async ({ inline, version, write }) => {
+      page.evaluate(async ({ inline, version, write, absolute }) => {
         // A cache hit alone does not prove that the transformation was reused.
         const source = `module.exports = s => s.replace("ORIGINAL", "LOADER_${version}_" + Date.now())`;
         const project = (window as any).createCompanionProject({
@@ -500,7 +500,17 @@ for (const kind of ["inline", "installed"]) {
             config: {
               entry: [{ import: "./src/main.js", name: "main" }],
               output: { path: "dist", filename: "[name].js", clean: true },
-              module: { rules: { "*.js": { loaders: ["demo-loader"] } } },
+              module: {
+                rules: {
+                  "*.js": {
+                    loaders: [
+                      absolute
+                        ? "/loader-absolute/node_modules/demo-loader/index.js"
+                        : "demo-loader",
+                    ],
+                  },
+                },
+              },
               sourceMaps: false,
             },
           });
@@ -515,7 +525,7 @@ for (const kind of ["inline", "installed"]) {
         } finally {
           await project.dispose();
         }
-      }, { inline, version, write });
+      }, { inline, version, write, absolute: kind === "absolute" });
     const first = await build("A");
     expect(first).toEqual({
       issues: [],
