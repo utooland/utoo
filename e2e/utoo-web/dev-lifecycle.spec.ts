@@ -331,6 +331,70 @@ const bootMinimalProject = async (
   return pageErrors;
 };
 
+for (const cwd of ["/", "/lab"]) {
+  test(`deps discovers local workspace links before install and build at ${cwd}`, async ({
+    page,
+  }) => {
+    const errors = await bootMinimalProject(page, cwd);
+    const result = await page.evaluate(async () => {
+      const project = (window as any).project;
+      const member = { name: "demo-dep", version: "2.0.0", main: "index.js" };
+      await project.mkdir("packages/demo", { recursive: true });
+      await project.writeFile(
+        "packages/demo/package.json",
+        JSON.stringify(member),
+      );
+      await project.writeFile(
+        "packages/demo/index.js",
+        'export default "LOCAL_MEMBER"',
+      );
+      await project.writeFile(
+        "src/main.js",
+        'import dep from "demo-dep"; console.log(dep)',
+      );
+      const links = [];
+      for (const spec of ["2.0.0", "workspace:*"]) {
+        await project.writeFile(
+          "package.json",
+          JSON.stringify({
+            name: "app",
+            private: true,
+            version: "1.0.0",
+            workspaces: ["packages/*"],
+            dependencies: { "demo-dep": spec },
+          }),
+        );
+        const lock = await project.deps({ registry: location.origin });
+        const { packages } = JSON.parse(lock);
+        links.push(packages["node_modules/demo-dep"]);
+        await project.install(lock);
+      }
+      const { issues } = await project.build({
+        config: {
+          entry: [{ import: "./src/main.js", name: "main" }],
+          output: { path: "dist", filename: "[name].js" },
+          sourceMaps: false,
+        },
+      });
+      const files = await project.readdir("dist");
+      const js = await Promise.all(
+        files
+          .filter(({ name }: { name: string }) => name.endsWith(".js"))
+          .map(({ name }: { name: string }) =>
+            project.readFile(`dist/${name}`, "utf8"),
+          ),
+      );
+      await project.dispose();
+      return { links, issues, output: js.join("") };
+    });
+    const link = { link: true, resolved: "packages/demo" };
+    expect(result.links).toMatchObject([link, link]);
+    expect(result.issues).toEqual([]);
+    expect(result.output).toContain("LOCAL_MEMBER");
+    expect(errors).toEqual([]);
+  });
+}
+
 test("rebuild repairs missing and modified assets without removing user files", async ({
   page,
 }) => {
