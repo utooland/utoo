@@ -182,6 +182,114 @@ test.afterAll(async () => {
   }
 });
 
+test("unchanged dev reloads skip the persistent snapshot and edits still commit", async ({
+  page,
+}) => {
+  const messages: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.text().includes("[persistent-cache]")) messages.push(msg.text());
+  });
+  const errors = await bootMinimalProject(page, "/dev-cache-reload");
+  await page.evaluate(async () => {
+    const { project } = window as any;
+    await project.writeFile(
+      "src/index.ts",
+      'import { message } from "./dep"; console.log(message);',
+    );
+  });
+
+  async function run(edit?: string) {
+    messages.length = 0;
+    const manifest = await page.evaluate(async (edit) => {
+      const { project } = window as any;
+      if (edit) {
+        await project.writeFile("src/dep.ts", `export const message = "${edit}";`);
+      }
+      let resolve!: (issues: unknown[]) => void;
+      const ready = new Promise<unknown[]>((done) => {
+        resolve = done;
+      });
+      const session = await project.dev({
+        persistentCaching: true,
+        config: {
+          entry: [{ import: "./src/index.ts" }],
+          output: { path: "dist", filename: "[name].js" },
+        },
+        onUpdate: ({ issues }: { issues: unknown[] }) => resolve(issues),
+      });
+      const issues = await ready;
+      await session.close();
+      if (issues.length) throw new Error(JSON.stringify(issues));
+      const root = ".turbopack/.cache/turbopack";
+      const [version] = await project.readdir(root);
+      return project.readFile(`${root}/${version.name}/manifest.json`, "utf8");
+    }, edit);
+    await expect
+      .poll(() => messages.some((m) => m.includes("saved:")))
+      .toBe(true);
+    return { manifest, logs: messages.join("\n") };
+  }
+
+  async function reload(edit?: string) {
+    await page.reload();
+    await page.waitForFunction(() => Boolean((window as any).project));
+    return run(edit);
+  }
+
+  const cold = await run("before");
+  const warm = await reload();
+  const again = await reload();
+  // The replacement has the same byte length and must still be persisted.
+  const edited = await reload("edited");
+  const after = await reload();
+  expect(cold.logs).toContain("skipped_write=false");
+  for (const result of [warm, again, after]) {
+    expect(result.logs).toContain("hit=true");
+    expect(result.logs).toContain("had_new_data=false, skipped_write=true");
+  }
+  expect(warm.manifest).toBe(cold.manifest);
+  expect(again.manifest).toBe(cold.manifest);
+  expect(edited.logs).toContain("skipped_write=false");
+  expect(edited.manifest).not.toBe(cold.manifest);
+  expect(after.manifest).toBe(edited.manifest);
+  const output = await page.evaluate(async () => {
+    const { project } = window as any;
+    const chunks: string[] = [];
+    for (const { name } of await project.readdir("dist")) {
+      if (name.endsWith(".js")) {
+        chunks.push(await project.readFile(`dist/${name}`, "utf8"));
+      }
+    }
+    return chunks.join("\n");
+  });
+  expect(output).toContain('"edited"');
+
+  // A larger dependency set can change the iteration order of hydrated
+  // follower maps. Its first unchanged reload must keep the original slot.
+  await page.evaluate(async () => {
+    const { project } = window as any;
+    const parts = Array.from({ length: 64 }, (_, i) => `part${i}`);
+    await Promise.all(
+      parts.map((name) =>
+        project.writeFile(`src/${name}.ts`, `export const ${name} = "${name}";`),
+      ),
+    );
+    await project.writeFile(
+      "src/index.ts",
+      [
+        ...parts.map((name) => `import { ${name} } from "./${name}";`),
+        `console.log(${parts.join(", ")});`,
+      ].join("\n"),
+    );
+  });
+  const expanded = await reload();
+  const restored = await reload();
+  expect(expanded.logs).toContain("skipped_write=false");
+  expect(restored.logs).toContain("had_new_data=false, skipped_write=true");
+  expect(restored.manifest).toBe(expanded.manifest);
+  expect(errors).toEqual([]);
+});
+
 test("recursive readdir preserves parent paths and dirent types", async ({
   page,
 }) => {
