@@ -185,11 +185,28 @@ test.afterAll(async () => {
 test("unchanged dev reloads skip the persistent snapshot and edits still commit", async ({
   page,
 }) => {
+  await checkDevCacheReload(page);
+});
+
+test("unchanged dev reloads also skip snapshots with two logical CPUs", async ({
+  page,
+}) => {
+  // Low concurrency can change the aggregation tree layout on the first
+  // restored build without changing the underlying task graph.
+  await checkDevCacheReload(
+    page,
+    'Object.defineProperty(navigator, "hardwareConcurrency", { value: 2 });',
+  );
+});
+
+async function checkDevCacheReload(page: Page, workerHook = "") {
   const messages: string[] = [];
   page.on("console", (msg) => {
     if (msg.text().includes("[persistent-cache]")) messages.push(msg.text());
   });
-  const errors = await bootMinimalProject(page, "/dev-cache-reload");
+  const errors = await bootMinimalProject(page, "/dev-cache-reload", {
+    workerHook,
+  });
   await page.evaluate(async () => {
     const { project } = window as any;
     await project.writeFile(
@@ -288,7 +305,7 @@ test("unchanged dev reloads skip the persistent snapshot and edits still commit"
   expect(restored.logs).toContain("had_new_data=false, skipped_write=true");
   expect(restored.manifest).toBe(expanded.manifest);
   expect(errors).toEqual([]);
-});
+}
 
 test("recursive readdir preserves parent paths and dirent types", async ({
   page,
