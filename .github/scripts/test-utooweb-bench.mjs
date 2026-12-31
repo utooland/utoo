@@ -138,7 +138,11 @@ test("the release candidate records the head and the actual merge being tested",
   const cwd = sandbox(t);
   const result = execute(
     cwd,
-    `npm() {
+    `git() {
+      [[ "$1" == rev-parse && "$2" == "HEAD^1" ]] || return 9
+      echo "$MERGE_BASE"
+    }
+    npm() {
       local name="mock-$(basename "$4").tgz"
       echo tarball > "candidate-artifact/$name"
       echo "$name"
@@ -146,7 +150,7 @@ test("the release candidate records the head and the actual merge being tested",
     {
       PR_NUMBER: "17",
       HEAD_SHA: head,
-      BASE_SHA: base,
+      MERGE_BASE: base,
       GITHUB_SHA: build,
       WASM_PROFILE: "release",
       FULL_BENCH: "true",

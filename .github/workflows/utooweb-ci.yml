@@ -117,6 +117,9 @@ jobs:
       WASM_PROFILE: ${{ needs.web_changes.outputs.affected == 'false' && 'release-local' || 'release' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Record the base actually merged by GitHub, even if the PR's base ref has moved.
+          fetch-depth: 2
       - name: Init git submodules
         run: git submodule update --init --recursive --depth 1
       - name: Setup node
@@ -124,8 +127,8 @@ jobs:
         with:
           node-version: 22.14.0
           package-manager-cache: false
-      - name: Check Web benchmark workflow
-        run: node --test .github/scripts/test-utooweb-bench.mjs
+      - name: Check Web benchmark workflow and WASM imports
+        run: node --test .github/scripts/test-utooweb-bench.mjs packages/utoo-web/cli/patch-wasm-imports.test.js
       - name: Install Rust
         uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
@@ -171,7 +174,6 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           FULL_BENCH: ${{ contains(github.event.pull_request.labels.*.name, 'bench:web-full') }}
         run: |
           set -euo pipefail
@@ -181,10 +183,11 @@ jobs:
           SHARED_TGZ=$(npm pack --ignore-scripts --workspace @utoo/pack-shared --pack-destination candidate-artifact | tail -n 1)
           mv "candidate-artifact/${WEB_TGZ}" candidate-artifact/utoo-web.tgz
           mv "candidate-artifact/${SHARED_TGZ}" candidate-artifact/pack-shared.tgz
-          jq -n '{
+          BASE_SHA=$(git rev-parse HEAD^1)
+          jq -n --arg base "$BASE_SHA" '{
             pr_number: (env.PR_NUMBER | tonumber),
             head_sha: env.HEAD_SHA,
-            base_sha: env.BASE_SHA,
+            base_sha: $base,
             build_sha: env.GITHUB_SHA,
             build_profile: env.WASM_PROFILE,
             is_full_bench: (env.FULL_BENCH == "true")
