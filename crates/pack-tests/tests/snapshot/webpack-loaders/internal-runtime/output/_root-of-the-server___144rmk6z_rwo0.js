@@ -9,12 +9,26 @@ var __TURBOPACK__imported__module__$5b40$utoo$2f$pack$2d$runtime$5d2f$hmr$2f$cli
 
 
 __turbopack_context__.s([
+    "MAX_BATCH_JSON_BYTES",
+    ()=>MAX_BATCH_JSON_BYTES,
+    "MAX_ENTRY_JSON_BYTES",
+    ()=>MAX_ENTRY_JSON_BYTES,
+    "MAX_STACK_JSON_BYTES",
+    ()=>MAX_STACK_JSON_BYTES,
+    "boundBrowserLogEntry",
+    ()=>boundBrowserLogEntry,
     "initializeBrowserLogForwarding",
     ()=>initializeBrowserLogForwarding,
     "serializeValue",
     ()=>serializeValue,
     "shouldForward",
-    ()=>shouldForward
+    ()=>shouldForward,
+    "splitBrowserLogBatches",
+    ()=>splitBrowserLogBatches,
+    "truncateStringToJsonUtf8Bytes",
+    ()=>truncateStringToJsonUtf8Bytes,
+    "utf8ByteLength",
+    ()=>utf8ByteLength
 ]);
 const CONSOLE_METHODS = [
     "assert",
@@ -35,7 +49,140 @@ const MAX_DEPTH = 5;
 const MAX_ITEMS = 100;
 const MAX_STRING_LENGTH = 10_000;
 const MAX_QUEUED_ENTRIES = 1_000;
+const MAX_STACK_JSON_BYTES = 64_000;
+const MAX_ENTRY_JSON_BYTES = 256_000;
+const MAX_BATCH_JSON_BYTES = 512_000;
+const BATCH_WRAPPER_JSON_BYTES = utf8ByteLength(JSON.stringify({
+    event: "browser-logs",
+    entries: []
+}));
 let initialized = false;
+function utf8ByteLength(str) {
+    let bytes = 0;
+    for(let i = 0; i < str.length; i++){
+        const code = str.charCodeAt(i);
+        if (code < 0x80) {
+            bytes += 1;
+        } else if (code < 0x800) {
+            bytes += 2;
+        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length && str.charCodeAt(i + 1) >= 0xdc00 && str.charCodeAt(i + 1) <= 0xdfff) {
+            bytes += 4;
+            i += 1;
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
+function sliceAtCodePointBoundary(value, maxUnits) {
+    if (maxUnits <= 0) return "";
+    if (value.length <= maxUnits) return value;
+    let end = maxUnits;
+    const prev = value.charCodeAt(end - 1);
+    const next = value.charCodeAt(end);
+    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+        end -= 1;
+    }
+    return value.slice(0, end);
+}
+function truncateStringToJsonUtf8Bytes(value, maxJsonBytes) {
+    if (utf8ByteLength(JSON.stringify(value)) <= maxJsonBytes) {
+        return value;
+    }
+    if (maxJsonBytes < 5) {
+        return "";
+    }
+    let lo = 0;
+    let hi = value.length;
+    let best = "…";
+    while(lo <= hi){
+        const mid = lo + hi >> 1;
+        const candidate = `${sliceAtCodePointBoundary(value, mid)}…`;
+        if (utf8ByteLength(JSON.stringify(candidate)) <= maxJsonBytes) {
+            best = candidate;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return best;
+}
+function boundBrowserLogEntry(entry, maxEntryJsonBytes = MAX_ENTRY_JSON_BYTES) {
+    const args = entry.args.slice(0, MAX_ITEMS).map((arg)=>truncate(arg));
+    const stack = entry.stack !== undefined ? truncateStringToJsonUtf8Bytes(entry.stack, Math.min(MAX_STACK_JSON_BYTES, Math.floor(maxEntryJsonBytes / 4))) : undefined;
+    const bounded = stack !== undefined ? {
+        method: entry.method,
+        kind: entry.kind,
+        args,
+        stack
+    } : {
+        method: entry.method,
+        kind: entry.kind,
+        args
+    };
+    if (utf8ByteLength(JSON.stringify(bounded)) <= maxEntryJsonBytes) {
+        return bounded;
+    }
+    const emptyArgsOverhead = utf8ByteLength(JSON.stringify(stack !== undefined ? {
+        method: entry.method,
+        kind: entry.kind,
+        args: [],
+        stack
+    } : {
+        method: entry.method,
+        kind: entry.kind,
+        args: []
+    }));
+    let remainingArgsBudget = Math.max(0, maxEntryJsonBytes - emptyArgsOverhead);
+    const cappedArgs = [];
+    for(let i = 0; i < args.length; i++){
+        const commaBytes = i > 0 ? 1 : 0;
+        const reserveForRest = (args.length - 1 - i) * 6;
+        const argBudget = Math.max(5, remainingArgsBudget - commaBytes - reserveForRest);
+        const nextArg = truncateStringToJsonUtf8Bytes(args[i], argBudget);
+        const used = commaBytes + utf8ByteLength(JSON.stringify(nextArg));
+        remainingArgsBudget = Math.max(0, remainingArgsBudget - used);
+        cappedArgs.push(nextArg);
+    }
+    return stack !== undefined ? {
+        method: entry.method,
+        kind: entry.kind,
+        args: cappedArgs,
+        stack
+    } : {
+        method: entry.method,
+        kind: entry.kind,
+        args: cappedArgs
+    };
+}
+function splitBrowserLogBatches(entries, maxBatchJsonBytes = MAX_BATCH_JSON_BYTES, maxBatchItems = MAX_QUEUED_ENTRIES) {
+    if (entries.length === 0) {
+        return [];
+    }
+    const effectiveEntryLimit = Math.min(MAX_ENTRY_JSON_BYTES, Math.max(1_024, maxBatchJsonBytes - BATCH_WRAPPER_JSON_BYTES));
+    const batches = [];
+    let currentBatch = [];
+    let currentBatchBytes = BATCH_WRAPPER_JSON_BYTES;
+    for (const rawEntry of entries){
+        const entry = boundBrowserLogEntry(rawEntry, effectiveEntryLimit);
+        const entryBytes = utf8ByteLength(JSON.stringify(entry));
+        const delimiterBytes = currentBatch.length > 0 ? 1 : 0;
+        if (currentBatch.length > 0 && (currentBatch.length >= maxBatchItems || currentBatchBytes + delimiterBytes + entryBytes > maxBatchJsonBytes)) {
+            batches.push(currentBatch);
+            currentBatch = [
+                entry
+            ];
+            currentBatchBytes = BATCH_WRAPPER_JSON_BYTES + entryBytes;
+        } else {
+            currentBatch.push(entry);
+            currentBatchBytes += delimiterBytes + entryBytes;
+        }
+    }
+    if (currentBatch.length > 0) {
+        batches.push(currentBatch);
+    }
+    return batches;
+}
 function initializeBrowserLogForwarding(options) {
     if (initialized || ("TURBOPACK compile-time value", "object") === "undefined") return;
     initialized = true;
@@ -47,14 +194,24 @@ function initializeBrowserLogForwarding(options) {
     const flush = ()=>{
         flushScheduled = false;
         if (!connected || level === false || entries.length === 0) return;
-        const forwarded = entries.filter((entry)=>shouldForward(level, entry.method));
-        entries.length = 0;
+        const snapshot = entries.splice(0, entries.length);
+        const forwarded = snapshot.filter((entry)=>shouldForward(level, entry.method));
         if (forwarded.length === 0) return;
-        if (!options.sendMessage({
-            event: "browser-logs",
-            entries: forwarded
-        })) {
-            entries.push(...forwarded);
+        const batches = splitBrowserLogBatches(forwarded);
+        for(let i = 0; i < batches.length; i++){
+            if (!options.sendMessage({
+                event: "browser-logs",
+                entries: batches[i]
+            })) {
+                const unsent = batches.slice(i).flat();
+                const merged = [
+                    ...unsent,
+                    ...entries
+                ];
+                entries.length = 0;
+                entries.push(...merged.slice(-MAX_QUEUED_ENTRIES));
+                break;
+            }
         }
     };
     const scheduleFlush = ()=>{
@@ -69,7 +226,7 @@ function initializeBrowserLogForwarding(options) {
     const enqueue = (entry)=>{
         if (!shouldForward(level, entry.method)) return;
         if (entries.length === MAX_QUEUED_ENTRIES) entries.shift();
-        entries.push(entry);
+        entries.push(boundBrowserLogEntry(entry));
         scheduleFlush();
     };
     const startForwarding = ()=>{
@@ -102,7 +259,7 @@ function initializeBrowserLogForwarding(options) {
                 method: "error",
                 kind: "uncaught-error",
                 args: [
-                    error ? `Uncaught ${error.name}: ${error.message}` : `Uncaught Error: ${event.message}`
+                    truncate(error ? `Uncaught ${error.name}: ${error.message}` : `Uncaught Error: ${event.message}`)
                 ],
                 stack: error?.stack
             });
@@ -113,7 +270,7 @@ function initializeBrowserLogForwarding(options) {
                 method: "error",
                 kind: "unhandled-rejection",
                 args: [
-                    reason instanceof Error ? `Unhandled Promise rejection: ${reason.name}: ${reason.message}` : `Unhandled Promise rejection: ${serializeValue(reason)}`
+                    truncate(reason instanceof Error ? `Unhandled Promise rejection: ${reason.name}: ${reason.message}` : `Unhandled Promise rejection: ${serializeValue(reason)}`)
                 ],
                 stack: reason instanceof Error ? reason.stack : undefined
             });
@@ -163,7 +320,7 @@ function serialize(value, depth, ancestors) {
     if (typeof value === "bigint") return `${value}n`;
     if (typeof value === "symbol") return String(value);
     if (typeof value === "function") return `[Function ${value.name || "anonymous"}]`;
-    if (value instanceof Error) return `${value.name}: ${value.message}`;
+    if (value instanceof Error) return truncate(`${value.name}: ${value.message}`);
     if (value instanceof Date) return value.toISOString();
     if (value instanceof RegExp) return String(value);
     if (typeof value !== "object") return String(value);
@@ -192,7 +349,7 @@ function serialize(value, depth, ancestors) {
     }
 }
 function truncate(value) {
-    return value.length > MAX_STRING_LENGTH ? `${value.slice(0, MAX_STRING_LENGTH)}…` : value;
+    return value.length > MAX_STRING_LENGTH ? `${sliceAtCodePointBoundary(value, MAX_STRING_LENGTH)}…` : value;
 }
 function captureStack(framesToSkip) {
     const stack = new Error().stack;
