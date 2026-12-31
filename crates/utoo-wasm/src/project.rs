@@ -147,6 +147,10 @@ impl Project {
     /// Returns a RootTask that must be held by JS to keep the subscription active.
     #[cfg(feature = "utoopack")]
     #[wasm_bindgen(js_name = entrypointsSubscribe)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing positional JS arguments when appending the save callback"
+    )]
     pub async fn entrypoints_subscribe(
         config: JsValue,
         callback: js_sys::Function,
@@ -155,6 +159,7 @@ impl Project {
         ignore_persistent_cache: Option<bool>,
         persistent_cache_max_raw_bytes: Option<f64>,
         persistent_cache_max_compressed_bytes: Option<f64>,
+        on_persistent_cache_save: Option<js_sys::Function>,
     ) -> Result<RootTask, JsError> {
         let config_str = if config.is_undefined() || config.is_null() {
             None
@@ -166,11 +171,14 @@ impl Project {
         pack::project_entrypoints_subscribe(
             config_str,
             watch_ignored,
-            persistent_caching,
-            ignore_persistent_cache,
-            persistent_cache_max_raw_bytes,
-            persistent_cache_max_compressed_bytes,
+            pack::PersistentCacheOverrides {
+                persistent_caching,
+                ignore_persistent_cache: ignore_persistent_cache.unwrap_or(false),
+                max_raw_bytes: persistent_cache_max_raw_bytes,
+                max_compressed_bytes: persistent_cache_max_compressed_bytes,
+            },
             callback,
+            on_persistent_cache_save,
         )
         .await
     }

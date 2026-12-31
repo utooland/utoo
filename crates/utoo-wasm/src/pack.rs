@@ -1154,11 +1154,11 @@ fn extract_optional_f64_field(obj: &mut serde_json::Map<String, Value>, key: &st
 }
 
 #[derive(Clone, Copy, Default)]
-struct PersistentCacheOverrides {
-    persistent_caching: Option<bool>,
-    ignore_persistent_cache: bool,
-    max_raw_bytes: Option<f64>,
-    max_compressed_bytes: Option<f64>,
+pub(crate) struct PersistentCacheOverrides {
+    pub(crate) persistent_caching: Option<bool>,
+    pub(crate) ignore_persistent_cache: bool,
+    pub(crate) max_raw_bytes: Option<f64>,
+    pub(crate) max_compressed_bytes: Option<f64>,
 }
 
 async fn load_effective_config(
@@ -1382,6 +1382,7 @@ async fn create_pack_project(
     watch_enable: bool,
     start_watcher: bool,
     dependency_tracking: bool,
+    on_persistent_cache_save: Option<js_sys::Function>,
 ) -> Result<Arc<PackProject>> {
     let options = build_project_options(effective, dev, watch_enable);
     let container_name: RcStr = if effective.persistent_caching {
@@ -1556,6 +1557,7 @@ async fn create_pack_project(
                 pack_context.turbo_tasks.clone(),
                 pack_context.cache_epoch,
                 pack_context.cache_limits,
+                on_persistent_cache_save,
             ));
         }
     }
@@ -1813,7 +1815,8 @@ async fn init_and_store_build_project(
     project_root: String,
     effective: &EffectivePackConfig,
 ) -> Result<Arc<PackProject>> {
-    let created = create_pack_project(project_root, effective, false, true, true, true).await?;
+    let created =
+        create_pack_project(project_root, effective, false, true, true, true, None).await?;
 
     let evicted = {
         // Always acquire IN_FLIGHT_OUTPUTS -> GLOBAL_DEV_PROJECT -> GLOBAL_BUILD_PROJECTS.
@@ -1913,6 +1916,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
             true,
             false,
             false,
+            None,
         )
         .await
         .map_err(|e| to_pack_js_error(&e))?;
@@ -2008,7 +2012,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
                 Ok(stats) => save_stats = Some(stats),
                 Err(err) => {
                     tracing::warn!("[persistent-cache] failed to save snapshot: {err:?}");
-                    save_stats = Some(PersistentCacheSaveStats::status_only("failed"));
+                    save_stats = Some(PersistentCacheSaveStats::failed(err.to_string()));
                 }
             }
         }
@@ -2038,31 +2042,18 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
 pub async fn project_entrypoints_subscribe(
     config: Option<String>,
     watch_ignored: Option<Vec<String>>,
-    persistent_caching: Option<bool>,
-    ignore_persistent_cache: Option<bool>,
-    persistent_cache_max_raw_bytes: Option<f64>,
-    persistent_cache_max_compressed_bytes: Option<f64>,
+    cache: PersistentCacheOverrides,
     callback: js_sys::Function,
+    on_persistent_cache_save: Option<js_sys::Function>,
 ) -> Result<RootTask, wasm_bindgen::JsError> {
     use wasm_bindgen::JsError;
 
     let project_root = resolve_project_root()
         .await
         .map_err(|e| to_pack_js_error(&e))?;
-    let effective = load_effective_config(
-        &project_root,
-        config,
-        true,
-        watch_ignored,
-        PersistentCacheOverrides {
-            persistent_caching,
-            ignore_persistent_cache: ignore_persistent_cache.unwrap_or(false),
-            max_raw_bytes: persistent_cache_max_raw_bytes,
-            max_compressed_bytes: persistent_cache_max_compressed_bytes,
-        },
-    )
-    .await
-    .map_err(|e| to_pack_js_error(&e))?;
+    let effective = load_effective_config(&project_root, config, true, watch_ignored, cache)
+        .await
+        .map_err(|e| to_pack_js_error(&e))?;
 
     if effective.output_clean {
         validate_clean_output_dir(Path::new(&project_root), &effective.output_path)
@@ -2095,7 +2086,16 @@ pub async fn project_entrypoints_subscribe(
         if effective.output_clean {
             clean_output_dir(Path::new(&project_root), &effective.output_path).await?;
         }
-        create_pack_project(project_root, &effective, true, true, true, true).await
+        create_pack_project(
+            project_root,
+            &effective,
+            true,
+            true,
+            true,
+            true,
+            on_persistent_cache_save,
+        )
+        .await
     }
     .await;
 
@@ -2190,22 +2190,17 @@ pub async fn project_entrypoints_subscribe(
     let open_cache_stats = pack_project.open_cache_stats.clone();
     wasm_bindgen_futures::spawn_local(async move {
         while let Some((json_str, has_fatal_issue, compile_ms)) = rx.recv().await {
-            // Mark dirty synchronously BEFORE invoking JS `onUpdate` so an immediate
-            // `session.close()` inside or right after `onUpdate` still flushes this snapshot.
-            if !has_fatal_issue {
-                if let Some(ref handle) = dev_persist {
-                    handle.mark_dirty();
-                }
-            }
+            // Schedule before onUpdate so closing the session from JS still flushes this edit.
+            let save_stats = dev_persist
+                .as_ref()
+                .filter(|_| !has_fatal_issue)
+                .map(|handle| handle.schedule_save());
             // Deliver updates to JS immediately; persistent cache writes run on a debounced
             // background handle and are flushed on `stopDev()`/`dispose()`.
             if let Ok(js_value) = js_sys::JSON::parse(&json_str) {
                 if let Some(ref open_stats) = open_cache_stats {
-                    let save_stats = if has_fatal_issue || dev_persist.is_none() {
-                        PersistentCacheSaveStats::status_only("skipped")
-                    } else {
-                        PersistentCacheSaveStats::status_only("pending-async")
-                    };
+                    let save_stats = save_stats
+                        .unwrap_or_else(|| PersistentCacheSaveStats::status_only("skipped"));
                     let stats = PersistentCacheStats::from_parts(
                         open_stats,
                         Some(compile_ms),

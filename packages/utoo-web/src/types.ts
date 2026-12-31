@@ -137,11 +137,43 @@ export type PersistentCacheSaveStatus =
   | "pending-async"
   | "failed";
 
+export interface PersistentCacheSaveEvent {
+  saveStatus: Exclude<PersistentCacheSaveStatus, "pending-async">;
+  /** Target slot written by this save operation. */
+  slot?: string;
+  /** Generation written by this save operation. */
+  generation?: number;
+  snapshotMs?: number;
+  compressMs?: number;
+  writeMs?: number;
+  savedRawBytes?: number;
+  savedCompressedBytes?: number;
+  /** Populated on `budget-exceeded` */
+  attemptedRawBytes?: number;
+  /**
+   * Lower-bound cumulative compressed bytes at the moment streaming 4 MiB
+   * chunked LZ4 compression aborted after exceeding `maxCompressedBytes`.
+   */
+  attemptedCompressedBytes?: number;
+  /**
+   * Limit enforced when the budget circuit tripped. When reusing an already-open
+   * circuit from a shared store, reflects the triggering attempt and limit.
+   */
+  budgetLimitBytes?: number;
+  /**
+   * Short diagnostic reason for `budget-exceeded` / `invalidated` / `failed`.
+   * When reusing an already-open budget circuit, reflects the triggering attempt.
+   */
+  saveReason?: string;
+}
+
 export interface PersistentCacheStats {
   enabled: boolean;
   hit: boolean;
   state: PersistentCacheState;
+  /** Source slot loaded on startup (remains `undefined` after a cold build write). */
   slot?: string;
+  /** Generation loaded on startup (remains `undefined` after a cold build write). */
   generation?: number;
   readDecodeMs?: number;
   hydrateMs?: number;
@@ -155,6 +187,56 @@ export interface PersistentCacheStats {
   writeMs?: number;
   savedRawBytes?: number;
   savedCompressedBytes?: number;
+  attemptedRawBytes?: number;
+  /**
+   * Lower-bound cumulative compressed bytes at the moment streaming 4 MiB
+   * chunked LZ4 compression aborted after exceeding `maxCompressedBytes`.
+   */
+  attemptedCompressedBytes?: number;
+  /**
+   * Limit enforced when the budget circuit tripped. When reusing an already-open
+   * circuit from a shared store, reflects the triggering attempt and limit.
+   */
+  budgetLimitBytes?: number;
+  /**
+   * Short diagnostic reason for `budget-exceeded` / `invalidated` / `failed`.
+   * When reusing an already-open budget circuit, reflects the triggering attempt.
+   */
+  saveReason?: string;
+}
+
+export interface PersistentCacheOptions {
+  /**
+   * Enable or disable persistent caching for this build/dev session.
+   * Overrides `config.persistentCaching`. Defaults to `false`.
+   */
+  enabled?: boolean;
+  /**
+   * Ignore any existing persistent cache on startup, run a cold rebuild,
+   * and overwrite the persistent cache on success.
+   */
+  ignore?: boolean;
+  /**
+   * Maximum uncompressed persistent cache snapshot size in bytes.
+   * Overrides `config.persistentCacheMaxRawBytes`. Defaults to 128 MiB and is clamped to 384 MiB.
+   */
+  maxRawBytes?: number;
+  /**
+   * Maximum compressed persistent cache blob size in bytes.
+   * Overrides `config.persistentCacheMaxCompressedBytes`. Defaults to 64 MiB and is clamped to 192 MiB.
+   */
+  maxCompressedBytes?: number;
+}
+
+export interface DevPersistentCacheOptions extends PersistentCacheOptions {
+  /**
+   * Invoked each time the background debounced `save_snapshot()` completes in `dev()`
+   * (`written` / `skipped` / `budget-exceeded` / `invalidated` / `io-circuit-open` / `failed`).
+   * Automatically stopped and released on `session.close()` or `project.dispose()`.
+   * The final flush performed during `session.close()` still writes to disk but does
+   * not invoke `onSave`.
+   */
+  onSave?: (event: PersistentCacheSaveEvent) => void;
 }
 
 export interface BuildOutput {
@@ -201,21 +283,29 @@ export interface DevOptions {
   watchOptions?: WatchOptionsConfig;
   signal?: AbortSignal;
   /**
+   * Persistent cache configuration (takes precedence over deprecated top-level fields).
+   */
+  cache?: DevPersistentCacheOptions;
+  /**
+   * @deprecated Use `cache.enabled` instead.
    * Enable or disable persistent caching for this dev session.
    * Overrides `config.persistentCaching`. Defaults to `false`.
    */
   persistentCaching?: boolean;
   /**
+   * @deprecated Use `cache.ignore` instead.
    * Ignore any existing persistent cache on startup, run a cold build,
    * and overwrite the persistent cache on success.
    */
   ignorePersistentCache?: boolean;
   /**
+   * @deprecated Use `cache.maxRawBytes` instead.
    * Maximum uncompressed persistent cache snapshot size in bytes.
    * Overrides `config.persistentCacheMaxRawBytes`. Defaults to 128 MiB and is clamped to 384 MiB.
    */
   persistentCacheMaxRawBytes?: number;
   /**
+   * @deprecated Use `cache.maxCompressedBytes` instead.
    * Maximum compressed persistent cache blob size in bytes.
    * Overrides `config.persistentCacheMaxCompressedBytes`. Defaults to 64 MiB and is clamped to 192 MiB.
    */
@@ -231,21 +321,29 @@ export interface BuildCallOptions {
   cleanup?: boolean;
   watchOptions?: WatchOptionsConfig;
   /**
+   * Persistent cache configuration (takes precedence over deprecated top-level fields).
+   */
+  cache?: PersistentCacheOptions;
+  /**
+   * @deprecated Use `cache.enabled` instead.
    * Enable or disable persistent caching for this build.
    * Overrides `config.persistentCaching`. Defaults to `false`.
    */
   persistentCaching?: boolean;
   /**
+   * @deprecated Use `cache.ignore` instead.
    * Ignore any existing persistent cache and cached in-memory compiler instances,
    * run a cold build, and overwrite the persistent cache on success.
    */
   ignorePersistentCache?: boolean;
   /**
+   * @deprecated Use `cache.maxRawBytes` instead.
    * Maximum uncompressed persistent cache snapshot size in bytes.
    * Overrides `config.persistentCacheMaxRawBytes`. Defaults to 128 MiB and is clamped to 384 MiB.
    */
   persistentCacheMaxRawBytes?: number;
   /**
+   * @deprecated Use `cache.maxCompressedBytes` instead.
    * Maximum compressed persistent cache blob size in bytes.
    * Overrides `config.persistentCacheMaxCompressedBytes`. Defaults to 64 MiB and is clamped to 192 MiB.
    */
@@ -313,6 +411,7 @@ export type RemoteDevArgs = [
   ignorePersistentCache?: boolean,
   persistentCacheMaxRawBytes?: number,
   persistentCacheMaxCompressedBytes?: number,
+  onPersistentCacheSave?: (event: PersistentCacheSaveEvent) => void,
 ];
 
 export type RemoteProjectEndpoint = Omit<

@@ -1,7 +1,7 @@
 import * as comlink from "comlink";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ForkedProject } from "../src/project/ForkedProject";
-import type { BuildOutput } from "../src/types";
+import type { BuildOutput, RemoteDevArgs } from "../src/types";
 
 const portsToClose: MessagePort[] = [];
 
@@ -36,7 +36,7 @@ describe("ForkedProject.readdir", () => {
 });
 
 describe("ForkedProject", () => {
-  it("forwards build options including persistent cache flags", async () => {
+  it("forwards build options including nested cache and deprecated flat flags", async () => {
     const buildOutput: BuildOutput = { issues: [] };
     const build = vi.fn(async () => buildOutput);
     const forked = createForkedPair({ build });
@@ -44,10 +44,13 @@ describe("ForkedProject", () => {
     const options = {
       config: { mode: "production" as const } as any,
       cleanup: true,
-      persistentCaching: true,
-      ignorePersistentCache: true,
-      persistentCacheMaxRawBytes: 192 * 1024 * 1024,
-      persistentCacheMaxCompressedBytes: 96 * 1024 * 1024,
+      cache: {
+        enabled: true,
+        ignore: true,
+        maxRawBytes: 192 * 1024 * 1024,
+        maxCompressedBytes: 96 * 1024 * 1024,
+      },
+      persistentCaching: false,
     };
     const result = await forked.build(options);
 
@@ -56,44 +59,50 @@ describe("ForkedProject", () => {
     expect(build).toHaveBeenCalledWith(options);
   });
 
-  it("forwards all 7 positional dev arguments and proxies onUpdate", async () => {
-    let capturedArgs: unknown[] | undefined;
-    let resolveCalled!: () => void;
-    const called = new Promise<void>((resolve) => {
-      resolveCalled = resolve;
-    });
-    const dev = vi.fn(async (...args: unknown[]) => {
-      capturedArgs = args;
-      const onUpdate = args[1] as ((result: BuildOutput) => void) | undefined;
-      await onUpdate?.({ issues: [] });
-      resolveCalled();
+  it("forwards all 8 positional dev arguments and proxies onUpdate and cache.onSave", async () => {
+    const dev = vi.fn(async (...args: RemoteDevArgs) => {
+      await args[1]?.({ issues: [] });
+      await args[7]?.({
+        saveStatus: "budget-exceeded",
+        attemptedRawBytes: 256,
+        budgetLimitBytes: 128,
+        saveReason: "snapshot raw size (256 bytes) exceeds limit (128 bytes)",
+      });
       return { sessionId: 7 };
     });
-    const forked = createForkedPair({ dev });
+    const forked = createForkedPair({ dev, stopDev: async () => {} });
 
     const receivedUpdates: BuildOutput[] = [];
+    const receivedSaves: unknown[] = [];
     const onUpdate = vi.fn((result: BuildOutput) => {
       receivedUpdates.push(result);
+    });
+    const onSave = vi.fn((event: unknown) => {
+      receivedSaves.push(event);
     });
     const config = { mode: "development" as const } as any;
     const watchOptions = { ignored: [".tmp-watch"] };
 
-    forked.dev({
+    const session = await forked.dev({
       config,
       onUpdate,
       watchOptions,
-      persistentCaching: true,
-      ignorePersistentCache: true,
-      persistentCacheMaxRawBytes: 200 * 1024 * 1024,
-      persistentCacheMaxCompressedBytes: 100 * 1024 * 1024,
+      cache: {
+        enabled: true,
+        ignore: true,
+        maxRawBytes: 200 * 1024 * 1024,
+        maxCompressedBytes: 100 * 1024 * 1024,
+        onSave,
+      },
+      // Deprecated flat flags must be overridden by `cache.*`.
+      persistentCaching: false,
+      ignorePersistentCache: false,
+      persistentCacheMaxRawBytes: 1,
+      persistentCacheMaxCompressedBytes: 1,
     });
 
-    await called;
-    await vi.waitFor(() => {
-      expect(onUpdate).toHaveBeenCalledTimes(1);
-    });
-
-    expect(capturedArgs).toHaveLength(7);
+    const capturedArgs = dev.mock.calls[0];
+    expect(capturedArgs).toHaveLength(8);
     expect(capturedArgs?.[0]).toEqual(config);
     expect(typeof capturedArgs?.[1]).toBe("function");
     expect(capturedArgs?.[2]).toEqual(watchOptions);
@@ -101,7 +110,85 @@ describe("ForkedProject", () => {
     expect(capturedArgs?.[4]).toBe(true);
     expect(capturedArgs?.[5]).toBe(200 * 1024 * 1024);
     expect(capturedArgs?.[6]).toBe(100 * 1024 * 1024);
+    expect(typeof capturedArgs?.[7]).toBe("function");
     expect(receivedUpdates).toEqual([{ issues: [] }]);
+    expect(receivedSaves).toEqual([
+      {
+        saveStatus: "budget-exceeded",
+        attemptedRawBytes: 256,
+        budgetLimitBytes: 128,
+        saveReason: "snapshot raw size (256 bytes) exceeds limit (128 bytes)",
+      },
+    ]);
+    await session.close();
+  });
+
+  it("propagates rejected dev callbacks through Comlink and ignores late calls after close", async () => {
+    const dev = vi.fn(async (..._args: RemoteDevArgs) => ({ sessionId: 1 }));
+    const hmrSubscribe = vi.fn(
+      async (_id: string, _callback: (update: unknown) => void) => 1,
+    );
+    const forked = createForkedPair({
+      dev,
+      stopDev: async () => {},
+      hmrSubscribe,
+      hmrUnsubscribe: async () => true,
+    });
+    const session = await forked.dev({
+      async onUpdate() {
+        throw new Error("async update failed");
+      },
+      cache: {
+        enabled: true,
+        async onSave() {
+          throw new Error("async save failed");
+        },
+      },
+    });
+    await session.hmrSubscribe("entry.js", async () => {
+      throw new Error("async HMR failed");
+    });
+
+    const args = dev.mock.calls[0];
+    const update = () => args[1]!({ issues: [] });
+    const save = () => args[7]!({ saveStatus: "written" });
+    const hmr = () => hmrSubscribe.mock.calls[0][1]({ type: "issues" });
+    await Promise.all([
+      expect(update()).rejects.toThrow("async update failed"),
+      expect(save()).rejects.toThrow("async save failed"),
+      expect(hmr()).rejects.toThrow("async HMR failed"),
+    ]);
+
+    await session.close();
+    await expect(update()).resolves.toBeUndefined();
+    await expect(save()).resolves.toBeUndefined();
+    await expect(hmr()).resolves.toBeUndefined();
+  });
+
+  it("strips non-cloneable cache.onSave when sharing DevPersistentCacheOptions with build()", async () => {
+    const buildOutput: BuildOutput = { issues: [] };
+    const build = vi.fn(async () => buildOutput);
+    const forked = createForkedPair({ build });
+
+    const sharedCache = {
+      enabled: true,
+      maxRawBytes: 64 * 1024 * 1024,
+      onSave: vi.fn(),
+    };
+    const result = await forked.build({
+      config: { mode: "production" as const } as any,
+      cache: sharedCache,
+    });
+
+    expect(result).toEqual(buildOutput);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(build).toHaveBeenCalledWith({
+      config: { mode: "production" },
+      cache: {
+        enabled: true,
+        maxRawBytes: 64 * 1024 * 1024,
+      },
+    });
   });
 
   it("always installs an internal onUpdate bridge for BUILT status and forwards explicit persistentCaching: false in dev()", async () => {
@@ -121,7 +208,7 @@ describe("ForkedProject", () => {
     const sessionPromise = forked.dev({ persistentCaching: false });
     await called;
 
-    expect(capturedArgs).toHaveLength(7);
+    expect(capturedArgs).toHaveLength(8);
     expect(capturedArgs?.[0]).toBeUndefined();
     expect(typeof capturedArgs?.[1]).toBe("function");
     expect(capturedArgs?.[2]).toBeUndefined();
@@ -129,6 +216,7 @@ describe("ForkedProject", () => {
     expect(capturedArgs?.[4]).toBeUndefined();
     expect(capturedArgs?.[5]).toBeUndefined();
     expect(capturedArgs?.[6]).toBeUndefined();
+    expect(capturedArgs?.[7]).toBeUndefined();
 
     const session = await sessionPromise;
     let clientPort!: MessagePort;

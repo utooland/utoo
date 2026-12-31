@@ -13,12 +13,17 @@ import {
   DevSession,
   InstallOptions,
   PackFile,
+  PersistentCacheSaveEvent,
   ProjectEndpoint,
   RemoteProjectEndpoint,
   Stats,
   toDirents,
   UpdateMessage,
 } from "../types";
+import {
+  resolveDevPersistentCacheOptions,
+  sanitizeBuildCallOptions,
+} from "./persistentCacheOptions";
 
 function createAbortError(): DOMException {
   return new DOMException("The operation was aborted.", "AbortError");
@@ -53,7 +58,7 @@ export class ForkedProject implements ProjectEndpoint {
   }
 
   public async build(options?: BuildCallOptions): Promise<BuildOutput> {
-    return await this.endpoint.build(options);
+    return await this.endpoint.build(sanitizeBuildCallOptions(options));
   }
 
   #startDevSessionSync(options?: DevOptions): Promise<DevSession> {
@@ -149,9 +154,10 @@ export class ForkedProject implements ProjectEndpoint {
     });
 
     const onUpdate = options?.onUpdate;
+    const cache = resolveDevPersistentCacheOptions(options);
     let proxiedOnUpdate:
       | (((result: BuildOutput) => void) & comlink.ProxyMarked)
-      | undefined = comlink.proxy((result: BuildOutput) => {
+      | undefined = comlink.proxy(async (result: BuildOutput) => {
       if (closed) {
         return;
       }
@@ -179,8 +185,16 @@ export class ForkedProject implements ProjectEndpoint {
         }
       }
       hmrServer.sendBuilt(errors, warnings);
-      onUpdate?.(result);
+      await onUpdate?.(result);
     });
+    const proxiedOnSave = cache.onSave
+      ? comlink.proxy(async (event: PersistentCacheSaveEvent) => {
+          if (closed) {
+            return;
+          }
+          await cache.onSave!(event);
+        })
+      : undefined;
 
     let startPromise: Promise<{ sessionId: number } | undefined> | undefined;
 
@@ -264,10 +278,11 @@ export class ForkedProject implements ProjectEndpoint {
         options?.config,
         proxiedOnUpdate,
         options?.watchOptions,
-        options?.persistentCaching,
-        options?.ignorePersistentCache,
-        options?.persistentCacheMaxRawBytes,
-        options?.persistentCacheMaxCompressedBytes,
+        cache.enabled,
+        cache.ignore,
+        cache.maxRawBytes,
+        cache.maxCompressedBytes,
+        proxiedOnSave,
       ),
     );
 
@@ -299,11 +314,11 @@ export class ForkedProject implements ProjectEndpoint {
             let unsubscribed = false;
             const rawUnsubscribe = await this.hmrSubscribe(
               identifier,
-              (update) => {
+              async (update) => {
                 if (closed || unsubscribed) {
                   return;
                 }
-                callback(update);
+                await callback(update);
               },
               expectedVersion,
             );
