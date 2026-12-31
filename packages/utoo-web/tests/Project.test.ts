@@ -207,8 +207,6 @@ function createProject(serviceWorker?: ServiceWorkerOptions): Project {
 }
 
 let project: Project | undefined;
-let originalStorageDescriptor: PropertyDescriptor | undefined;
-let storageInstalled = false;
 
 function createMockOpfs(initialFiles: Record<string, string>) {
   const files = new Map<string, string>(
@@ -288,14 +286,8 @@ function createMockOpfs(initialFiles: Record<string, string>) {
     }) as unknown as FileSystemDirectoryHandle;
 
   const install = () => {
-    originalStorageDescriptor = Object.getOwnPropertyDescriptor(
-      navigator,
-      "storage",
-    );
-    storageInstalled = true;
-    Object.defineProperty(navigator, "storage", {
-      configurable: true,
-      value: {
+    vi.stubGlobal("navigator", {
+      storage: {
         getDirectory: async () => makeDirHandle("/"),
       },
     });
@@ -331,15 +323,6 @@ beforeEach(() => {
 afterEach(async () => {
   await project?.dispose();
   project = undefined;
-  if (storageInstalled) {
-    if (originalStorageDescriptor) {
-      Object.defineProperty(navigator, "storage", originalStorageDescriptor);
-    } else {
-      Reflect.deleteProperty(navigator, "storage");
-    }
-    originalStorageDescriptor = undefined;
-    storageInstalled = false;
-  }
   vi.unstubAllGlobals();
 });
 
@@ -951,30 +934,33 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
   });
 
   it("delivers dev onUpdate issues and broadcasts BUILT without process global", async () => {
-    const originalDescriptor = Object.getOwnPropertyDescriptor(
-      globalThis,
-      "process",
-    );
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    let workerOnUpdate: ((result: unknown) => void) | undefined;
-
-    MockWorker.devImpl = async (_config, onUpdate) => {
-      workerOnUpdate = onUpdate as (result: unknown) => void;
-      return { sessionId: 1 };
-    };
+    const handler = comlink.transferHandlers.get("proxy")!;
+    const serialize = handler.serialize.bind(handler);
+    // Hide process only for the synchronous part of the host callback.
+    // Vitest needs it while waiting for messages on the Comlink port.
+    const serializeSpy = vi
+      .spyOn(handler, "serialize")
+      .mockImplementationOnce((callback) => {
+        assert(typeof callback === "function");
+        return serialize((...args: unknown[]) => {
+          const descriptor = Object.getOwnPropertyDescriptor(
+            globalThis,
+            "process",
+          )!;
+          try {
+            Reflect.deleteProperty(globalThis, "process");
+            return callback(...args);
+          } finally {
+            Object.defineProperty(globalThis, "process", descriptor);
+          }
+        });
+      });
 
     try {
-      Object.defineProperty(globalThis, "process", {
-        value: undefined,
-        configurable: true,
-        writable: true,
-      });
-
       project = createProject();
-      const onUpdateResults: unknown[] = [];
-      const session = await project.dev({
-        onUpdate: (result) => onUpdateResults.push(result),
-      });
+      const onUpdate = vi.fn(() => typeof process);
+      const session = await project.dev({ onUpdate });
 
       let port!: MessagePort;
       const received: any[] = [];
@@ -1014,10 +1000,14 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
         },
       };
 
-      workerOnUpdate?.({ issues: [syntaxIssue] });
+      const workerOnUpdate = MockWorker.devCalls[0].onUpdate;
+      assert(typeof workerOnUpdate === "function");
+      await workerOnUpdate({ issues: [syntaxIssue] });
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      expect(onUpdate).toHaveBeenCalledWith({ issues: [syntaxIssue] });
+      expect(onUpdate).toHaveReturnedWith("undefined");
 
       await vi.waitFor(() => {
-        expect(onUpdateResults).toHaveLength(1);
         expect(received.some((m) => m.action === "built")).toBe(true);
       });
 
@@ -1026,10 +1016,9 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
       expect(builtMsg.errors[0].message).toContain("const broken = ;");
 
       await session.close();
+      port.close();
     } finally {
-      if (originalDescriptor) {
-        Object.defineProperty(globalThis, "process", originalDescriptor);
-      }
+      serializeSpy.mockRestore();
       errorSpy.mockRestore();
     }
   });
