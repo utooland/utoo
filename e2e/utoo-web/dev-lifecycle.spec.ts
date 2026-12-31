@@ -470,6 +470,134 @@ test("install refreshes missing and changed packages in cached builds and live d
   expect(errors).toEqual([]);
 });
 
+for (const kind of ["inline", "installed"]) {
+  test(`persistent builds track ${kind} loader changes across fresh workers`, async ({
+    page,
+  }) => {
+    const errors = await bootMinimalProject(page, `/loader-${kind}`);
+    await page.evaluate(async () => {
+      const { project } = window as any;
+      await project.writeFile("src/main.js", 'console.log("ORIGINAL")');
+      await project.dispose();
+    });
+    const build = (version: string, write = true, inline = kind === "inline") =>
+      page.evaluate(async ({ inline, version, write }) => {
+        // A cache hit alone does not prove that the transformation was reused.
+        const source = `module.exports = s => s.replace("ORIGINAL", "LOADER_${version}_" + Date.now())`;
+        const project = (window as any).createCompanionProject({
+          loadersImportMap: inline ? { "demo-loader": source } : {},
+        });
+        await project.mount();
+        try {
+          if (!inline && write) {
+            const dir = "node_modules/demo-loader";
+            await project.mkdir(dir, { recursive: true });
+            await project.writeFile(`${dir}/package.json`, '{"main":"index.js"}');
+            await project.writeFile(`${dir}/index.js`, source);
+          }
+          const { issues, persistentCacheStats } = await project.build({
+            persistentCaching: true,
+            config: {
+              entry: [{ import: "./src/main.js", name: "main" }],
+              output: { path: "dist", filename: "[name].js", clean: true },
+              module: { rules: { "*.js": { loaders: ["demo-loader"] } } },
+              sourceMaps: false,
+            },
+          });
+          const tags = [];
+          for (const { name } of await project.readdir("dist")) {
+            if (name.endsWith(".js")) {
+              const js = await project.readFile(`dist/${name}`, "utf8");
+              tags.push(...(js.match(/LOADER_[AB]_\d+/g) ?? []));
+            }
+          }
+          return { issues, hit: persistentCacheStats.hit, tags };
+        } finally {
+          await project.dispose();
+        }
+      }, { inline, version, write });
+    const first = await build("A");
+    expect(first).toEqual({
+      issues: [],
+      hit: false,
+      tags: [expect.stringMatching(/^LOADER_A_/)],
+    });
+    expect(await build("A", false)).toEqual({ ...first, hit: true });
+    const changed = await build("B");
+    expect(changed).toEqual({
+      issues: [],
+      hit: true,
+      tags: [expect.stringMatching(/^LOADER_B_/)],
+    });
+    expect(await build("B", false)).toEqual(changed);
+    if (kind === "installed") {
+      // The installed file is unchanged while the import map overrides it.
+      expect((await build("A", false, true)).tags).toEqual([
+        expect.stringMatching(/^LOADER_A_/),
+      ]);
+      expect((await build("B", false)).tags).toEqual([
+        expect.stringMatching(/^LOADER_B_/),
+      ]);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("install replaces an installed loader in a live worker pool", async ({
+  page,
+}) => {
+  const errors = await bootMinimalProject(page, "/loader-install");
+  const rounds = await page.evaluate(async () => {
+    const { project } = window as any;
+    await project.writeFile("src/main.js", 'console.log("ORIGINAL")');
+    const rounds = [];
+    for (const version of [1, 2]) {
+      const dir = `packages/v${version}`;
+      await project.mkdir(dir, { recursive: true });
+      await project.writeFile(`${dir}/package.json`, '{"main":"index.js"}');
+      await project.writeFile(
+        `${dir}/index.js`,
+        `module.exports = s => s.replace("ORIGINAL", "LOADER_${version}")`,
+      );
+      await project.install(
+        JSON.stringify({
+          name: "app",
+          version: "1.0.0",
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            [dir]: { version: `${version}.0.0` },
+            "node_modules/demo-loader": { link: true, resolved: dir },
+          },
+        }),
+      );
+      const { issues } = await project.build({
+        config: {
+          entry: [{ import: "./src/main.js", name: "main" }],
+          output: { path: "dist", filename: "[name].js", clean: true },
+          module: { rules: { "*.js": { loaders: ["demo-loader"] } } },
+          sourceMaps: false,
+        },
+      });
+      const tags = [];
+      for (const { name } of await project.readdir("dist")) {
+        if (name.endsWith(".js")) {
+          const js = await project.readFile(`dist/${name}`, "utf8");
+          tags.push(...(js.match(/LOADER_[12]/g) ?? []));
+        }
+      }
+      rounds.push({ issues, tags });
+    }
+    await project.dispose();
+    return rounds;
+  });
+  expect(rounds).toEqual([
+    { issues: [], tags: ["LOADER_1"] },
+    { issues: [], tags: ["LOADER_2"] },
+  ]);
+  expect(errors).toEqual([]);
+});
+
 test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
   test("disconnects FileSystemObserver on DevSession.close() and emits per-edit aggregated updateInfoSubscribe events across dev() restarts", async ({
     page,

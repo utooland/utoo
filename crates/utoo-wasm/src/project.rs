@@ -59,6 +59,12 @@ impl Project {
         with_project(|p| p.set_cwd(path));
     }
 
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = registerLoaderInput)]
+    pub fn register_loader_input(name: &str, source: &str) {
+        pack::register_loader_input(name, source);
+    }
+
     #[wasm_bindgen(getter)]
     pub fn cwd() -> String {
         with_project(|p| p.cwd().to_string_lossy().to_string())
