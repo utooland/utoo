@@ -394,6 +394,46 @@ describe("InternalEndpoint.dispose and loaderWorkerPool lifecycle", () => {
     }
   });
 
+  it("blocks creation immediately but keeps existing workers alive until Rust finishes disposing", async () => {
+    const endpoint = new InternalEndpoint();
+    endpoint.wasmInit = Promise.resolve({} as never);
+    const worker = { postMessage: vi.fn(), terminate: vi.fn() };
+    const Worker = vi.fn(() => worker);
+    vi.stubGlobal("Worker", Worker);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      disposeSpy.mockImplementationOnce(() => {
+        resolve();
+        return pending;
+      });
+    });
+    try {
+      await loaderWorkerPool.runLoaderWorkerPool("/project", "/worker.js");
+      endpoint.loaderWorkerPoolInitialized = true;
+      const create = registerWorkerSchedulerSpy.mock.lastCall![0];
+      const request = { options: { filename: "loader.js", cwd: "." } };
+      create(request);
+
+      const disposal = endpoint.dispose();
+      expect(() => create(request)).toThrow(/disposed/);
+      await started;
+      expect(() => create(request)).toThrow(/disposed/);
+      expect(Worker).toHaveBeenCalledTimes(1);
+      expect(worker.postMessage).toHaveBeenCalledTimes(1);
+      expect(worker.terminate).not.toHaveBeenCalled();
+
+      finish();
+      await disposal;
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      finish();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("throws synchronously from the worker creator after disposeLoaderWorkerPool()", async () => {
     registerWorkerSchedulerSpy.mockClear();
     await loaderWorkerPool.runLoaderWorkerPool(

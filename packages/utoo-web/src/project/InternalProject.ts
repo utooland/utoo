@@ -23,6 +23,7 @@ import initWasm, {
 import {
   disposeLoaderWorkerPool,
   runLoaderWorkerPool,
+  stopLoaderWorkerCreation,
 } from "../webpackLoaders/loaderWorkerPool";
 import { DevTaskTracker } from "./devTaskTracker";
 import { serializeConfigForWasm } from "./serializeConfig";
@@ -118,13 +119,16 @@ export class InternalEndpoint implements RemoteProjectEndpoint {
   }
 
   async dispose() {
-    this.devTasks.stopSession();
-    for (const cb of this.updateInfoCallbacks.values()) {
-      cb[comlink.releaseProxy]?.();
-    }
-    this.updateInfoCallbacks.clear();
-
+    // A build or dev call awaiting wasmInit must not reopen the pool during teardown.
+    this.options = undefined;
+    stopLoaderWorkerCreation();
     try {
+      this.devTasks.stopSession();
+      for (const cb of this.updateInfoCallbacks.values()) {
+        cb[comlink.releaseProxy]?.();
+      }
+      this.updateInfoCallbacks.clear();
+
       if (this.wasmInit) {
         const wasmReady = await this.wasmInit.then(
           () => true,
@@ -137,7 +141,6 @@ export class InternalEndpoint implements RemoteProjectEndpoint {
     } finally {
       disposeLoaderWorkerPool();
       this.loaderWorkerPoolInitialized = false;
-      this.options = undefined;
     }
   }
 
@@ -182,6 +185,18 @@ export class InternalEndpoint implements RemoteProjectEndpoint {
       return;
     }
     await ProjectInternal.stopDev();
+  }
+
+  // Only preview requests activate lazy imports. Reading the output through
+  // the public filesystem API must leave a deferred module untouched.
+  async readLazyChunk(path: string) {
+    const resolve = (
+      ProjectInternal as {
+        resolveLazyChunk?: (path: string) => Promise<string | undefined>;
+      }
+    ).resolveLazyChunk;
+    const current = await resolve?.(path);
+    return this.readFile(current ?? path);
   }
 
   async readFile(path: string, encoding?: "utf8") {

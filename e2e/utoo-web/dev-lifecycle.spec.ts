@@ -47,7 +47,7 @@ async function bundleMinimalHarness(): Promise<string> {
     '      "module.exports = function(source) {",',
     '      "  const cb = this.async();",',
     '      "  const id = ++n;",',
-    '      "  const delay = id <= 3 ? 1 : 40;",',
+    '      "  const delay = id <= 3 ? 1 : " + Number(params.get("loaderDelay") ?? 40) + ";",',
     `      "  bc.postMessage({ type: 'enter', id, path: this.resourcePath });",`,
     '      "  setTimeout(() => {",',
     '      "    cb(null, source);",',
@@ -182,6 +182,131 @@ test.afterAll(async () => {
   }
 });
 
+test("unchanged dev reloads skip the persistent snapshot and edits still commit", async ({
+  page,
+}) => {
+  await checkDevCacheReload(page);
+});
+
+test("unchanged dev reloads also skip snapshots with two logical CPUs", async ({
+  page,
+}) => {
+  // Low concurrency can change the aggregation tree layout on the first
+  // restored build without changing the underlying task graph.
+  await checkDevCacheReload(
+    page,
+    'Object.defineProperty(navigator, "hardwareConcurrency", { value: 2 });',
+  );
+});
+
+async function checkDevCacheReload(page: Page, workerHook = "") {
+  const messages: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.text().includes("[persistent-cache]")) messages.push(msg.text());
+  });
+  const errors = await bootMinimalProject(page, "/dev-cache-reload", {
+    workerHook,
+  });
+  await page.evaluate(async () => {
+    const { project } = window as any;
+    await project.writeFile(
+      "src/index.ts",
+      'import { message } from "./dep"; console.log(message);',
+    );
+  });
+
+  async function run(edit?: string) {
+    messages.length = 0;
+    const manifest = await page.evaluate(async (edit) => {
+      const { project } = window as any;
+      if (edit) {
+        await project.writeFile("src/dep.ts", `export const message = "${edit}";`);
+      }
+      let resolve!: (issues: unknown[]) => void;
+      const ready = new Promise<unknown[]>((done) => {
+        resolve = done;
+      });
+      const session = await project.dev({
+        persistentCaching: true,
+        config: {
+          entry: [{ import: "./src/index.ts" }],
+          output: { path: "dist", filename: "[name].js" },
+        },
+        onUpdate: ({ issues }: { issues: unknown[] }) => resolve(issues),
+      });
+      const issues = await ready;
+      await session.close();
+      if (issues.length) throw new Error(JSON.stringify(issues));
+      const root = ".turbopack/.cache/turbopack";
+      const [version] = await project.readdir(root);
+      return project.readFile(`${root}/${version.name}/manifest.json`, "utf8");
+    }, edit);
+    await expect
+      .poll(() => messages.some((m) => m.includes("saved:")))
+      .toBe(true);
+    return { manifest, logs: messages.join("\n") };
+  }
+
+  async function reload(edit?: string) {
+    await page.reload();
+    await page.waitForFunction(() => Boolean((window as any).project));
+    return run(edit);
+  }
+
+  const cold = await run("before");
+  const warm = await reload();
+  const again = await reload();
+  // The replacement has the same byte length and must still be persisted.
+  const edited = await reload("edited");
+  const after = await reload();
+  expect(cold.logs).toContain("skipped_write=false");
+  for (const result of [warm, again, after]) {
+    expect(result.logs).toContain("hit=true");
+    expect(result.logs).toContain("had_new_data=false, skipped_write=true");
+  }
+  expect(warm.manifest).toBe(cold.manifest);
+  expect(again.manifest).toBe(cold.manifest);
+  expect(edited.logs).toContain("skipped_write=false");
+  expect(edited.manifest).not.toBe(cold.manifest);
+  expect(after.manifest).toBe(edited.manifest);
+  const output = await page.evaluate(async () => {
+    const { project } = window as any;
+    const chunks: string[] = [];
+    for (const { name } of await project.readdir("dist")) {
+      if (name.endsWith(".js")) {
+        chunks.push(await project.readFile(`dist/${name}`, "utf8"));
+      }
+    }
+    return chunks.join("\n");
+  });
+  expect(output).toContain('"edited"');
+
+  // A larger dependency set can change the iteration order of hydrated
+  // follower maps. Its first unchanged reload must keep the original slot.
+  await page.evaluate(async () => {
+    const { project } = window as any;
+    const parts = Array.from({ length: 64 }, (_, i) => `part${i}`);
+    await Promise.all(
+      parts.map((name) =>
+        project.writeFile(`src/${name}.ts`, `export const ${name} = "${name}";`),
+      ),
+    );
+    await project.writeFile(
+      "src/index.ts",
+      [
+        ...parts.map((name) => `import { ${name} } from "./${name}";`),
+        `console.log(${parts.join(", ")});`,
+      ].join("\n"),
+    );
+  });
+  const expanded = await reload();
+  const restored = await reload();
+  expect(expanded.logs).toContain("skipped_write=false");
+  expect(restored.logs).toContain("had_new_data=false, skipped_write=true");
+  expect(restored.manifest).toBe(expanded.manifest);
+  expect(errors).toEqual([]);
+}
+
 test("recursive readdir preserves parent paths and dirent types", async ({
   page,
 }) => {
@@ -228,7 +353,7 @@ const makeHeavyModule = (seed: number, count = 40) => {
 const bootMinimalProject = async (
   page: Page,
   cwd: string,
-  workerHook = "",
+  { workerHook = "", loaderDelay = 40 } = {},
 ) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => {
@@ -302,7 +427,8 @@ const bootMinimalProject = async (
     }) as typeof URL.createObjectURL;
   }, workerHook);
 
-  await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}`);
+  const search = new URLSearchParams({ cwd, loaderDelay: String(loaderDelay) });
+  await page.goto(`${serverUrl}/?${search}`);
   await page.waitForFunction(
     () => Boolean((window as unknown as { project?: unknown }).project),
     {
@@ -329,6 +455,70 @@ const bootMinimalProject = async (
 
   return pageErrors;
 };
+
+for (const cwd of ["/", "/lab"]) {
+  test(`deps discovers local workspace links before install and build at ${cwd}`, async ({
+    page,
+  }) => {
+    const errors = await bootMinimalProject(page, cwd);
+    const result = await page.evaluate(async () => {
+      const project = (window as any).project;
+      const member = { name: "demo-dep", version: "2.0.0", main: "index.js" };
+      await project.mkdir("packages/demo", { recursive: true });
+      await project.writeFile(
+        "packages/demo/package.json",
+        JSON.stringify(member),
+      );
+      await project.writeFile(
+        "packages/demo/index.js",
+        'export default "LOCAL_MEMBER"',
+      );
+      await project.writeFile(
+        "src/main.js",
+        'import dep from "demo-dep"; console.log(dep)',
+      );
+      const links = [];
+      for (const spec of ["2.0.0", "workspace:*"]) {
+        await project.writeFile(
+          "package.json",
+          JSON.stringify({
+            name: "app",
+            private: true,
+            version: "1.0.0",
+            workspaces: ["packages/*"],
+            dependencies: { "demo-dep": spec },
+          }),
+        );
+        const lock = await project.deps({ registry: location.origin });
+        const { packages } = JSON.parse(lock);
+        links.push(packages["node_modules/demo-dep"]);
+        await project.install(lock);
+      }
+      const { issues } = await project.build({
+        config: {
+          entry: [{ import: "./src/main.js", name: "main" }],
+          output: { path: "dist", filename: "[name].js" },
+          sourceMaps: false,
+        },
+      });
+      const files = await project.readdir("dist");
+      const js = await Promise.all(
+        files
+          .filter(({ name }: { name: string }) => name.endsWith(".js"))
+          .map(({ name }: { name: string }) =>
+            project.readFile(`dist/${name}`, "utf8"),
+          ),
+      );
+      await project.dispose();
+      return { links, issues, output: js.join("") };
+    });
+    const link = { link: true, resolved: "packages/demo" };
+    expect(result.links).toMatchObject([link, link]);
+    expect(result.issues).toEqual([]);
+    expect(result.output).toContain("LOCAL_MEMBER");
+    expect(errors).toEqual([]);
+  });
+}
 
 test("rebuild repairs missing and modified assets without removing user files", async ({
   page,
@@ -370,6 +560,240 @@ test("rebuild repairs missing and modified assets without removing user files", 
   expect(result.missing).toEqual(result.first);
   expect(result.removed).toEqual(result.first);
   expect(result.notes).toBe("keep me");
+  expect(errors).toEqual([]);
+});
+
+test("install refreshes missing and changed packages in cached builds and live dev", async ({
+  page,
+}) => {
+  const errors = await bootMinimalProject(page, "/install-refresh");
+  await page.evaluate(async () => {
+    const project = (window as any).project;
+    await project.writeFile(
+      "src/main.js",
+      'import value from "demo-dep"; console.log(value)',
+    );
+    for (const version of [1, 2]) {
+      const dir = `packages/v${version}`;
+      await project.mkdir(dir, { recursive: true });
+      await project.writeFile(
+        `${dir}/package.json`,
+        JSON.stringify({
+          name: "demo-dep",
+          version: `${version}.0.0`,
+          main: "index.js",
+        }),
+      );
+      await project.writeFile(
+        `${dir}/index.js`,
+        `export default "VERSION_${version}"`,
+      );
+    }
+  });
+  const install = (version: number) =>
+    page.evaluate(async (version) => {
+      const dir = `packages/v${version}`;
+      await (window as any).project.install(
+        JSON.stringify({
+          name: "app",
+          version: "1.0.0",
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            [dir]: { version: `${version}.0.0` },
+            "node_modules/demo-dep": { link: true, resolved: dir },
+          },
+        }),
+      );
+    }, version);
+  const config = {
+    entry: [{ import: "./src/main.js", name: "main" }],
+    output: { path: "dist", filename: "[name].js", clean: true },
+    sourceMaps: false,
+  };
+  const build = () =>
+    page.evaluate(async (config) => {
+      const { issues } = await (window as any).project.build({ config });
+      return issues;
+    }, config);
+  const marker = (dir: string) =>
+    page.evaluate(async (dir) => {
+      const project = (window as any).project;
+      const versions = new Set<string>();
+      for (const { name } of await project.readdir(dir)) {
+        if (!name.endsWith(".js")) continue;
+        const content = await project.readFile(`${dir}/${name}`, "utf8");
+        for (const tag of content.match(/VERSION_[12]/g) ?? []) {
+          versions.add(tag);
+        }
+      }
+      return [...versions];
+    }, dir);
+  expect(JSON.stringify(await build())).toContain("demo-dep");
+  await install(1);
+  expect(await build()).toEqual([]);
+  expect(await marker("dist")).toEqual(["VERSION_1"]);
+  await page.evaluate(async (config) => {
+    const state = window as any;
+    state.updates = [];
+    await state.project.dev({
+      config: { ...config, output: { ...config.output, path: "preview" } },
+      onUpdate: ({ issues }: { issues: unknown[] }) =>
+        state.updates.push(issues),
+    });
+  }, config);
+  await page.waitForFunction(() => (window as any).updates.length > 0);
+  expect(await marker("preview")).toEqual(["VERSION_1"]);
+  await install(2);
+  expect(await build()).toEqual([]);
+  expect(await marker("dist")).toEqual(["VERSION_2"]);
+  await expect.poll(() => marker("preview"), { timeout: 10_000 }).toEqual([
+    "VERSION_2",
+  ]);
+  const updates = await page.evaluate(() => (window as any).updates.length);
+  await install(2);
+  expect(await build()).toEqual([]);
+  expect(await page.evaluate(() => (window as any).updates.length)).toBe(updates);
+  expect(await page.evaluate(() => (window as any).updates.flat())).toEqual([]);
+  await page.evaluate(() => (window as any).project.dispose());
+  expect(errors).toEqual([]);
+});
+
+for (const kind of ["inline", "installed", "absolute"]) {
+  test(`persistent builds track ${kind} loader changes across fresh workers`, async ({
+    page,
+  }) => {
+    const errors = await bootMinimalProject(page, `/loader-${kind}`);
+    await page.evaluate(async () => {
+      const { project } = window as any;
+      await project.writeFile("src/main.js", 'console.log("ORIGINAL")');
+      await project.dispose();
+    });
+    const build = (version: string, write = true, inline = kind === "inline") =>
+      page.evaluate(async ({ inline, version, write, absolute }) => {
+        // A cache hit alone does not prove that the transformation was reused.
+        const source = `module.exports = s => s.replace("ORIGINAL", "LOADER_${version}_" + Date.now())`;
+        const project = (window as any).createCompanionProject({
+          loadersImportMap: inline ? { "demo-loader": source } : {},
+        });
+        await project.mount();
+        try {
+          if (!inline && write) {
+            const dir = "node_modules/demo-loader";
+            await project.mkdir(dir, { recursive: true });
+            await project.writeFile(`${dir}/package.json`, '{"main":"index.js"}');
+            await project.writeFile(`${dir}/index.js`, source);
+          }
+          const { issues, persistentCacheStats } = await project.build({
+            persistentCaching: true,
+            config: {
+              entry: [{ import: "./src/main.js", name: "main" }],
+              output: { path: "dist", filename: "[name].js", clean: true },
+              module: {
+                rules: {
+                  "*.js": {
+                    loaders: [
+                      absolute
+                        ? "/loader-absolute/node_modules/demo-loader/index.js"
+                        : "demo-loader",
+                    ],
+                  },
+                },
+              },
+              sourceMaps: false,
+            },
+          });
+          const tags = [];
+          for (const { name } of await project.readdir("dist")) {
+            if (name.endsWith(".js")) {
+              const js = await project.readFile(`dist/${name}`, "utf8");
+              tags.push(...(js.match(/LOADER_[AB]_\d+/g) ?? []));
+            }
+          }
+          return { issues, hit: persistentCacheStats.hit, tags };
+        } finally {
+          await project.dispose();
+        }
+      }, { inline, version, write, absolute: kind === "absolute" });
+    const first = await build("A");
+    expect(first).toEqual({
+      issues: [],
+      hit: false,
+      tags: [expect.stringMatching(/^LOADER_A_/)],
+    });
+    expect(await build("A", false)).toEqual({ ...first, hit: true });
+    const changed = await build("B");
+    expect(changed).toEqual({
+      issues: [],
+      hit: true,
+      tags: [expect.stringMatching(/^LOADER_B_/)],
+    });
+    expect(await build("B", false)).toEqual(changed);
+    if (kind === "installed") {
+      // The installed file is unchanged while the import map overrides it.
+      expect((await build("A", false, true)).tags).toEqual([
+        expect.stringMatching(/^LOADER_A_/),
+      ]);
+      expect((await build("B", false)).tags).toEqual([
+        expect.stringMatching(/^LOADER_B_/),
+      ]);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("install replaces an installed loader in a live worker pool", async ({
+  page,
+}) => {
+  const errors = await bootMinimalProject(page, "/loader-install");
+  const rounds = await page.evaluate(async () => {
+    const { project } = window as any;
+    await project.writeFile("src/main.js", 'console.log("ORIGINAL")');
+    const rounds = [];
+    for (const version of [1, 2]) {
+      const dir = `packages/v${version}`;
+      await project.mkdir(dir, { recursive: true });
+      await project.writeFile(`${dir}/package.json`, '{"main":"index.js"}');
+      await project.writeFile(
+        `${dir}/index.js`,
+        `module.exports = s => s.replace("ORIGINAL", "LOADER_${version}")`,
+      );
+      await project.install(
+        JSON.stringify({
+          name: "app",
+          version: "1.0.0",
+          lockfileVersion: 3,
+          requires: true,
+          packages: {
+            [dir]: { version: `${version}.0.0` },
+            "node_modules/demo-loader": { link: true, resolved: dir },
+          },
+        }),
+      );
+      const { issues } = await project.build({
+        config: {
+          entry: [{ import: "./src/main.js", name: "main" }],
+          output: { path: "dist", filename: "[name].js", clean: true },
+          module: { rules: { "*.js": { loaders: ["demo-loader"] } } },
+          sourceMaps: false,
+        },
+      });
+      const tags = [];
+      for (const { name } of await project.readdir("dist")) {
+        if (name.endsWith(".js")) {
+          const js = await project.readFile(`dist/${name}`, "utf8");
+          tags.push(...(js.match(/LOADER_[12]/g) ?? []));
+        }
+      }
+      rounds.push({ issues, tags });
+    }
+    await project.dispose();
+    return rounds;
+  });
+  expect(rounds).toEqual([
+    { issues: [], tags: ["LOADER_1"] },
+    { issues: [], tags: ["LOADER_2"] },
+  ]);
   expect(errors).toEqual([]);
 });
 
@@ -868,7 +1292,9 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
         };
       }
     `;
-    const pageErrors = await bootMinimalProject(page, "/dev-timer-cleanup", workerHook);
+    const pageErrors = await bootMinimalProject(page, "/dev-timer-cleanup", {
+      workerHook,
+    });
     const worker = await workerReady;
     // Table capacity grows in chunks, so count live function references.
     const liveCallbacks = () =>
@@ -1045,16 +1471,16 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
     expect(result.fsoStats.disconnected).toBe(1);
   });
 
-  test("completes Project.dispose() without hitting the 5000ms watchdog when disposed mid-fanout with active async loaders", async ({
-    page,
-  }) => {
+  async function disposeDuringFanout(page: Page, loaderDelay: number) {
     const warnings: string[] = [];
     page.on("console", (msg) => {
       if (msg.type() === "warning") {
         warnings.push(msg.text());
       }
     });
-    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-dispose-3571");
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-dispose-3571", {
+      loaderDelay,
+    });
     const modCount = 40;
     const initialModBody = makeHeavyModule(0, 20);
 
@@ -1127,8 +1553,8 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
         const t0 = performance.now();
         await project.dispose();
         const disposeMs = Math.round(performance.now() - t0);
-        loaderBc.close();
         await new Promise((r) => setTimeout(r, 50));
+        loaderBc.close();
 
         return {
           disposeMs,
@@ -1145,10 +1571,117 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
         /Rust project disposal exceeded 5000ms/i.test(w),
       ),
     ).toEqual([]);
-    expect(result.disposeMs).toBeLessThan(4_500);
+    // The fourth call triggered disposal. No sibling waiting for this worker may start.
+    expect(result.maxEnteredId).toBe(4);
+    expect(result.disposeMs).toBeLessThan(1_000);
     expect(result.fsoStats.created).toBe(1);
     expect(result.fsoStats.disconnected).toBe(1);
+  }
+
+  for (const delay of [40, 300, 600]) {
+    test(`Project.dispose() cancels queued work with an active ${delay}ms loader`, async ({
+      page,
+    }) => {
+      await disposeDuringFanout(page, delay);
+    });
+  }
+
+  test("Project.dispose() releases a loader that exited before reporting ready", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-dispose-loader-startup");
+    const elapsed = await page.evaluate(async () => {
+      const { project, createCompanionProject } = window as any;
+      await project.writeFile("src/index.ts", "export default 1");
+      const channel = new BroadcastChannel("loader-startup");
+      const started = new Promise<void>((resolve) => {
+        channel.onmessage = () => resolve();
+      });
+      const loaderWorkerUrl = URL.createObjectURL(
+        new Blob(
+          [`onmessage = () => {
+            new BroadcastChannel("loader-startup").postMessage("started");
+            self.close();
+          };`],
+          { type: "application/javascript" },
+        ),
+      );
+      try {
+        const companion = createCompanionProject({ loaderWorkerUrl });
+        await companion.dev({
+          config: {
+            entry: [{ import: "./src/index.ts" }],
+            output: { path: "dist" },
+            module: {
+              rules: { "*.ts": { loaders: [{ loader: "async-pure-loader" }] } },
+            },
+          },
+        });
+        await started;
+        const t0 = performance.now();
+        await companion.dispose();
+        return performance.now() - t0;
+      } finally {
+        channel.close();
+        URL.revokeObjectURL(loaderWorkerUrl);
+      }
+    });
+    expect(pageErrors).toEqual([]);
+    expect(elapsed).toBeLessThan(1_000);
   });
+});
+
+test("WASM workers measure elapsed time from a common performance origin", async ({
+  page,
+}) => {
+  // Read the actual import passed to WASM without changing the browser clock.
+  const workerHook = `
+    for (const name of ["instantiate", "instantiateStreaming"]) {
+      const instantiate = WebAssembly[name];
+      if (!instantiate) continue;
+      WebAssembly[name] = function (module, imports) {
+        for (const namespace of Object.values(imports)) {
+          for (const [key, fn] of Object.entries(namespace)) {
+            if (!key.startsWith("__wbg_now_")) continue;
+            // Date.now ignores the receiver. Debug bindings wrap both in
+            // zero-argument functions, so arity cannot distinguish them.
+            fn({ now() { self.__readClock = () => fn(performance); return 0; } });
+          }
+        }
+        return instantiate.apply(WebAssembly, arguments);
+      };
+    }
+  `;
+  const first = page.waitForEvent("worker");
+  const errors = await bootMinimalProject(page, "/clock-a", { workerHook });
+  const sample = async (worker: import("@playwright/test").Worker) =>
+    worker.evaluate(() => {
+      const before = performance.timeOrigin + performance.now();
+      const instant = (self as any).__readClock();
+      const after = performance.timeOrigin + performance.now();
+      return { origin: performance.timeOrigin, before, instant, after };
+    });
+
+  const a = await first;
+  const start = await sample(a);
+  await page.evaluate(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+  const other = await page.context().newPage();
+  const second = other.waitForEvent("worker");
+  const otherErrors = await bootMinimalProject(other, "/clock-b", { workerHook });
+  const middle = await sample(await second);
+  const end = await sample(a);
+  await other.evaluate(() => (window as any).project.dispose());
+  await other.close();
+  await page.evaluate(() => (window as any).project.dispose());
+  expect(middle.origin - start.origin).toBeGreaterThan(50);
+  for (const [from, to] of [[start, middle], [middle, end]]) {
+    const elapsed = to.instant - from.instant;
+    expect(elapsed).toBeGreaterThanOrEqual(to.before - from.after - 1);
+    expect(elapsed).toBeLessThanOrEqual(to.after - from.before + 1);
+  }
+  expect([...errors, ...otherErrors]).toEqual([]);
 });
 
 test("rejects missing Worker and WASM assets during mount and allows retry", async ({

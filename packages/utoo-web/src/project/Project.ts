@@ -33,7 +33,7 @@ import { ForkedProject } from "./ForkedProject";
 let ProjectWorker: Worker | undefined;
 let ProjectDisposal: Promise<void> | undefined;
 
-const ConnectedPorts = new Set<MessagePort>();
+const ConnectedPorts = new WeakSet<MessagePort>();
 const ActiveProjects = new Set<Project>();
 const RUST_DISPOSE_TIMEOUT_MS = 5_000;
 const INVALIDATION_MARKER = "__turbo_tasks_invalidated_db";
@@ -212,8 +212,6 @@ function stopListeningForWorkerConnections(): void {
     navigator.serviceWorker.removeEventListener("message", connectWorker);
     listensForServiceWorkerMessages = false;
   }
-
-  ConnectedPorts.clear();
 }
 
 function logIssuesSafely(issues: BuildOutput["issues"] | undefined): void {
@@ -923,7 +921,11 @@ export class Project implements ProjectEndpoint {
     this.#throwIfDisposed();
     let unsubscribed = false;
     let subscriberId: number | undefined;
-    const proxied = comlink.proxy(callback);
+    // A worker message may already be queued when the caller unsubscribes.
+    const proxied = comlink.proxy((message: UpdateMessage) => {
+      if (unsubscribed || this.#disposed) return;
+      return callback(message);
+    });
     const releaseProxied = () => {
       (proxied as { [comlink.releaseProxy]?: () => void })[
         comlink.releaseProxy

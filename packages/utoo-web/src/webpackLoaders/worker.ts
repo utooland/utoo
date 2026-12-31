@@ -56,7 +56,11 @@ export function startLoaderWorker() {
       cwd: () => self.workerData.cwd,
     };
 
-    cjs(meta.loaderAssets.entrypoint, meta.loaderAssets.importMaps);
+    cjs(
+      meta.loaderAssets.entrypoint,
+      meta.loaderAssets.importMaps,
+      (Fs as { installVersion?: () => number }).installVersion,
+    );
   };
 }
 
