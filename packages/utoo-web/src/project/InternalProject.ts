@@ -29,7 +29,7 @@ import { DevTaskTracker, releaseComlinkProxy } from "./devTaskTracker";
 import { resolvePersistentCacheOptions } from "./persistentCacheOptions";
 import { serializeConfigForWasm } from "./serializeConfig";
 
-class InternalEndpoint implements RemoteProjectEndpoint {
+export class InternalEndpoint implements RemoteProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
   private threadWorker?: Promise<string>;
   options?: Omit<ProjectOptions, "workerUrl" | "serviceWorker">;
@@ -113,12 +113,21 @@ class InternalEndpoint implements RemoteProjectEndpoint {
 
   async dispose() {
     this.devTasks.stopSession();
-
-    disposeLoaderWorkerPool();
-    this.loaderWorkerPoolInitialized = false;
-    this.options = undefined;
-
-    await ProjectInternal.dispose();
+    try {
+      if (this.wasmInit) {
+        const wasmReady = await this.wasmInit.then(
+          () => true,
+          () => false,
+        );
+        if (wasmReady) {
+          await ProjectInternal.dispose();
+        }
+      }
+    } finally {
+      disposeLoaderWorkerPool();
+      this.loaderWorkerPoolInitialized = false;
+      this.options = undefined;
+    }
   }
 
   async dev(

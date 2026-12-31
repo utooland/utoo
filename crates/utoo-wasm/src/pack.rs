@@ -463,14 +463,14 @@ async fn shutdown_pack_project(project: Arc<PackProject>) -> Result<()> {
     runtime().spawn(async move {
         let guard = ActiveShutdownGuard { id };
         let inner = tokio::spawn(async move {
-            if let Some(ref dev_persist) = project.dev_persist {
-                dev_persist.flush_and_stop().await;
-            }
             let container = project.container;
             let _ = project
                 .turbo_tasks
                 .run(async move { container.stop_watching_sources().await })
                 .await;
+            if let Some(ref dev_persist) = project.dev_persist {
+                dev_persist.flush_and_stop().await;
+            }
             project.turbo_tasks.stop_and_wait().await;
         });
         let res = inner
