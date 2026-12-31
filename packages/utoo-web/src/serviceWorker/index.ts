@@ -78,6 +78,7 @@ interface Preview {
   targetDirToCwd?: string;
   endpoint: comlink.Remote<{
     readFile(path: string): Promise<Uint8Array<ArrayBuffer>>;
+    readLazyChunk(path: string): Promise<Uint8Array<ArrayBuffer>>;
   }>;
 }
 
@@ -378,7 +379,10 @@ async function readFileFromProject(
   projectPath: string,
 ): Promise<Response> {
   try {
-    const content = await preview.endpoint.readFile(projectPath);
+    const content =
+      projectPath.endsWith(".js") && projectPath.includes("lazy-compilation-")
+        ? await preview.endpoint.readLazyChunk(projectPath)
+        : await preview.endpoint.readFile(projectPath);
     const mimeType = resolveMimeType(projectPath);
 
     return new Response(content, {

@@ -8,7 +8,7 @@ use pack_api::{
     hmr::{
         hmr_subscription_state_operation, hmr_update_with_issues_operation, HmrUpdateWithIssues,
     },
-    project::{ProjectContainer, ProjectOptions, WatchOptions},
+    project::{activate_lazy_chunk_operation, ProjectContainer, ProjectOptions, WatchOptions},
     turbo_tasks::UtooTurboTasks,
     utils::StyledStringSerialize,
 };
@@ -359,6 +359,7 @@ pub struct PackProject {
     pub turbo_tasks: UtooTurboTasks,
     pub container: ResolvedVc<ProjectContainer>,
     pub dev: bool,
+    lazy_dynamic_imports: bool,
     pub project_root: String,
     pub output_path: PathBuf,
     pub output_paths: Vec<PathBuf>,
@@ -1037,6 +1038,7 @@ async fn resolve_project_root() -> Result<String> {
 
 struct EffectivePackConfig {
     config_json: String,
+    lazy_dynamic_imports: bool,
     output_path: PathBuf,
     virtual_output_path: PathBuf,
     output_paths: Vec<PathBuf>,
@@ -1283,6 +1285,8 @@ async fn load_effective_config(
         .with_context(|| format!("Invalid utoopack configuration: {config_json}"))?;
     Ok(EffectivePackConfig {
         config_json,
+        lazy_dynamic_imports: dev
+            && config.pointer("/devServer/lazyDynamicImports") == Some(&Value::Bool(true)),
         output_path,
         virtual_output_path,
         output_paths,
@@ -1391,6 +1395,7 @@ async fn create_pack_project(
         .into()
     };
     let config_json = effective.config_json.clone();
+    let lazy_dynamic_imports = effective.lazy_dynamic_imports;
     let watch_ignored = effective.watch_ignored.clone();
     let output_path = effective.output_path.clone();
     let output_paths = effective.output_paths.clone();
@@ -1507,6 +1512,7 @@ async fn create_pack_project(
                 turbo_tasks,
                 container,
                 dev,
+                lazy_dynamic_imports,
                 project_root,
                 output_path,
                 output_paths,
@@ -1887,6 +1893,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         }
         let ephemeral_effective = EffectivePackConfig {
             config_json: effective.config_json.clone(),
+            lazy_dynamic_imports: false,
             output_path: effective.output_path.clone(),
             virtual_output_path: effective.virtual_output_path.clone(),
             output_paths: effective.output_paths.clone(),
@@ -2226,6 +2233,62 @@ pub async fn project_entrypoints_subscribe(
         turbo_tasks,
         task_id,
     })
+}
+
+// The default ident-based filename stays stable. A [contenthash] suffix
+// changes when activation rewrites the manifest requested by the entry.
+fn hashed_manifest_stem(path: &str) -> Option<&str> {
+    let (stem, hash) = path.strip_suffix(".js")?.rsplit_once('.')?;
+    (hash.len() >= 6 && hash.bytes().all(|c| c.is_ascii_hexdigit())).then_some(stem)
+}
+
+/// Activate only preview requests inside the current dev output. Return a
+/// replacement path when the entry still points to a pre-activation hash.
+pub async fn resolve_lazy_chunk(path: &str) -> Result<Option<String>> {
+    let Some(project) = GLOBAL_DEV_PROJECT.read().clone() else {
+        return Ok(None);
+    };
+    if !project.lazy_dynamic_imports {
+        return Ok(None);
+    }
+    let root = Path::new(&project.project_root);
+    let requested = normalize_lexical_path(root, path);
+    let Ok(relative) = requested.strip_prefix(&project.output_path) else {
+        return Ok(None);
+    };
+    let chunk_path = RcStr::from(relative.to_string_lossy().into_owned());
+    let container = project.container;
+    let turbo_tasks = project.turbo_tasks.clone();
+    let virtual_path = real_to_virtual_with_root(&requested, root);
+    let task = runtime().spawn(async move {
+        turbo_tasks
+            .run(async move {
+                if !*activate_lazy_chunk_operation(chunk_path)
+                    .read_strongly_consistent()
+                    .await?
+                {
+                    return Ok(None);
+                }
+                read_strongly_consistent_and_apply_effects(
+                    get_all_written_entrypoints_with_issues_operation(container),
+                    |v| &v.effects,
+                )
+                .await?;
+                let Some(stem) = virtual_path.to_str().and_then(hashed_manifest_stem) else {
+                    return Ok(None);
+                };
+                // Use this compilation's assets, never a stale file from OPFS.
+                let current = collect_expected_output_assets_operation(container)
+                    .read_strongly_consistent()
+                    .await?;
+                Ok(current.iter().find_map(|(path, _)| {
+                    (hashed_manifest_stem(path) == Some(stem)).then(|| path.to_string())
+                }))
+            })
+            .await
+    });
+    let _operation = OperationGuard::track_tokio(&task);
+    Ok(task.await??)
 }
 
 /// Write all entrypoints to disk.
