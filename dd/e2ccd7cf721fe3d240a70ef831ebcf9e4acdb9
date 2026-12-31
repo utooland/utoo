@@ -1,0 +1,44 @@
+crates/pack-tests/tests/snapshot/basic/server_function/output/client/0xsgbfianmd6j.js
+  s_6b917a29e6694c::t_3a88a578524089 1-64
+crates/pack-core/src/server_reference/proxy.rs
+  s_6b917a29e6694c::t_ff4c5c47c1de38 156-157,178-179
+crates/pack-tests/tests/snapshot/basic/server_function/output/client/turbopack-12qfltop7k5vg.js
+  s_6b917a29e6694c::t_3a88a578524089 1-5
+crates/pack-tests/tests/snapshot/basic/multi_page_shared_outputs/output/0z8rqkrkqdzc-.js
+  s_6b917a29e6694c::t_3a88a578524089 1-38
+crates/pack-api/src/app.rs
+  s_6b917a29e6694c::t_f72b053d832a64 786-794,835-836,852,873
+crates/pack-core/src/server_reference/server_reference_module.rs
+  s_6b917a29e6694c::t_4f4ac3324d5d10 5,12
+crates/pack-tests/tests/snapshot/basic/multi_page_shared_outputs/output/turbopack-0ifjj-o0vm_lh.js
+  s_6b917a29e6694c::t_3a88a578524089 1-5
+packages/pack/src/__test__/nativeAnalyzerChild.ts
+  s_6b917a29e6694c::t_34a43898a19f77 1067-1068,1149,1178-1184,1364-1369,1464-1468,1512
+crates/pack-tests/tests/snapshot/basic/multi_page_shared_outputs/output/0z8rqkrkqdzc-.js.map
+  s_6b917a29e6694c::t_925ef2aa427e4f 6-7
+crates/pack-tests/tests/snapshot/basic/server_function/output/client/0xsgbfianmd6j.js.map
+  s_6b917a29e6694c::t_e35b927fc6f3c8 6-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "dde2ccd7cf721fe3d240a70ef831ebcf9e4acdb9",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_34a43898a19f77": 6,
+    "t_3a88a578524089": 6,
+    "t_4f4ac3324d5d10": 6,
+    "t_f72b053d832a64": 6,
+    "t_ff4c5c47c1de38": 6
+  }
+}
