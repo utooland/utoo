@@ -120,6 +120,8 @@ impl Project {
     /// Cancel active install/build work and release project-owned state.
     #[wasm_bindgen]
     pub async fn dispose() -> Result<(), JsError> {
+        #[cfg(feature = "utoopack")]
+        turbopack_node::worker_pool::web_worker::shutdown();
         operations::cancel_all().await;
 
         #[cfg(feature = "utoopack")]

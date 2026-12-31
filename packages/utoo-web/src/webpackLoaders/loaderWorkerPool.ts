@@ -99,8 +99,12 @@ export const runLoaderWorkerPool = async (
   );
 };
 
-export function disposeLoaderWorkerPool(): void {
+export function stopLoaderWorkerCreation(): void {
   poolDisposed = true;
+}
+
+export function disposeLoaderWorkerPool(): void {
+  stopLoaderWorkerCreation();
   for (const workers of Object.values(loaderWorkers)) {
     for (const worker of workers.values()) {
       worker.terminate();

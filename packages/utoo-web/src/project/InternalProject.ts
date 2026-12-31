@@ -23,6 +23,7 @@ import initWasm, {
 import {
   disposeLoaderWorkerPool,
   runLoaderWorkerPool,
+  stopLoaderWorkerCreation,
 } from "../webpackLoaders/loaderWorkerPool";
 import { DevTaskTracker } from "./devTaskTracker";
 import { serializeConfigForWasm } from "./serializeConfig";
@@ -112,8 +113,11 @@ export class InternalEndpoint implements RemoteProjectEndpoint {
   }
 
   async dispose() {
-    this.devTasks.stopSession();
+    // A build or dev call awaiting wasmInit must not reopen the pool during teardown.
+    this.options = undefined;
+    stopLoaderWorkerCreation();
     try {
+      this.devTasks.stopSession();
       if (this.wasmInit) {
         const wasmReady = await this.wasmInit.then(
           () => true,
@@ -126,7 +130,6 @@ export class InternalEndpoint implements RemoteProjectEndpoint {
     } finally {
       disposeLoaderWorkerPool();
       this.loaderWorkerPoolInitialized = false;
-      this.options = undefined;
     }
   }
 
