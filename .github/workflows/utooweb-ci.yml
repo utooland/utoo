@@ -18,9 +18,43 @@ jobs:
   changes:
     uses: ./.github/workflows/ci-changes.yml
 
+  web_changes:
+    name: Detect @utoo/web changes
+    runs-on: ubuntu-24.04
+    outputs:
+      affected: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+      - id: filter
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.changed_files > 0 && github.event.pull_request.changed_files < 3000) ||
+          (github.event_name == 'push' && github.event.before && github.event.before != '0000000000000000000000000000000000000000')
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || '' }}
+          ref: ${{ github.event_name == 'push' && github.sha || '' }}
+          filters: |
+            web:
+              - 'packages/utoo-web/**'
+              - 'packages/pack-shared/**'
+              - 'crates/utoo-wasm/**'
+              - 'crates/pack-api/**'
+              - 'crates/pack-core/**'
+              - 'crates/ruborist/**'
+              - 'next.js'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.github/workflows/utooweb-ci.yml'
+              - '.github/workflows/utooweb-bench.yml'
+
   build:
-    needs: changes
-    if: needs.changes.outputs.code != 'false'
+    needs:
+      - changes
+      - web_changes
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.code != 'false'
     name: utooweb-ci-build-and-e2e
     runs-on: ubuntu-24.04
     steps:
@@ -63,6 +97,40 @@ jobs:
         run: |
           npm run build:local --workspace @utoo/web
           ls packages/utoo-web/esm/utoo
+      - name: Pack @utoo/web benchmark candidate
+        if: needs.web_changes.outputs.affected == 'true' && github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          rm -rf candidate-artifact
+          mkdir -p candidate-artifact
+          WEB_TGZ=$(npm pack --ignore-scripts --workspace @utoo/web --pack-destination candidate-artifact | tail -n 1)
+          SHARED_TGZ=$(npm pack --ignore-scripts --workspace @utoo/pack-shared --pack-destination candidate-artifact | tail -n 1)
+          mv "candidate-artifact/${WEB_TGZ}" candidate-artifact/utoo-web.tgz
+          mv "candidate-artifact/${SHARED_TGZ}" candidate-artifact/pack-shared.tgz
+          node -e '
+            const fs = require("node:fs");
+            const labels = JSON.parse(process.env.PR_LABELS_JSON || "[]");
+            const meta = {
+              pr_number: Number(process.env.PR_NUMBER),
+              head_sha: process.env.HEAD_SHA,
+              is_full_bench: Array.isArray(labels) && labels.includes("bench:web-full"),
+            };
+            fs.writeFileSync("candidate-artifact/metadata.json", JSON.stringify(meta, null, 2) + "\n");
+          '
+          ls -la candidate-artifact
+      - name: Upload @utoo/web benchmark candidate
+        if: needs.web_changes.outputs.affected == 'true' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: utooweb-bench-candidate
+          path: candidate-artifact
+          if-no-files-found: error
+          retention-days: 3
       - name: Check utoo-wasm OpfsProject FS boundary (clippy)
         run: cargo clippy -p utoo-wasm --target wasm32-unknown-unknown --profile release-local -Z build-std=panic_abort,std -- --no-deps -D clippy::disallowed_methods -D clippy::disallowed_types
       - name: Run utoo-wasm codec unit tests

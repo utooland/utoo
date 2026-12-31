@@ -1,0 +1,210 @@
+name: utooweb-bench
+
+on:
+  workflow_run:
+    workflows: ["utooweb-ci"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      web_spec:
+        description: Published @utoo/web version or dist-tag to benchmark
+        type: string
+        required: true
+        default: latest
+      baseline:
+        description: Baseline @utoo/web version or dist-tag
+        type: string
+        required: true
+        default: latest
+      suite:
+        description: Benchmark suite (all, utoo-repl, utoo-repl-evjs, utoo-repl-react-app)
+        type: string
+        required: true
+        default: all
+      install_mode:
+        description: Install modes (cold, warm, warm-store, all)
+        type: string
+        required: true
+        default: cold,warm,warm-store
+      rounds:
+        description: Number of interleaved rounds per suite/mode
+        type: number
+        required: true
+        default: 1
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: utooweb-bench-${{ github.event.workflow_run.head_branch || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check_candidate:
+    name: Resolve benchmark candidate
+    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success')
+    outputs:
+      should_run: ${{ steps.resolve.outputs.should_run }}
+      candidate_artifact_name: ${{ steps.resolve.outputs.candidate_artifact_name }}
+      candidate_run_id: ${{ steps.resolve.outputs.candidate_run_id }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
+      rounds: ${{ steps.resolve.outputs.rounds }}
+    steps:
+      - name: Check for candidate artifact
+        id: check
+        if: github.event_name == 'workflow_run'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          FOUND=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name == "utooweb-bench-candidate" and .expired == false) | .name' \
+            | head -n 1 || true)
+          if [[ "$FOUND" == "utooweb-bench-candidate" ]]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download candidate artifact metadata
+        if: github.event_name == 'workflow_run' && steps.check.outputs.found == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: utooweb-bench-candidate
+          path: candidate-meta
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate candidate metadata
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FOUND: ${{ steps.check.outputs.found }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          FALLBACK_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          DISPATCH_ROUNDS: ${{ inputs.rounds || 1 }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            {
+              echo "should_run=true"
+              echo "candidate_artifact_name="
+              echo "candidate_run_id="
+              echo "head_sha=${FALLBACK_SHA}"
+              echo "pr_number="
+              echo "rounds=${DISPATCH_ROUNDS}"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$FOUND" != "true" || ! -f candidate-meta/metadata.json ]]; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          node -e '
+            const fs = require("node:fs");
+            const meta = JSON.parse(fs.readFileSync("candidate-meta/metadata.json", "utf8"));
+            const prNumber = Number.isInteger(meta.pr_number) && meta.pr_number > 0 ? String(meta.pr_number) : "";
+            const expectedSha = String(process.env.FALLBACK_SHA || "").toLowerCase();
+            const headSha = typeof meta.head_sha === "string" && /^[0-9a-f]{40}$/i.test(meta.head_sha) ? meta.head_sha.toLowerCase() : "";
+            const rounds = meta.is_full_bench === true ? "3" : "1";
+            if (!prNumber || !headSha || (expectedSha && headSha !== expectedSha)) {
+              console.log("should_run=false");
+              process.exit(0);
+            }
+            console.log("should_run=true");
+            console.log("candidate_artifact_name=utooweb-bench-candidate");
+            console.log(`candidate_run_id=${process.env.RUN_ID}`);
+            console.log(`head_sha=${headSha}`);
+            console.log(`pr_number=${prNumber}`);
+            console.log(`rounds=${rounds}`);
+          ' >> "$GITHUB_OUTPUT"
+
+  bench:
+    name: Run @utoo/web benchmark
+    needs: check_candidate
+    if: needs.check_candidate.outputs.should_run == 'true'
+    permissions:
+      contents: read
+      actions: read
+    # After merging the companion PR in utooland/utoo-ecosystem-ci, pin this ref to the merged 40-char commit SHA.
+    uses: utooland/utoo-ecosystem-ci/.github/workflows/web-bench.yml@main
+    with:
+      web_spec: ${{ github.event_name == 'workflow_dispatch' && inputs.web_spec || '' }}
+      candidate_artifact_name: ${{ needs.check_candidate.outputs.candidate_artifact_name }}
+      candidate_run_id: ${{ needs.check_candidate.outputs.candidate_run_id }}
+      candidate_repository: ${{ github.repository }}
+      candidate_head_sha: ${{ needs.check_candidate.outputs.head_sha }}
+      baseline: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline || 'latest' }}
+      suite: ${{ github.event_name == 'workflow_dispatch' && inputs.suite || 'all' }}
+      install_mode: ${{ github.event_name == 'workflow_dispatch' && inputs.install_mode || 'cold,warm,warm-store' }}
+      rounds: ${{ fromJSON(needs.check_candidate.outputs.rounds) }}
+      report_artifact_name: utooweb-bench-report
+      harness_ref: main
+
+  comment:
+    name: Post sticky PR comment
+    needs:
+      - check_candidate
+      - bench
+    if: always() && needs.check_candidate.outputs.pr_number != '' && needs.bench.result != 'skipped'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - name: Download rendered benchmark report
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: utooweb-bench-report
+          path: bench-report
+          github-token: ${{ github.token }}
+
+      - name: Create or update sticky PR comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.check_candidate.outputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number: $PR_NUMBER"
+            exit 1
+          fi
+          PR_META_SHA=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.head.sha' || true)
+          if [[ "$PR_META_SHA" != "$EXPECTED_HEAD_SHA" ]]; then
+            echo "::warning::PR #${PR_NUMBER} head SHA (${PR_META_SHA:-unknown}) does not match workflow_run head SHA (${EXPECTED_HEAD_SHA}); skipping comment."
+            exit 0
+          fi
+          MARKER='<!-- utooweb-bench-report -->'
+          BODY_FILE="bench-report/pr-comment.md"
+          if [[ ! -f "$BODY_FILE" ]]; then
+            printf '%s\n## @utoo/web Performance Benchmark\n\nBenchmark did not produce a report. Workflow run: %s\n' "$MARKER" "$RUN_URL" > "$BODY_FILE"
+          fi
+          EXISTING_ID=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments?per_page=100" --paginate \
+            --jq ".[] | select(.user.type == \"Bot\" and (.body | contains(\"${MARKER}\"))) | .id" \
+            | head -n 1 || true)
+          BODY_FILE="$BODY_FILE" node -e '
+            const fs = require("node:fs");
+            const body = fs.readFileSync(process.env.BODY_FILE, "utf8").slice(0, 65000);
+            fs.writeFileSync("comment-payload.json", JSON.stringify({ body }));
+          '
+          if [[ -n "$EXISTING_ID" ]]; then
+            gh api --method PATCH "repos/${REPO}/issues/comments/${EXISTING_ID}" --input comment-payload.json >/dev/null
+          else
+            gh api --method POST "repos/${REPO}/issues/${PR_NUMBER}/comments" --input comment-payload.json >/dev/null
+          fi
