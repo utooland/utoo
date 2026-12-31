@@ -266,6 +266,23 @@ describe("DevTaskTracker lifecycle", () => {
     expect(staleRelease).toHaveBeenCalledTimes(1);
   });
 
+  it("allows local update and save callbacks to be reused in a new session", () => {
+    const tracker = new DevTaskTracker();
+    const onUpdate = vi.fn();
+    const onSave = vi.fn();
+    for (let i = 1; i <= 2; i++) {
+      const gen = tracker.beginDev(onUpdate, onSave);
+      const session = tracker.commitDev(gen, { free: vi.fn() });
+      tracker.dispatchDevUpdate(gen, {});
+      tracker.dispatchPersistentCacheSave(gen, { saveStatus: "written" });
+      tracker.stopSession(session);
+      tracker.dispatchDevUpdate(gen, {});
+      tracker.dispatchPersistentCacheSave(gen, { saveStatus: "skipped" });
+      expect(onUpdate).toHaveBeenCalledTimes(i);
+      expect(onSave).toHaveBeenCalledTimes(i);
+    }
+  });
+
   it("releases proxies idempotently across repeated releaseComlinkProxy calls", () => {
     const release = vi.fn();
     const proxyFn = Object.assign(() => {}, {

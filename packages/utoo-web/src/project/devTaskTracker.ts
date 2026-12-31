@@ -40,9 +40,14 @@ export function releaseComlinkProxy(fn: unknown): void {
   if (releasedProxies.has(fn)) {
     return;
   }
-  releasedProxies.add(fn);
   const releasable = fn as { [comlink.releaseProxy]?: () => void };
-  releasable[comlink.releaseProxy]?.();
+  const release = releasable[comlink.releaseProxy];
+  if (typeof release === "function") {
+    // Only Comlink proxies become unusable after release. Local listeners
+    // can be subscribed again, including in another dev session.
+    releasedProxies.add(fn);
+    release.call(fn);
+  }
 }
 
 function invokeComlinkCallback<TArgs extends unknown[]>(
