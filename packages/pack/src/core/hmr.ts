@@ -498,7 +498,7 @@ export async function createHotReloader(
       }
 
       if (hasBlockingIssues(state.clientIssues)) {
-        return;
+        continue;
       }
 
       for (const payload of state.hmrPayloads.values()) {
@@ -847,15 +847,26 @@ export async function createHotReloader(
     const subscription = project!.hmrEvents(id, expectedVersion);
     state.subscriptions.set(id, subscription);
     const issueKey = getClientIssueKey(id);
+    // A pending next() can settle after unsubscribe, even after the same
+    // socket has subscribed to this path again.
+    const isCurrent = () =>
+      clientStates.get(client) === state &&
+      state.subscriptions.get(id) === subscription;
 
     try {
       await consumeHmrSubscription(
         subscription,
-        (data) =>
-          processIssues(state.clientIssues, issueKey, data, false, true),
-        (data) => sendTurbopackMessage(client, data),
+        (data) => {
+          if (!isCurrent()) return;
+          processIssues(state.clientIssues, issueKey, data, false, true);
+          if (data.type === "issues") flushPendingUpdates(state);
+        },
+        (data) => {
+          if (isCurrent()) sendTurbopackMessage(client, data);
+        },
       );
     } catch (e) {
+      if (!isCurrent()) return;
       // The client might be using an HMR session from a previous server, tell them
       // to fully reload the page to resolve the issue. We can't use
       // `hotReloader.send` since that would force every connected client to
@@ -866,7 +877,22 @@ export async function createHotReloader(
       };
       sendToClient(client, reloadAction);
       client.close();
-      return;
+    } finally {
+      // Keep the terminal update queued for delivery on natural completion.
+      if (isCurrent()) releaseSubscription(state, id);
+    }
+  }
+
+  function flushPendingUpdates(state: ClientState) {
+    if (state.hmrPayloads.size || state.turbopackUpdates.length) {
+      sendEnqueuedMessagesDebounce();
+    }
+  }
+
+  function releaseSubscription(state: ClientState, id: string) {
+    state.subscriptions.delete(id);
+    if (state.clientIssues.delete(getClientIssueKey(id))) {
+      flushPendingUpdates(state);
     }
   }
 
@@ -877,8 +903,13 @@ export async function createHotReloader(
     }
 
     const subscription = state.subscriptions.get(id);
-    subscription?.return!();
-    state.clientIssues.delete(getClientIssueKey(id));
+    if (state.turbopackUpdates.length) {
+      state.turbopackUpdates = state.turbopackUpdates.filter(
+        (update) => update.resource.path !== id,
+      );
+    }
+    releaseSubscription(state, id);
+    void subscription?.return?.();
   }
 
   async function handleEntrypointsSubscription() {

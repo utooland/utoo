@@ -921,7 +921,11 @@ export class Project implements ProjectEndpoint {
     this.#throwIfDisposed();
     let unsubscribed = false;
     let subscriberId: number | undefined;
-    const proxied = comlink.proxy(callback);
+    // A worker message may already be queued when the caller unsubscribes.
+    const proxied = comlink.proxy((message: UpdateMessage) => {
+      if (unsubscribed || this.#disposed) return;
+      return callback(message);
+    });
     const releaseProxied = () => {
       (proxied as { [comlink.releaseProxy]?: () => void })[
         comlink.releaseProxy
