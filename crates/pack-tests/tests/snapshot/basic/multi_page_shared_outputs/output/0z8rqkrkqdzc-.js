@@ -1,7 +1,6 @@
-(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,(()=>{"use strict";return["[project]/basic/multi_page_shared_outputs/input/actions.js [client] (ecmascript)",((__turbopack_context__) => {
+(()=>{"use strict";(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,"[project]/basic/multi_page_shared_outputs/input/actions.js [client] (ecmascript)",((__turbopack_context__) => {
 
 
-var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$multi_page_shared_outputs$2f$input$2f$actions$2e$js__$5b$server$5d$__$28$ecmascript$2c$__server__reference$29$__ = __turbopack_context__.i("[project]/basic/multi_page_shared_outputs/input/actions.js [server] (ecmascript, server reference)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$multi_page_shared_outputs$2f$input$2f$transport$2e$js__$5b$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/multi_page_shared_outputs/input/transport.js [client] (ecmascript)");
 ;
 ;
@@ -34,8 +33,6 @@ __turbopack_context__.s([
     0,
     createServerReference
 ]);
-})]})(),"[project]/basic/multi_page_shared_outputs/input/actions.js [server] (ecmascript, server reference)",(function(__turbopack_context__){
+})]);})()
 
-})]);
-
-//# sourceMappingURL=400-7_cwyjmse.js.map
+//# sourceMappingURL=0z8rqkrkqdzc-.js.map

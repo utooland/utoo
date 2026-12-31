@@ -2,7 +2,14 @@ use anyhow::{Result, bail};
 use turbo_rcstr::rcstr;
 use turbo_tasks::{ResolvedVc, Vc};
 use turbopack::{ModuleAssetContext, transition::Transition};
-use turbopack_core::{compile_time_info::CompileTimeInfo, ident::Layer, module::Module};
+use turbopack_core::{
+    compile_time_info::CompileTimeInfo,
+    context::{AssetContext, ProcessResult},
+    ident::Layer,
+    module::Module,
+    reference_type::ReferenceType,
+    source::Source,
+};
 use turbopack_ecmascript::chunk::EcmascriptChunkPlaceable;
 use turbopack_resolve::resolve_options_context::ResolveOptionsContext;
 
@@ -41,6 +48,19 @@ impl ServerReferenceTransition {
         }
         .cell()
     }
+
+    /// Both explicit entries and proxy targets resolve through the same
+    /// server layer, without inheriting the caller's client transitions.
+    #[turbo_tasks::function]
+    pub fn server_context(&self) -> Vc<ModuleAssetContext> {
+        ModuleAssetContext::new(
+            Vc::default(),
+            *self.server_compile_time_info,
+            *self.server_module_options_context,
+            *self.server_resolve_options_context,
+            Layer::new_with_user_friendly_name(rcstr!("server"), rcstr!("Nodejs")),
+        )
+    }
 }
 
 #[turbo_tasks::value_impl]
@@ -52,33 +72,29 @@ impl Transition for ServerReferenceTransition {
     /// `[client]`. We switch to `[server]` so the server-processed module
     /// gets a distinct ident like `actions.ts [server] (ecmascript)`.
     #[turbo_tasks::function]
-    async fn process_context(
+    fn process_context(
         self: Vc<Self>,
         _module_asset_context: Vc<ModuleAssetContext>,
-    ) -> Result<Vc<ModuleAssetContext>> {
-        let this = self.await?;
-
-        // Use a server-specific layer instead of inheriting the caller's layer
-        let layer = Layer::new_with_user_friendly_name(rcstr!("server"), rcstr!("Nodejs"));
-
-        // Use empty transitions — the server context should NOT inherit the
-        // client's "server-reference" transition to avoid infinite recursion
-        Ok(ModuleAssetContext::new(
-            Vc::default(),
-            *this.server_compile_time_info,
-            *this.server_module_options_context,
-            *this.server_resolve_options_context,
-            layer,
-        ))
+    ) -> Vc<ModuleAssetContext> {
+        self.server_context()
     }
 
     #[turbo_tasks::function]
-    async fn process_module(
+    async fn process(
         self: Vc<Self>,
-        module: Vc<Box<dyn Module>>,
+        source: Vc<Box<dyn Source>>,
         _context: Vc<ModuleAssetContext>,
-    ) -> Result<Vc<Box<dyn Module>>> {
-        let module = module.to_resolved().await?;
+        _reference_type: ReferenceType,
+    ) -> Result<Vc<ProcessResult>> {
+        // The proxy's side-effect import denotes a server entry. Processing
+        // it as an evaluation-only import would discard the target before
+        // this transition can wrap it in a sideEffects: false package.
+        let result = self
+            .server_context()
+            .process(source, ReferenceType::Entry(Default::default()));
+        let ProcessResult::Module(module) = *result.await? else {
+            return Ok(result);
+        };
 
         let Some(server_module) =
             ResolvedVc::try_sidecast::<Box<dyn EcmascriptChunkPlaceable>>(module)
@@ -88,9 +104,9 @@ impl Transition for ServerReferenceTransition {
 
         let ident = module.ident().to_resolved().await?;
 
-        Ok(Vc::upcast(ServerReferenceModule::new(
-            *ident,
-            *server_module,
-        )))
+        let marker = ServerReferenceModule::new(*ident, *server_module)
+            .to_resolved()
+            .await?;
+        Ok(ProcessResult::Module(ResolvedVc::upcast(marker)).cell())
     }
 }

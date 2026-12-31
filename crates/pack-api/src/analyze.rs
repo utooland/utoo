@@ -135,45 +135,39 @@ pub struct AnalyzeModuleIndex {
     pub worker_entries: Vec<AnalyzeWorkerEntry>,
 }
 
-#[turbo_tasks::value(transparent)]
-struct AnalyzeModuleGraphs(Vec<ResolvedVc<ModuleGraph>>);
-
 #[turbo_tasks::function]
-async fn analyze_module_index(
-    module_graphs: Vc<AnalyzeModuleGraphs>,
-) -> Result<Vc<AnalyzeModuleIndex>> {
+async fn analyze_module_index(graph: Vc<ModuleGraph>) -> Result<Vc<AnalyzeModuleIndex>> {
     let mut all_modules = FxIndexSet::default();
     let mut sync_dependents: AnalyzeSyncDependents = FxHashMap::default();
     let mut registrations = FxIndexSet::default();
-    for graph in module_graphs.await?.iter().copied().try_join().await? {
-        graph.traverse_edges_dfs(
-            graph.all_entry_modules(),
-            &mut (),
-            |parent, node, _| {
-                all_modules.insert(node);
-                if let Some((importer, reference)) = parent {
-                    if !matches!(
-                        reference.chunking_type,
-                        ChunkingType::Async
-                            | ChunkingType::NamedAsync(_)
-                            | ChunkingType::Traced { .. }
-                            | ChunkingType::Isolated { .. }
-                    ) {
-                        sync_dependents.entry(node).or_default().push(importer);
-                    }
-                    if let Some(marker) =
-                        ResolvedVc::try_downcast_type::<ServiceWorkerEntryModule>(node)
-                    {
-                        registrations.insert((importer, marker));
-                    }
+    let graph = graph.await?;
+    graph.traverse_edges_dfs(
+        graph.all_entry_modules(),
+        &mut (),
+        |parent, node, _| {
+            all_modules.insert(node);
+            if let Some((importer, reference)) = parent {
+                if !matches!(
+                    reference.chunking_type,
+                    ChunkingType::Async
+                        | ChunkingType::NamedAsync(_)
+                        | ChunkingType::Traced { .. }
+                        | ChunkingType::Isolated { .. }
+                ) {
+                    sync_dependents.entry(node).or_default().push(importer);
                 }
-                Ok(GraphTraversalAction::Continue)
-            },
-            |_, _, _| Ok(()),
-            true,
-            false,
-        )?;
-    }
+                if let Some(marker) =
+                    ResolvedVc::try_downcast_type::<ServiceWorkerEntryModule>(node)
+                {
+                    registrations.insert((importer, marker));
+                }
+            }
+            Ok(GraphTraversalAction::Continue)
+        },
+        |_, _, _| Ok(()),
+        true,
+        false,
+    )?;
     let mut modules = Vec::with_capacity(all_modules.len());
     let mut by_ident = FxHashMap::default();
     let idents_and_paths = all_modules
@@ -799,27 +793,26 @@ async fn analyze_output_assets(
 }
 
 #[turbo_tasks::function]
-async fn analyze_module_graphs(module_graphs: Vc<AnalyzeModuleGraphs>) -> Result<Vc<FileContent>> {
-    let module_index = analyze_module_index(module_graphs).await?;
+async fn analyze_module_graph(module_graph: Vc<ModuleGraph>) -> Result<Vc<FileContent>> {
+    let module_index = analyze_module_index(module_graph).await?;
     let mut builder = ModulesDataBuilder::new(module_index.module_index_hash.clone());
 
     let mut all_edges = FxIndexSet::default();
     let mut all_async_edges = FxIndexSet::default();
     let mut all_traced_edges = FxIndexSet::default();
-    for module_graph in module_graphs.await?.iter().copied().try_join().await? {
-        trace::traverse_edges(
-            &module_graph,
-            module_graph.all_entry_modules(),
-            |from, to, kind| {
-                match kind {
-                    EdgeKind::Sync => all_edges.insert((from, to)),
-                    EdgeKind::Async => all_async_edges.insert((from, to)),
-                    EdgeKind::Traced => all_traced_edges.insert((from, to)),
-                };
-                Ok(())
-            },
-        )?;
-    }
+    let module_graph = module_graph.await?;
+    trace::traverse_edges(
+        &module_graph,
+        module_graph.all_entry_modules(),
+        |from, to, kind| {
+            match kind {
+                EdgeKind::Sync => all_edges.insert((from, to)),
+                EdgeKind::Async => all_async_edges.insert((from, to)),
+                EdgeKind::Traced => all_traced_edges.insert((from, to)),
+            };
+            Ok(())
+        },
+    )?;
 
     type ModulePair = (ResolvedVc<Box<dyn Module>>, ResolvedVc<Box<dyn Module>>);
     async fn mapper((from, to): ModulePair) -> Result<Option<(RcStr, RcStr)>> {

@@ -1,5 +1,5 @@
 (globalThis["TURBOPACK"] || (globalThis["TURBOPACK"] = [])).push([
     "object"==typeof document?document.currentScript:void 0,
-    {"otherChunks":["2-rqvvn9ynce8.js"],"runtimeModuleIds":["[project]/basic/server_function/input/index.ts [client] (ecmascript)"]}
+    {"otherChunks":["0z8rqkrkqdzc-.js"],"runtimeModuleIds":["[project]/basic/multi_page_shared_outputs/input/b.js [client] (ecmascript)"]}
 ]);
 // Dummy runtime
