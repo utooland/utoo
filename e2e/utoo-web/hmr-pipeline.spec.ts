@@ -384,6 +384,106 @@ const WRITE_FIXTURE_SCRIPT = `
   }
 `;
 
+for (const chunkFilename of [
+  "static/[name].js",
+  "static/[name].[contenthash].js",
+]) {
+  test(`preview activates nested lazy imports with ${chunkFilename}`, async ({
+    page,
+  }) => {
+    const errors = await bootHmrPage(page, "/lazy-preview");
+    const manifests: number[] = [];
+    page.on("response", (response) => {
+      if (
+        response.fromServiceWorker() &&
+        response.url().includes("lazy-compilation-")
+      ) {
+        manifests.push(response.status());
+      }
+    });
+    const result = await page.evaluate(async (chunkFilename) => {
+      const { project } = window as any;
+      await project.mkdir("src/nested", { recursive: true });
+      await project.writeFile(
+        "src/main.js",
+        'window.load = () => import("./nested/view.js").then(m => m.default())',
+      );
+      await project.writeFile(
+        "src/nested/view.js",
+        'export default async () => (await import("./detail.js")).default',
+      );
+      await project.writeFile(
+        "src/nested/detail.js",
+        'window.loaded = true; export default "LAZY_DETAIL"',
+      );
+      let ready!: () => void;
+      const built = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const issues: unknown[] = [];
+      const session = await project.dev({
+        config: {
+          entry: [{ import: "./src/main.js", name: "main" }],
+          output: {
+            publicPath: "/preview/",
+            filename: "static/[name].js",
+            chunkFilename,
+            path: "dist",
+          },
+          devServer: { hot: true, lazyDynamicImports: true },
+          stats: true,
+          sourceMaps: false,
+        },
+        onUpdate: (result: { issues: unknown[] }) => {
+          issues.push(...result.issues);
+          ready();
+        },
+      });
+      await built;
+      const files = await project.readdir("dist/static");
+      const initial = await Promise.all(
+        files
+          .filter(({ name }: { name: string }) => name.endsWith(".js"))
+          .map(({ name }: { name: string }) =>
+            project.readFile(`dist/static/${name}`, "utf8"),
+          ),
+      );
+      const stats = JSON.parse(
+        await project.readFile("dist/stats.json", "utf8"),
+      );
+      const scripts = stats.entrypoints.main.chunks
+        .filter((name: string) => name.endsWith(".js"))
+        .map((name: string) => `<script src="./${name}"></script>`)
+        .join("");
+      await project.writeFile(
+        "dist/index.html",
+        `<!doctype html><body>${scripts}`,
+      );
+      const frame = document.createElement("iframe");
+      const loaded = new Promise((resolve) => {
+        frame.onload = resolve;
+      });
+      frame.src = "/preview/index.html";
+      document.body.append(frame);
+      await loaded;
+      const view = frame.contentWindow as any;
+      const deferred =
+        !view.loaded && !initial.join("").includes("LAZY_DETAIL");
+      const values = await Promise.all([view.load(), view.load()]);
+      await session.close();
+      await project.dispose();
+      return { values, deferred, issues };
+    }, chunkFilename);
+    expect(result).toEqual({
+      values: ["LAZY_DETAIL", "LAZY_DETAIL"],
+      deferred: true,
+      issues: [],
+    });
+    expect(manifests).toEqual([200, 200]);
+    expect(errors).toEqual([]);
+  });
+}
+
 test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
   test("preserves immediate edits occurring before initial hmrSubscribe baseline settles via expectedVersion across absolute and relative script URLs", async ({
     page,

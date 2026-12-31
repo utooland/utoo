@@ -177,6 +177,12 @@ impl Project {
         pack::stop_dev_project().await.map_err(to_js_error)
     }
 
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = resolveLazyChunk)]
+    pub async fn resolve_lazy_chunk(path: &str) -> Result<Option<String>, JsError> {
+        pack::resolve_lazy_chunk(path).await.map_err(to_js_error)
+    }
+
     /// Subscribe to HMR events for a specific identifier.
     /// Returns a RootTask that must be held by JS to keep the subscription active.
     #[cfg(feature = "utoopack")]
