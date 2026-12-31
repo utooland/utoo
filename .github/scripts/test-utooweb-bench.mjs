@@ -175,13 +175,20 @@ test("a full benchmark can only reuse the same PR, head, base and release build"
     writeFileSync(metadata, JSON.stringify({ ...release, ...changes }));
     const result = execute(
       cwd,
-      'gh() { if [[ "$1" == api ]]; then echo 42; fi; }\n' +
+      `gh() {
+        case "$2" in
+          */git/commits/*) echo "$MERGE_BASE" ;;
+          */runs*) echo 42 ;;
+          download) return 0 ;;
+          *) return 9 ;;
+        esac
+      }\n` +
         step("ci", "Reuse the tested release for a full benchmark"),
       {
         GITHUB_REPOSITORY: "org/test",
         PR_NUMBER: "17",
         HEAD_SHA: head,
-        BASE_SHA: base,
+        MERGE_BASE: base,
         GITHUB_SHA: build,
       },
     );

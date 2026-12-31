@@ -75,7 +75,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/utooweb-ci.yml/runs?event=pull_request&status=success&head_sha=$HEAD_SHA&per_page=1" --jq '.workflow_runs[0].id // empty')
@@ -84,9 +83,11 @@ jobs:
             exit 0
           fi
           cd candidate-artifact
-          if [[ -s utoo-web.tgz && -s pack-shared.tgz ]] && jq -e '
+          # Use the same first parent as the pack step. The PR base can lag behind the tested merge.
+          BASE_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq '.parents[0].sha')
+          if [[ -s utoo-web.tgz && -s pack-shared.tgz ]] && jq -e --arg base "$BASE_SHA" '
             select(.pr_number == (env.PR_NUMBER | tonumber) and .head_sha == env.HEAD_SHA and
-                   .base_sha == env.BASE_SHA and .build_sha == env.GITHUB_SHA and .build_profile == "release")
+                   .base_sha == $base and .build_sha == env.GITHUB_SHA and .build_profile == "release")
             | .is_full_bench = true' metadata.json > full.json; then
             mv full.json metadata.json
             echo "matched=true" >> "$GITHUB_OUTPUT"
