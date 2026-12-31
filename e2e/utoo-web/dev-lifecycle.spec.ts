@@ -1208,6 +1208,59 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
   });
 });
 
+test("WASM workers measure elapsed time from a common performance origin", async ({
+  page,
+}) => {
+  // Read the actual import passed to WASM without changing the browser clock.
+  const workerHook = `
+    for (const name of ["instantiate", "instantiateStreaming"]) {
+      const instantiate = WebAssembly[name];
+      if (!instantiate) continue;
+      WebAssembly[name] = function (module, imports) {
+        for (const namespace of Object.values(imports)) {
+          for (const [key, fn] of Object.entries(namespace)) {
+            if (!key.startsWith("__wbg_now_")) continue;
+            // Date.now ignores the receiver. Debug bindings wrap both in
+            // zero-argument functions, so arity cannot distinguish them.
+            fn({ now() { self.__readClock = () => fn(performance); return 0; } });
+          }
+        }
+        return instantiate.apply(WebAssembly, arguments);
+      };
+    }
+  `;
+  const first = page.waitForEvent("worker");
+  const errors = await bootMinimalProject(page, "/clock-a", { workerHook });
+  const sample = async (worker: import("@playwright/test").Worker) =>
+    worker.evaluate(() => {
+      const before = performance.timeOrigin + performance.now();
+      const instant = (self as any).__readClock();
+      const after = performance.timeOrigin + performance.now();
+      return { origin: performance.timeOrigin, before, instant, after };
+    });
+
+  const a = await first;
+  const start = await sample(a);
+  await page.evaluate(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  });
+  const other = await page.context().newPage();
+  const second = other.waitForEvent("worker");
+  const otherErrors = await bootMinimalProject(other, "/clock-b", { workerHook });
+  const middle = await sample(await second);
+  const end = await sample(a);
+  await other.evaluate(() => (window as any).project.dispose());
+  await other.close();
+  await page.evaluate(() => (window as any).project.dispose());
+  expect(middle.origin - start.origin).toBeGreaterThan(50);
+  for (const [from, to] of [[start, middle], [middle, end]]) {
+    const elapsed = to.instant - from.instant;
+    expect(elapsed).toBeGreaterThanOrEqual(to.before - from.after - 1);
+    expect(elapsed).toBeLessThanOrEqual(to.after - from.before + 1);
+  }
+  expect([...errors, ...otherErrors]).toEqual([]);
+});
+
 test("rejects missing Worker and WASM assets during mount and allows retry", async ({
   page,
 }) => {
