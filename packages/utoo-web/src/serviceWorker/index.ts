@@ -269,11 +269,9 @@ function handleFetch(event: FetchEvent) {
               resolveScopedProjectPath(url.pathname, host.scope) !== null,
           );
     event.respondWith(
-      waitForHost(ready).then(() => {
-        if (event.clientId && !ownerOf(event.clientId))
-          return fetch(event.request);
-        return route(event, url.pathname) ?? fetch(event.request);
-      }),
+      waitForHost(ready).then(
+        () => route(event, url.pathname) ?? fetch(event.request),
+      ),
     );
     return;
   }
@@ -304,13 +302,13 @@ function route(
   let match: Preview | undefined;
   for (const preview of hosts.values()) {
     if (pathFor(preview) === null) continue;
-    if (owners.has(event.clientId)) {
-      return unavailable();
-    }
+    // A surviving frame from a disposed host cannot be reclaimed after a
+    // restart. Only an initial navigation without a client ID can fall back
+    // to the single matching preview.
+    if (event.clientId) return unavailable();
     if (
       (hosts.size > 1 || recovering) &&
       event.request.destination === "iframe" &&
-      !event.clientId &&
       event.resultingClientId &&
       event.request.referrer !== event.request.url
     ) {

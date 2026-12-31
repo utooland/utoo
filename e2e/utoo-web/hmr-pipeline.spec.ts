@@ -379,9 +379,18 @@ test("the first preview requests after a worker restart recover both hosts and e
     checkPreview(other, "B", "/preview/", true),
   ]);
   await other.evaluate(() => (window as any).project.dispose());
-  await other.close();
   await stopPreviewWorker(page);
   await checkPreview(page, "A");
+  // An old iframe can still issue requests after its host has been disposed.
+  // Its ID is absent from the live hosts' handshakes after this restart.
+  const orphanReads = await other.evaluate(async () => {
+    const frame = document.querySelector("iframe")!.contentWindow!;
+    const first = await frame.fetch("/preview/id.js");
+    const second = await frame.fetch("/preview/id.js");
+    return [first.status, second.status];
+  });
+  expect(orphanReads).toEqual([503, 503]);
+  await other.close();
   await page.evaluate(() => (window as any).project.dispose());
   expect([...errors, ...otherErrors]).toEqual([]);
 });
