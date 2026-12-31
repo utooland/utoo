@@ -1064,15 +1064,23 @@ async function serverScenario(
       'export const shared = globalThis.shared ?? "shared-in-each-environment";';
     sources["server-main.js"] +=
       'import { perform } from "./actions.js"; globalThis.serverAction = perform;';
+    // The primary runtime must also register a function that only the lazy
+    // page and the secondary server entry import directly.
+    sources["function-lazy.js"] +=
+      'import { lookup } from "./lookup.js"; export const other = () => lookup();';
+    sources["lookup.js"] =
+      '"use server"; export async function lookup() { return "private-lookup-result"; }';
     sources["secondary.js"] =
-      'import { perform } from "./actions.js"; globalThis.secondaryAction = perform;';
+      'import { perform } from "./actions.js"; import { lookup } from "./lookup.js"; globalThis.secondaryActions = [perform, lookup];';
   }
   fs.mkdirSync(inputPath, { recursive: true });
-  // The implicit entry is discovered only through the proxy's transition.
-  // A package's side-effect declaration must not erase that edge.
+  // Keep the proxy transition for both implicit and named runtimes, even
+  // when the package declares that its modules have no side effects.
   fs.writeFileSync(
     path.join(projectPath, "package.json"),
-    withFragments ? '{"private":true,"sideEffects":false}' : '{"private":true}',
+    withFragments || withFunctionEntry
+      ? '{"private":true,"sideEffects":false}'
+      : '{"private":true}',
   );
   for (const [name, contents] of Object.entries(sources))
     fs.writeFileSync(path.join(inputPath, name), contents);
@@ -1364,13 +1372,18 @@ async function serverScenario(
       verify(
         findReport("/src/secondary.js", "server"),
         "/src/secondary.js",
-        ["/src/actions.js", "/src/action-private.js"],
+        ["/src/actions.js", "/src/action-private.js", "/src/lookup.js"],
         ["/src/transport.js", "/src/admin-only.js"],
       );
       assert.equal(
         server.entry.path,
         findReport("/src/server-main.js", "server").entry.path,
         "Server Functions must belong to the primary configured server entry",
+      );
+      assert.equal(
+        findReport("/src/lookup.js", "server").entry.path,
+        server.entry.path,
+        "A function discovered through a lazy page must join the primary entry",
       );
     }
     if (functionCase) {
@@ -1453,7 +1466,7 @@ async function serverScenario(
       assert.match(client, /lazy-client-call/);
       assert.doesNotMatch(
         client,
-        /server-action-secret|node:sqlite|DatabaseSync|server_value/,
+        /server-action-secret|private-lookup-result|node:sqlite|DatabaseSync|server_value/,
       );
       const server = Object.entries(readFiles(serverOutput))
         .filter(([file]) => file.endsWith(".js"))
@@ -1461,6 +1474,8 @@ async function serverScenario(
         .join("\n");
       assert.match(server, /server-action-secret/);
       assert.match(server, /node:sqlite/);
+      if (withFunctionEntry)
+        assert.equal(server.match(/private-lookup-result/g)?.length, 1);
       assert.equal(
         server.match(/SELECT 123 AS server_value/g)?.length,
         1,
@@ -1480,18 +1495,24 @@ async function serverScenario(
         await require(path.join(serverOutput, entry));
         const { actions, serverAction } = globalThis as typeof globalThis & {
           actions: ((value: string) => Promise<string>)[];
-          serverAction?: unknown;
+          serverAction?: (value: string) => Promise<string>;
         };
         assert.equal(
           actions.length,
-          1,
-          "register the implementation only once",
+          withFunctionEntry ? 2 : 1,
+          "register each implementation once in the primary entry",
         );
-        if (withFunctionEntry) assert.equal(serverAction, actions[0]);
+        const perform = withFunctionEntry ? serverAction : actions[0];
+        assert(perform && actions.includes(perform));
         assert.equal(
-          await actions[0]("!"),
+          await perform("!"),
           "123server-action-secretshared-in-each-environment!",
         );
+        if (withFunctionEntry) {
+          const lookup = actions.find((action) => action !== perform);
+          assert(lookup);
+          assert.equal(await lookup(""), "private-lookup-result");
+        }
       }
     }
     const statsAt = (output: string) =>
