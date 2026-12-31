@@ -1,9 +1,11 @@
-(()=>{"use strict";(self.TURBOPACK||(self.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,"[@utoo/pack-runtime]/react-refresh/internal/helpers.ts [client] (ecmascript)",((__turbopack_context__) => {
+(function(){"use strict";(self.TURBOPACK||(self.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,"[@utoo/pack-runtime]/react-refresh/internal/helpers.ts [client] (ecmascript)",(function(__turbopack_context__){
 
 
 __turbopack_context__.s([
     "default",
-    ()=>__TURBOPACK__default__export__
+    function() {
+        return __TURBOPACK__default__export__;
+    }
 ]);
 /**
  * MIT License
@@ -159,7 +161,7 @@ var __TURBOPACK__default__export__ = {
     getRefreshBoundarySignature: getRefreshBoundarySignature,
     scheduleUpdate: scheduleUpdate
 };
-}),"[@utoo/pack-runtime]/react-refresh/internal/react-refresh-runtime.development.js [client] (ecmascript)",((__turbopack_context__, module, exports) => {
+}),"[@utoo/pack-runtime]/react-refresh/internal/react-refresh-runtime.development.js [client] (ecmascript)",(function(__turbopack_context__, module, exports){
 
 
 // react@0.18.0: https://unpkg.com/react-refresh@0.18.0/cjs/react-refresh-runtime.development.js
@@ -396,7 +398,7 @@ var __TURBOPACK__default__export__ = {
     exports.register = register;
     exports.setSignature = setSignature;
 }();
-}),"[project]/hmr/refresh_host_exports/input/index.js [client] (ecmascript)",((__turbopack_context__) => {
+}),"[project]/hmr/refresh_host_exports/input/index.js [client] (ecmascript)",(function(__turbopack_context__){
 
 
 __turbopack_context__.s([]);
@@ -415,7 +417,7 @@ globalThis.refreshHostExports = {
     runtime: __TURBOPACK__imported__module__$5b40$utoo$2f$pack$2d$runtime$5d2f$react$2d$refresh$2f$internal$2f$react$2d$refresh$2d$runtime$2e$development$2e$js__$5b$client$5d$__$28$ecmascript$29$__["default"],
     userTypeof: userTypeof
 };
-}),"[project]/hmr/refresh_host_exports/input/swc-typeof.cjs [client] (ecmascript)",((__turbopack_context__, module, exports) => {
+}),"[project]/hmr/refresh_host_exports/input/swc-typeof.cjs [client] (ecmascript)",(function(__turbopack_context__, module, exports){
 
 
 // @swc/helpers 0.5.15, MIT. Keep its actual constructor probe: an empty helper

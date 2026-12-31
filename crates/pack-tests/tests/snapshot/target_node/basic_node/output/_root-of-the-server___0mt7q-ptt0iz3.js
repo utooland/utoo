@@ -3,10 +3,11 @@ module.exports=["[project]/target_node/basic_node/input/index.ts [server] (ecmas
 
 var __TURBOPACK__imported__module__$5b$externals$5d2f$node$3a$path__$5b$external$5d$__$28$node$3a$path$2c$__cjs$29$__ = __turbopack_context__.i("[externals]/node:path [external] (node:path, cjs)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$target_node$2f$basic_node$2f$input$2f$utils$2e$ts__$5b$server$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/target_node/basic_node/input/utils.ts [server] (ecmascript)");
+const __TURBOPACK__imported__binding__greet__from__imported__module__$5b$project$5d2f$target_node$2f$basic_node$2f$input$2f$utils$2e$ts__$5b$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$target_node$2f$basic_node$2f$input$2f$utils$2e$ts__$5b$server$5d$__$28$ecmascript$29$__["f"];
 ;
 ;
 const name = process.env.USER ?? "world";
-const message = (0, __TURBOPACK__imported__module__$5b$project$5d2f$target_node$2f$basic_node$2f$input$2f$utils$2e$ts__$5b$server$5d$__$28$ecmascript$29$__["f"])(name);
+const message = __TURBOPACK__imported__binding__greet__from__imported__module__$5b$project$5d2f$target_node$2f$basic_node$2f$input$2f$utils$2e$ts__$5b$server$5d$__$28$ecmascript$29$__(name);
 console.log(message);
 console.log("cwd:", process.cwd());
 console.log("dirname:", __TURBOPACK__imported__module__$5b$externals$5d2f$node$3a$path__$5b$external$5d$__$28$node$3a$path$2c$__cjs$29$__["default"].dirname("/foo/bar/baz.txt"));

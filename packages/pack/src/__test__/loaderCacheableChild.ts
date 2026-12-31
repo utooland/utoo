@@ -33,7 +33,7 @@ async function main() {
       },
     },
     project,
-    project,
+    process.argv[3] ?? project,
   );
 }
 

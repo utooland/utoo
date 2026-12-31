@@ -51,7 +51,9 @@ use crate::{
             swc_ecma_transform_plugins::get_swc_ecma_transform_plugin_rule,
             type_only_import::get_type_only_import_rule,
         },
-        webpack_rules::{WebpackLoaderBuiltinCondition, webpack_loader_options},
+        webpack_rules::{
+            WebpackLoaderBuiltinCondition, emitted_files_location, webpack_loader_options,
+        },
     },
     transform_options::{
         get_decorators_transform_options, get_jsx_transform_options,
@@ -139,12 +141,14 @@ async fn tracing_compile_time_info() -> Result<Vc<CompileTimeInfo>> {
 #[turbo_tasks::function]
 pub async fn get_server_module_options_context(
     project_path: FileSystemPath,
+    output_root: FileSystemPath,
     execution_context: ResolvedVc<ExecutionContext>,
     env: ResolvedVc<Environment>,
     mode: Vc<Mode>,
     config: Vc<Config>,
 ) -> Result<Vc<ModuleOptionsContext>> {
     let mode_ref = mode.await?;
+    let emitted_files_location = emitted_files_location(output_root).to_resolved().await?;
 
     let tsconfig = get_typescript_transform_options(project_path.clone())
         .to_resolved()
@@ -172,12 +176,22 @@ pub async fn get_server_module_options_context(
     let mut foreign_conditions = loader_conditions.clone();
     foreign_conditions.insert(WebpackLoaderBuiltinCondition::Foreign);
 
-    let foreign_enable_webpack_loaders =
-        *webpack_loader_options(project_path.clone(), config, foreign_conditions).await?;
+    let foreign_enable_webpack_loaders = *webpack_loader_options(
+        project_path.clone(),
+        config,
+        *emitted_files_location,
+        foreign_conditions,
+    )
+    .await?;
 
     // Now creates a webpack rules that applies to all codes.
-    let enable_webpack_loaders =
-        *webpack_loader_options(project_path.clone(), config, loader_conditions).await?;
+    let enable_webpack_loaders = *webpack_loader_options(
+        project_path.clone(),
+        config,
+        *emitted_files_location,
+        loader_conditions,
+    )
+    .await?;
 
     let module_fragments_enabled_for_user_code = *config
         .module_fragments_enabled_for_user_code(mode_ref.is_development())
@@ -244,6 +258,7 @@ pub async fn get_server_module_options_context(
         postcss_package: Some(get_postcss_package_mapping(config).to_resolved().await?),
         config_location: PostCssConfigLocation::ProjectPathOrLocalPath,
         config_content: postcss_config_content,
+        emitted_files_location: Some(emitted_files_location),
         ..Default::default()
     });
 

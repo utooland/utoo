@@ -7,7 +7,8 @@
 "use strict";
 
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/react.js [library-server] (ecmascript)");
-const ambient = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].createElement("section", null, "ambient declaration");
+const __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"];
+const ambient = /*#__PURE__*/ __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement("section", null, "ambient declaration");
 __turbopack_context__.s([
     "f",
     0,
@@ -37,8 +38,9 @@ __turbopack_context__.s([
 "use strict";
 
 /** @jsxRuntime automatic */ /** @jsxImportSource ./automatic-runtime */ var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$automatic$2d$runtime$2f$jsx$2d$runtime$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/automatic-runtime/jsx-runtime.js [library-server] (ecmascript)");
+const __TURBOPACK__imported__binding__jsx__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$automatic$2d$runtime$2f$jsx$2d$runtime$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$automatic$2d$runtime$2f$jsx$2d$runtime$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["f"];
 ;
-const automatic = /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$automatic$2d$runtime$2f$jsx$2d$runtime$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["f"])("section", {
+const automatic = /*#__PURE__*/ __TURBOPACK__imported__binding__jsx__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$automatic$2d$runtime$2f$jsx$2d$runtime$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__("section", {
     children: "automatic directive"
 });
 __turbopack_context__.s([
@@ -51,8 +53,9 @@ __turbopack_context__.s([
 "use strict";
 
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/react.js [library-server] (ecmascript)");
-const bareJsx = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].createElement("section", null, "jsx");
-const fragmentJsx = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].createElement(__TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].Fragment, null, "jsx fragment");
+const __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"];
+const bareJsx = /*#__PURE__*/ __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement("section", null, "jsx");
+const fragmentJsx = /*#__PURE__*/ __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement(__TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.Fragment, null, "jsx fragment");
 __turbopack_context__.s([
     "P",
     0,
@@ -84,7 +87,8 @@ __turbopack_context__.s([
 "use strict";
 
 /** @jsx h */ var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/react.js [library-server] (ecmascript)");
-const providedFactory = /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["X"])("section", null, "provided factory");
+const __TURBOPACK__imported__binding__providedFactory__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["X"];
+const providedFactory = /*#__PURE__*/ __TURBOPACK__imported__binding__providedFactory__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__("section", null, "provided factory");
 __turbopack_context__.s([
     "f",
     0,
@@ -95,8 +99,9 @@ __turbopack_context__.s([
 "use strict";
 
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/react.js [library-server] (ecmascript)");
+const __TURBOPACK__imported__binding__importedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["Z"];
 ;
-const imported = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["Z"].createElement("section", null, "imported binding");
+const imported = /*#__PURE__*/ __TURBOPACK__imported__binding__importedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement("section", null, "imported binding");
 __turbopack_context__.s([
     "f",
     0,
@@ -165,8 +170,9 @@ var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provide
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$imported$2e$tsx__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/imported.tsx [library-server] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$value$2d$namespace$2e$tsx__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/value-namespace.tsx [library-server] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$commonjs$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/commonjs.js [library-server] (ecmascript)");
-const bareTsx = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].createElement("section", null, "tsx");
-const fragmentTsx = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].createElement(__TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].Fragment, null, "tsx fragment");
+const __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"];
+const bareTsx = /*#__PURE__*/ __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement("section", null, "tsx");
+const fragmentTsx = /*#__PURE__*/ __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement(__TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.Fragment, null, "tsx fragment");
 ;
 ;
 ;
@@ -226,7 +232,8 @@ __turbopack_context__.s([
 "use strict";
 
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/react.js [library-server] (ecmascript)");
-const typeImport = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].createElement("section", null, "type import");
+const __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"];
+const typeImport = /*#__PURE__*/ __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement("section", null, "type import");
 __turbopack_context__.s([
     "f",
     0,
@@ -237,7 +244,8 @@ __turbopack_context__.s([
 "use strict";
 
 var __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __turbopack_context__.i("[project]/basic/jsx_classic_provider/input/react.js [library-server] (ecmascript)");
-const typeNamespace = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"].createElement("section", null, "type namespace");
+const __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __TURBOPACK__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__["m"];
+const typeNamespace = /*#__PURE__*/ __TURBOPACK__imported__binding__providedReact__from__imported__module__$5b$project$5d2f$basic$2f$jsx_classic_provider$2f$input$2f$react$2e$js__$5b$library$2d$server$5d$__$28$ecmascript$29$__.createElement("section", null, "type namespace");
 __turbopack_context__.s([
     "f",
     0,

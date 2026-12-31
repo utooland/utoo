@@ -127,6 +127,7 @@ impl AppProject {
         if server_config.function.is_some() {
             let server_module_options_context = get_server_module_options_context(
                 project.project_path().owned().await?,
+                project.server_dist_root().owned().await?,
                 project.execution_context(),
                 project.server_compile_time_info().environment(),
                 project.mode(),
@@ -184,6 +185,7 @@ impl AppProject {
         match &*project.platform().await? {
             Platform::Node => Ok(get_server_module_options_context(
                 project.project_path().owned().await?,
+                project.dist_root().owned().await?,
                 project.execution_context(),
                 project.server_compile_time_info().environment(),
                 project.mode(),
@@ -191,6 +193,7 @@ impl AppProject {
             )),
             Platform::Web => Ok(get_client_module_options_context(
                 project.project_path().owned().await?,
+                project.client_root().owned().await?,
                 project.execution_context(),
                 project.client_compile_time_info().environment(),
                 project.mode(),
@@ -318,6 +321,7 @@ impl AppEntrypoint {
         Ok(Vc::cell(
             asset_context
                 .resolve_asset(origin_path, entry_request, resolve_options, ty)
+                .await?
                 .await?
                 .primary_modules()
                 .await?
@@ -779,6 +783,7 @@ impl AppProject {
             let server_compile_time_info = project.server_compile_time_info();
             let server_module_options_context = get_server_module_options_context(
                 project.project_path().owned().await?,
+                project.server_dist_root().owned().await?,
                 project.execution_context(),
                 project.server_compile_time_info().environment(),
                 project.mode(),
@@ -834,6 +839,7 @@ impl AppProject {
                 let ty = ReferenceType::Entry(EntryReferenceSubType::default());
                 let modules = asset_context
                     .resolve_asset(origin_path, entry_request, resolve_options, ty)
+                    .await?
                     .await?
                     .primary_modules()
                     .await?;

@@ -14,6 +14,7 @@ use turbopack_browser::chunking_context::{
     match_content_hash_placeholder, match_name_placeholder, replace_content_hash_placeholder,
     replace_name_placeholder,
 };
+use turbopack_core::chunk::worker_type::WorkerType;
 use turbopack_core::{
     asset::{Asset, AssetContent, no_hash_salt},
     chunk::{
@@ -38,6 +39,9 @@ use turbopack_core::{
     source_map::{OptionSourceMapType, SourceMapGenerationOptions, SourceMapType},
 };
 use turbopack_css::chunk::{CssChunk, CssChunkType};
+use turbopack_ecmascript::worker_chunk::module::{
+    WorkerLoaderModule, worker_loader_asset_ident_for,
+};
 use turbopack_ecmascript::{
     async_chunk::module::AsyncLoaderModule,
     chunk::{EcmascriptChunk, EcmascriptChunkType},
@@ -342,7 +346,7 @@ impl LibraryChunkingContext {
         other_chunks: &[ResolvedVc<Box<dyn OutputAsset>>],
         has_async_modules: bool,
     ) -> Option<StandaloneOptimizations> {
-        let minify = options.swc_minify_options.as_ref()?;
+        let minify = options.standalone_minify_options.as_ref()?;
         if has_async_modules
             || !other_chunks.is_empty()
             || self.is_node_platform
@@ -890,12 +894,7 @@ impl ChunkingContext for LibraryChunkingContext {
         self: ResolvedVc<Self>,
         chunk_item: ResolvedVc<Box<dyn ChunkItem>>,
     ) -> Result<Vc<Box<dyn OutputAsset>>> {
-        let chunk_type = chunk_item
-            .into_trait_ref()
-            .await?
-            .ty()
-            .to_resolved()
-            .await?;
+        let chunk_type = chunk_item.ty().await?.to_resolved().await?;
         let chunk = chunk_type
             .chunk(
                 Vc::upcast(*self),
@@ -1074,6 +1073,29 @@ impl ChunkingContext for LibraryChunkingContext {
         _availability_info: AvailabilityInfo,
     ) -> Result<Vc<EntryChunkGroupResult>> {
         bail!("Library chunking context does not support entry chunk groups")
+    }
+
+    #[turbo_tasks::function]
+    async fn worker_loader_chunk_item(
+        self: ResolvedVc<Self>,
+        module: ResolvedVc<Box<dyn ChunkableModule>>,
+        worker_type: WorkerType,
+        module_graph: ResolvedVc<ModuleGraph>,
+        availability_info: AvailabilityInfo,
+    ) -> Result<Vc<Box<dyn ChunkItem>>> {
+        Ok(
+            WorkerLoaderModule::new(*module, worker_type, availability_info)
+                .as_chunk_item(*module_graph, Vc::upcast(*self)),
+        )
+    }
+
+    #[turbo_tasks::function]
+    fn worker_loader_chunk_item_ident(
+        &self,
+        module: Vc<Box<dyn ChunkableModule>>,
+        worker_type: WorkerType,
+    ) -> Vc<AssetIdent> {
+        worker_loader_asset_ident_for(module, worker_type)
     }
 
     #[turbo_tasks::function]

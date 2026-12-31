@@ -60,6 +60,7 @@ pub async fn assert_can_resolve_react_refresh(
         resolve_options,
     )
     .await?
+    .await?
     .first_source();
 
     if result.is_some() {

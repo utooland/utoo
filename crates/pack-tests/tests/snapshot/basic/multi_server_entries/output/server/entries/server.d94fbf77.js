@@ -471,13 +471,18 @@ function createNS(raw) {
         return Object.create(null);
     }
 }
+// Initialized only by the federation-enabled browser runtime. Keep provenance
+// out of the namespace itself so normal import() results are unchanged.
+let federationCommonJsValues;
 function esmImport(id) {
     const module = getOrInstantiateModuleFromParent(id, this.m);
     // any ES module has to have `module.namespaceObject` defined.
     if (module.namespaceObject) return module.namespaceObject;
     // only ESM can be an async module, so we don't need to worry about exports being a promise here.
     const raw = module.exports;
-    return module.namespaceObject = interopEsm(raw, createNS(raw), raw && raw.__esModule);
+    const namespace = interopEsm(raw, createNS(raw), raw && raw.__esModule);
+    federationCommonJsValues?.set(namespace, raw);
+    return module.namespaceObject = namespace;
 }
 contextPrototype.i = esmImport;
 function asyncLoader(moduleId) {
@@ -758,6 +763,11 @@ function applyModuleFactoryName(factory) {
 /// <reference path="../../../../../next.js/turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/runtime-types.d.ts" />
 // Provided by build
 let BACKEND;
+// Upstream build-base calls this hook after installing the factories. Only
+// nested web workers need a preload list. A browser library is self-contained,
+// and Node resolves shared CommonJS chunks synchronously in its backend.
+function registerLoadedJsChunk(_chunk) {}
+contextPrototype.G = ()=>[];
 /**
  * Determine the chunk to register from a registration entry.
  * In library builds, chunks are always string paths or script objects.
@@ -888,6 +898,8 @@ function registerChunk(registration) {
     } else {
         runtimeParams = undefined;
         installCompressedModuleFactories(registration, /* offset= */ 1);
+        // Module factories are available as soon as their chunk registers.
+        registerLoadedJsChunk(chunk);
     }
     return BACKEND.registerChunk(chunk, runtimeParams);
 }

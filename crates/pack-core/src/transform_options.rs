@@ -29,64 +29,60 @@ async fn get_typescript_options(
     })
 }
 
-/// Build the transform options for specifically for the typescript's runtime
-/// outputs
+// Project only the fields consumed by Utoo. Keep per-option extends precedence
+// and share the same turbo task across the TypeScript and decorator transforms.
+#[turbo_tasks::value]
+#[derive(Default)]
+struct TsConfigCompilerOptions {
+    use_define_for_class_fields: Option<bool>,
+    verbatim_module_syntax: Option<bool>,
+    experimental_decorators: Option<bool>,
+    emit_decorator_metadata: Option<bool>,
+}
+
+#[turbo_tasks::function]
+async fn tsconfig_compiler_options(
+    project_path: FileSystemPath,
+) -> Result<Vc<TsConfigCompilerOptions>> {
+    let Some(tsconfig) = get_typescript_options(project_path).await? else {
+        return Ok(TsConfigCompilerOptions::default().cell());
+    };
+    let bool_option = async |name: &str| {
+        read_from_tsconfigs(&tsconfig, |json, _| {
+            json.get("compilerOptions")?.get(name)?.as_bool()
+        })
+        .await
+    };
+    Ok(TsConfigCompilerOptions {
+        use_define_for_class_fields: bool_option("useDefineForClassFields").await?,
+        verbatim_module_syntax: bool_option("verbatimModuleSyntax").await?,
+        experimental_decorators: bool_option("experimentalDecorators").await?,
+        emit_decorator_metadata: bool_option("emitDecoratorMetadata").await?,
+    }
+    .cell())
+}
+
 #[turbo_tasks::function]
 pub async fn get_typescript_transform_options(
     project_path: FileSystemPath,
 ) -> Result<Vc<TypescriptTransformOptions>> {
-    let tsconfig = get_typescript_options(project_path).await?;
-
-    let use_define_for_class_fields = if let Some(ref tsconfig) = tsconfig {
-        read_from_tsconfigs(tsconfig, |json, _| {
-            json.get("compilerOptions")
-                .and_then(|opts| opts.get("useDefineForClassFields"))
-                .and_then(|v| v.as_bool())
-        })
-        .await?
-        .unwrap_or(true)
-    } else {
-        true
-    };
-    let verbatim_module_syntax = if let Some(ref tsconfig) = tsconfig {
-        read_from_tsconfigs(tsconfig, |json, _| {
-            json.get("compilerOptions")
-                .and_then(|opts| opts.get("verbatimModuleSyntax"))
-                .and_then(|v| v.as_bool())
-        })
-        .await?
-        .unwrap_or(false)
-    } else {
-        false
-    };
-
-    let ts_transform_options = TypescriptTransformOptions {
-        use_define_for_class_fields,
-        verbatim_module_syntax,
-    };
-
-    Ok(ts_transform_options.cell())
+    let options = tsconfig_compiler_options(project_path).await?;
+    Ok(TypescriptTransformOptions {
+        use_define_for_class_fields: options.use_define_for_class_fields.unwrap_or(true),
+        verbatim_module_syntax: options.verbatim_module_syntax.unwrap_or(false),
+    }
+    .cell())
 }
 
 /// Build the transform options for the decorators.
-/// **TODO** Currnently only typescript's legacy decorators are supported
 #[turbo_tasks::function]
 pub async fn get_decorators_transform_options(
     project_path: FileSystemPath,
 ) -> Result<Vc<DecoratorsOptions>> {
-    let tsconfig = get_typescript_options(project_path).await?;
-
-    let experimental_decorators = if let Some(ref tsconfig) = tsconfig {
-        read_from_tsconfigs(tsconfig, |json, _| {
-            json.get("compilerOptions")
-                .and_then(|opts| opts.get("experimentalDecorators"))
-                .and_then(|v| v.as_bool())
-        })
-        .await?
-        .unwrap_or(false)
-    } else {
-        false
-    };
+    let options = tsconfig_compiler_options(project_path).await?;
+    let experimental_decorators = options.experimental_decorators.unwrap_or(false);
+    let emit_decorators_metadata = options.emit_decorator_metadata.unwrap_or(false);
+    let use_define_for_class_fields = options.use_define_for_class_fields.unwrap_or(true);
 
     let decorators_kind = if experimental_decorators {
         Some(DecoratorsKind::Legacy)
@@ -97,30 +93,6 @@ pub async fn get_decorators_transform_options(
         // differently with ts 5.0, new ecma decorators will be enabled
         // if legacy decorators are not enabled
         Some(DecoratorsKind::Ecma)
-    };
-
-    let emit_decorators_metadata = if let Some(ref tsconfig) = tsconfig {
-        read_from_tsconfigs(tsconfig, |json, _| {
-            json.get("compilerOptions")
-                .and_then(|opts| opts.get("emitDecoratorMetadata"))
-                .and_then(|v| v.as_bool())
-        })
-        .await?
-        .unwrap_or(false)
-    } else {
-        false
-    };
-
-    let use_define_for_class_fields = if let Some(ref tsconfig) = tsconfig {
-        read_from_tsconfigs(tsconfig, |json, _| {
-            json.get("compilerOptions")
-                .and_then(|opts| opts.get("useDefineForClassFields"))
-                .and_then(|v| v.as_bool())
-        })
-        .await?
-        .unwrap_or(true)
-    } else {
-        true
     };
 
     let decorators_transform_options = DecoratorsOptions {

@@ -3,15 +3,15 @@
     "main": {
       "name": "main",
       "chunks": [
-        "08m47nh2x83ub.js",
-        "turbopack-095k_x3jyqdrs.js"
+        "0t77dgo0hwzul.js",
+        "turbopack-3z9frpjidhxd8.js"
       ],
       "assets": [
         {
-          "name": "08m47nh2x83ub.js"
+          "name": "0t77dgo0hwzul.js"
         },
         {
-          "name": "turbopack-095k_x3jyqdrs.js"
+          "name": "turbopack-3z9frpjidhxd8.js"
         }
       ]
     }
@@ -22,11 +22,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "08m47nh2x83ub.js",
-      "size": 2124,
+      "id": "0t77dgo0hwzul.js",
+      "size": 2844,
       "hash": "",
       "files": [
-        "08m47nh2x83ub.js"
+        "0t77dgo0hwzul.js"
       ]
     },
     {
@@ -34,37 +34,37 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "turbopack-095k_x3jyqdrs.js",
+      "id": "turbopack-3z9frpjidhxd8.js",
       "size": 323,
       "hash": "",
       "files": [
-        "turbopack-095k_x3jyqdrs.js"
+        "turbopack-3z9frpjidhxd8.js"
       ]
     }
   ],
   "assets": [
     {
       "type": "asset",
-      "name": "08m47nh2x83ub.js",
+      "name": "0t77dgo0hwzul.js",
       "info": {},
-      "size": 2124,
+      "size": 2844,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "08m47nh2x83ub.js"
+        "0t77dgo0hwzul.js"
       ]
     },
     {
       "type": "asset",
-      "name": "turbopack-095k_x3jyqdrs.js",
+      "name": "turbopack-3z9frpjidhxd8.js",
       "info": {},
       "size": 323,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "turbopack-095k_x3jyqdrs.js"
+        "turbopack-3z9frpjidhxd8.js"
       ]
     }
   ],
@@ -73,7 +73,7 @@
       "name": "basic/stats_strict_mixed/input/first.js",
       "id": "[project]/basic/stats_strict_mixed/input/first.js [client] (ecmascript)",
       "chunks": [
-        "08m47nh2x83ub.js"
+        "0t77dgo0hwzul.js"
       ],
       "size": 125
     },
@@ -81,15 +81,15 @@
       "name": "basic/stats_strict_mixed/input/index.js",
       "id": "[project]/basic/stats_strict_mixed/input/index.js [client] (ecmascript)",
       "chunks": [
-        "08m47nh2x83ub.js"
+        "0t77dgo0hwzul.js"
       ],
-      "size": 1282
+      "size": 2002
     },
     {
       "name": "basic/stats_strict_mixed/input/second.js",
       "id": "[project]/basic/stats_strict_mixed/input/second.js [client] (ecmascript)",
       "chunks": [
-        "08m47nh2x83ub.js"
+        "0t77dgo0hwzul.js"
       ],
       "size": 127
     },
@@ -97,7 +97,7 @@
       "name": "basic/stats_strict_mixed/input/sloppy.cjs",
       "id": "[project]/basic/stats_strict_mixed/input/sloppy.cjs [client] (ecmascript)",
       "chunks": [
-        "08m47nh2x83ub.js"
+        "0t77dgo0hwzul.js"
       ],
       "size": 104
     }

@@ -105,7 +105,7 @@ impl EcmascriptLibraryChunk {
         let mut license_comments = None;
         let emit_options =
             EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context)).await?;
-        if let Some(minify_options) = &emit_options.swc_minify_options {
+        if let Some(minify_options) = &emit_options.standalone_minify_options {
             let supports_arrow_functions = *environment
                 .runtime_versions()
                 .supports_arrow_functions()
@@ -234,7 +234,7 @@ impl OutputAssetsReference for EcmascriptLibraryChunk {
         let include_license = this.chunking_context.await?.extract_comments()
             && EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context))
                 .await?
-                .swc_minify_options
+                .standalone_minify_options
                 .is_some()
             && self.processed_code().await?.license_comments.is_some();
         let ref_assets = chunk_references.assets.await?;
@@ -475,7 +475,7 @@ impl EcmascriptLibraryEvaluateChunk {
             generate_library_code(code.build(), environment, source_map_options, stage).await?;
 
         let mut license_comments = None;
-        if let Some(minify_options) = &emit_options.swc_minify_options {
+        if let Some(minify_options) = &emit_options.standalone_minify_options {
             let supports_arrow_functions = *environment
                 .runtime_versions()
                 .supports_arrow_functions()
@@ -627,7 +627,7 @@ impl OutputAssetsReference for EcmascriptLibraryEvaluateChunk {
         let include_license = this.chunking_context.await?.extract_comments()
             && EcmascriptEmitOptions::get_or_default(Vc::upcast(*this.chunking_context))
                 .await?
-                .swc_minify_options
+                .standalone_minify_options
                 .is_some()
             && self.processed_code().await?.license_comments.is_some();
         let ref_assets = chunk_references.assets.await?;

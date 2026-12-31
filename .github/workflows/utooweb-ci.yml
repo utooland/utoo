@@ -34,7 +34,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: nightly-2026-11-13
+          toolchain: nightly-2026-12-13
           targets: wasm32-unknown-unknown
           components: rust-src, clippy
       - name: Cache cargo
@@ -62,7 +62,7 @@ jobs:
       - name: Build @utoo/web
         run: |
           npm run build:local --workspace @utoo/web
-          ls packages/utoo-web/esm/utoo
+          node --test packages/utoo-web/cli/wasm-imports.test.cjs
       - name: Check utoo-wasm OpfsProject FS boundary (clippy)
         run: cargo clippy -p utoo-wasm --target wasm32-unknown-unknown --profile release-local -Z build-std=panic_abort,std -- --no-deps -D clippy::disallowed_methods -D clippy::disallowed_types
       - name: Run utoo-wasm codec unit tests

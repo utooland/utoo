@@ -35,8 +35,15 @@ pub(crate) async fn minify_emit_options(
     .build();
     ecmascript.minify_whole_chunk = minify_whole_chunk;
 
-    if let Some(options) = &mut ecmascript.swc_minify_options {
-        if let (Some(overrides), Some(compress)) = (*compress.await?, &mut options.compress) {
+    let overrides = *compress.await?;
+    for options in [
+        &mut ecmascript.chunk_item_minify_options,
+        &mut ecmascript.standalone_minify_options,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let (Some(overrides), Some(compress)) = (overrides, &mut options.compress) {
             if let Some(passes) = overrides.passes {
                 compress.passes = usize::from(passes);
             }

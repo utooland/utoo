@@ -68,6 +68,7 @@ async function readOutput(): Promise<Output> {
         return currentScript;
       },
       querySelectorAll: () => [],
+      getElementsByTagName: () => [],
       createElement: () => ({ addEventListener() {} }),
       head: {
         getElementsByTagName: () => [],

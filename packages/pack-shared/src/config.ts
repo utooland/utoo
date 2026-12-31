@@ -493,6 +493,11 @@ export interface ConfigComplete {
     swcPlugins?: [string, any][];
   };
   swcPlugins?: [string, any][];
+  /**
+   * Choose how Node runs loaders and PostCSS plugins. Node 22 and 24 default
+   * to child processes to isolate native addon crashes during worker shutdown.
+   * Set "workerThreads" explicitly to opt in on those versions.
+   */
   pluginRuntimeStrategy?: "workerThreads" | "childProcesses";
   /**
    * Enable persistent Turbopack caching across builds.

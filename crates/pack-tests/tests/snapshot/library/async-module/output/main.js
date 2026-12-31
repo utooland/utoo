@@ -13,8 +13,9 @@ return __turbopack_context__.a(async function(__turbopack_handle_async_dependenc
             __TURBOPACK__imported__module__263__
         ]);
         [__TURBOPACK__imported__module__263__] = __turbopack_async_dependencies__.then ? (await __turbopack_async_dependencies__)() : __turbopack_async_dependencies__;
+        const __TURBOPACK__imported__binding__default__from__imported__module__263__ = /*#__PURE__*/ __TURBOPACK__imported__module__263__["f"];
         ;
-        var __TURBOPACK__default__export__ = __TURBOPACK__imported__module__263__["f"] + " world";
+        var __TURBOPACK__default__export__ = __TURBOPACK__imported__binding__default__from__imported__module__263__ + " world";
         __turbopack_context__.s([
             "default",
             0,
@@ -51,8 +52,9 @@ return __turbopack_context__.a(async function(__turbopack_handle_async_dependenc
             __TURBOPACK__imported__module__263__
         ]);
         [__TURBOPACK__imported__module__263__] = __turbopack_async_dependencies__.then ? (await __turbopack_async_dependencies__)() : __turbopack_async_dependencies__;
+        const __TURBOPACK__imported__binding__default__from__imported__module__263__ = /*#__PURE__*/ __TURBOPACK__imported__module__263__["f"];
         ;
-        var __TURBOPACK__default__export__ = __TURBOPACK__imported__module__263__["f"] + " world";
+        var __TURBOPACK__default__export__ = __TURBOPACK__imported__binding__default__from__imported__module__263__ + " world";
         __turbopack_context__.s([
             "f",
             0,
@@ -90,9 +92,11 @@ return __turbopack_context__.a(async function(__turbopack_handle_async_dependenc
             __TURBOPACK__imported__module__356__
         ]);
         [__TURBOPACK__imported__module__513__, __TURBOPACK__imported__module__356__] = __turbopack_async_dependencies__.then ? (await __turbopack_async_dependencies__)() : __turbopack_async_dependencies__;
+        const __TURBOPACK__imported__binding__default__from__imported__module__513__ = /*#__PURE__*/ __TURBOPACK__imported__module__513__["default"];
+        const __TURBOPACK__imported__binding__default__from__imported__module__356__ = /*#__PURE__*/ __TURBOPACK__imported__module__356__["f"];
         ;
         ;
-        var __TURBOPACK__default__export__ = __TURBOPACK__imported__module__513__["default"] + ", " + __TURBOPACK__imported__module__356__["f"];
+        var __TURBOPACK__default__export__ = __TURBOPACK__imported__binding__default__from__imported__module__513__ + ", " + __TURBOPACK__imported__binding__default__from__imported__module__356__;
         __turbopack_context__.s([
             "default",
             0,

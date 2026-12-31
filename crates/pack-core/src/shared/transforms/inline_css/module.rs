@@ -109,12 +109,7 @@ impl InlineCssContentModule {
         let mut items_with_info = Vec::with_capacity(chunk_items.len());
         for item in chunk_items {
             let chunk_item: ResolvedVc<Box<dyn ChunkItem>> = ResolvedVc::upcast(item);
-            let chunk_type = chunk_item
-                .into_trait_ref()
-                .await?
-                .ty()
-                .to_resolved()
-                .await?;
+            let chunk_type = chunk_item.ty().await?.to_resolved().await?;
             items_with_info.push(ChunkItemOrBatchWithAsyncModuleInfo::ChunkItem(
                 ChunkItemWithAsyncModuleInfo {
                     chunk_item,

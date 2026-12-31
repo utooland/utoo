@@ -19,7 +19,7 @@
       "entry": false,
       "recorded": false,
       "id": "main.js",
-      "size": 9406,
+      "size": 9408,
       "hash": "",
       "files": [
         "main.js"
@@ -31,7 +31,7 @@
       "type": "asset",
       "name": "input_index.less.css.map",
       "info": {},
-      "size": 266,
+      "size": 264,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -43,7 +43,7 @@
       "type": "asset",
       "name": "main.js",
       "info": {},
-      "size": 9406,
+      "size": 9408,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -55,7 +55,7 @@
       "type": "asset",
       "name": "main.js.map",
       "info": {},
-      "size": 15552,
+      "size": 15554,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -95,7 +95,7 @@
       "chunks": [
         "main.js"
       ],
-      "size": 135
+      "size": 137
     },
     {
       "name": "library/less_css_modules/input/index.ts",

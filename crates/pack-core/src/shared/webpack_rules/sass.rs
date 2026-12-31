@@ -22,28 +22,10 @@ pub async fn get_sass_loader_rules(
         serde_json::json!(["legacy-js-api"])
     };
 
-    let empty_additional_data = serde_json::Value::String("".to_string());
     sass_options.insert("silenceDeprecations".into(), silence_deprecations);
-    // additionalData is a loader option but utoopack has it under `sassOptions` in
-    // `project.json`
-    let additional_data = sass_options
-        .get("prependData")
-        .or(sass_options.get("additionalData"))
-        .or(Some(&empty_additional_data));
-
     let sass_loader = WebpackLoaderItem {
         loader: rcstr!("sass-loader"),
-        options: take(
-            serde_json::json!({
-                "implementation": sass_options.get("implementation"),
-                "sourceMap": true,
-                "sassOptions": sass_options,
-                "additionalData": additional_data
-            })
-            .as_object_mut()
-            .unwrap(),
-        )
-        .into(),
+        options: super::style_loader_options("sassOptions", sass_options).into(),
     };
     let resolve_url_loader = WebpackLoaderItem {
         loader: rcstr!("resolve-url-loader"),

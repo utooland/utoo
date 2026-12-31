@@ -43,6 +43,12 @@ interface RuntimeBackend {
 
 let BACKEND: RuntimeBackend;
 
+// Upstream build-base calls this hook after installing the factories. Only
+// nested web workers need a preload list. A browser library is self-contained,
+// and Node resolves shared CommonJS chunks synchronously in its backend.
+function registerLoadedJsChunk(_chunk: ChunkPath | ChunkScript): void {}
+contextPrototype.G = () => [];
+
 /**
  * Determine the chunk to register from a registration entry.
  * In library builds, chunks are always string paths or script objects.

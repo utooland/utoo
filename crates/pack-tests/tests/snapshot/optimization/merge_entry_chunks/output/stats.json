@@ -6,7 +6,7 @@
         "1be6nd5wgvs81.js",
         "3kvejcs5plmhl.js",
         "a.js",
-        "turbopack-1rsxa6-c3_s6x.js"
+        "turbopack-3my3z5xas0wjv.js"
       ],
       "assets": [
         {
@@ -19,7 +19,7 @@
           "name": "a.js"
         },
         {
-          "name": "turbopack-1rsxa6-c3_s6x.js"
+          "name": "turbopack-3my3z5xas0wjv.js"
         }
       ]
     },
@@ -28,7 +28,7 @@
       "chunks": [
         "1be6nd5wgvs81.js",
         "b.js",
-        "turbopack-1rsxa6-c3_s6x.js"
+        "turbopack-3my3z5xas0wjv.js"
       ],
       "assets": [
         {
@@ -38,7 +38,7 @@
           "name": "b.js"
         },
         {
-          "name": "turbopack-1rsxa6-c3_s6x.js"
+          "name": "turbopack-3my3z5xas0wjv.js"
         }
       ]
     }
@@ -49,11 +49,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "1be6nd5wgvs81.js",
-      "size": 158,
+      "id": "0b3h6irqzsy_f.js",
+      "size": 179,
       "hash": "",
       "files": [
-        "1be6nd5wgvs81.js"
+        "0b3h6irqzsy_f.js"
       ]
     },
     {
@@ -61,11 +61,11 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "1m0mia1p4bqt_.js",
-      "size": 179,
+      "id": "1be6nd5wgvs81.js",
+      "size": 158,
       "hash": "",
       "files": [
-        "1m0mia1p4bqt_.js"
+        "1be6nd5wgvs81.js"
       ]
     },
     {
@@ -86,7 +86,7 @@
       "entry": false,
       "recorded": false,
       "id": "a.js",
-      "size": 397,
+      "size": 409,
       "hash": "",
       "files": [
         "a.js"
@@ -109,15 +109,27 @@
       "initial": false,
       "entry": false,
       "recorded": false,
-      "id": "turbopack-1rsxa6-c3_s6x.js",
-      "size": 12491,
+      "id": "turbopack-3my3z5xas0wjv.js",
+      "size": 12381,
       "hash": "",
       "files": [
-        "turbopack-1rsxa6-c3_s6x.js"
+        "turbopack-3my3z5xas0wjv.js"
       ]
     }
   ],
   "assets": [
+    {
+      "type": "asset",
+      "name": "0b3h6irqzsy_f.js",
+      "info": {},
+      "size": 179,
+      "emitted": false,
+      "comparedForEmit": false,
+      "cached": false,
+      "chunks": [
+        "0b3h6irqzsy_f.js"
+      ]
+    },
     {
       "type": "asset",
       "name": "1be6nd5wgvs81.js",
@@ -128,18 +140,6 @@
       "cached": false,
       "chunks": [
         "1be6nd5wgvs81.js"
-      ]
-    },
-    {
-      "type": "asset",
-      "name": "1m0mia1p4bqt_.js",
-      "info": {},
-      "size": 179,
-      "emitted": false,
-      "comparedForEmit": false,
-      "cached": false,
-      "chunks": [
-        "1m0mia1p4bqt_.js"
       ]
     },
     {
@@ -158,7 +158,7 @@
       "type": "asset",
       "name": "a.js",
       "info": {},
-      "size": 397,
+      "size": 409,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
@@ -180,14 +180,14 @@
     },
     {
       "type": "asset",
-      "name": "turbopack-1rsxa6-c3_s6x.js",
+      "name": "turbopack-3my3z5xas0wjv.js",
       "info": {},
-      "size": 12491,
+      "size": 12381,
       "emitted": false,
       "comparedForEmit": false,
       "cached": false,
       "chunks": [
-        "turbopack-1rsxa6-c3_s6x.js"
+        "turbopack-3my3z5xas0wjv.js"
       ]
     }
   ],
@@ -206,7 +206,7 @@
       "chunks": [
         "a.js"
       ],
-      "size": 343
+      "size": 665
     },
     {
       "name": "optimization/merge_entry_chunks/input/lazy.js",
@@ -222,7 +222,7 @@
       "chunks": [
         "b.js"
       ],
-      "size": 273
+      "size": 436
     },
     {
       "name": "optimization/merge_entry_chunks/input/shared.js",
@@ -236,9 +236,9 @@
       "name": "optimization/merge_entry_chunks/input/lazy.js",
       "id": 964,
       "chunks": [
-        "1m0mia1p4bqt_.js"
+        "0b3h6irqzsy_f.js"
       ],
-      "size": 234
+      "size": 393
     }
   ]
 }

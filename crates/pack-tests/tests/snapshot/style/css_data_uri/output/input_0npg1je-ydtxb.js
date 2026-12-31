@@ -18,9 +18,9 @@ const marker = "WILDCARD_PATHS_APPLIED";
 }),"[project]/style/css_data_uri/input/style.module.css [client] (css module)",((__turbopack_context__) => {
 
 __turbopack_context__.v({
-  "inline": "style-module__jJus2a__inline",
-  "long": "style-module__jJus2a__long",
-  "relative": "style-module__jJus2a__relative",
-  "uppercase": "style-module__jJus2a__uppercase",
+  ["inline"]: "style-module__jJus2a__inline",
+  ["long"]: "style-module__jJus2a__long",
+  ["relative"]: "style-module__jJus2a__relative",
+  ["uppercase"]: "style-module__jJus2a__uppercase",
 });
 })]);

@@ -713,13 +713,18 @@ function _type_of(obj) {
             return Object.create(null);
         }
     }
+    // Initialized only by the federation-enabled browser runtime. Keep provenance
+    // out of the namespace itself so normal import() results are unchanged.
+    var federationCommonJsValues;
     function esmImport(id) {
         var _$module = getOrInstantiateModuleFromParent(id, this.m);
         // any ES module has to have `module.namespaceObject` defined.
         if (_$module.namespaceObject) return _$module.namespaceObject;
         // only ESM can be an async module, so we don't need to worry about exports being a promise here.
         var raw = _$module.exports;
-        return _$module.namespaceObject = interopEsm(raw, createNS(raw), raw && raw.__esModule);
+        var namespace = interopEsm(raw, createNS(raw), raw && raw.__esModule);
+        federationCommonJsValues === null || federationCommonJsValues === void 0 ? void 0 : federationCommonJsValues.set(namespace, raw);
+        return _$module.namespaceObject = namespace;
     }
     contextPrototype.i = esmImport;
     function asyncLoader(moduleId) {
@@ -1175,6 +1180,13 @@ function _type_of(obj) {
     /// <reference path="../../../../../next.js/turbopack/crates/turbopack-ecmascript-runtime/js/src/shared/runtime/runtime-types.d.ts" />
     // Provided by build
     var BACKEND;
+    // Upstream build-base calls this hook after installing the factories. Only
+    // nested web workers need a preload list. A browser library is self-contained,
+    // and Node resolves shared CommonJS chunks synchronously in its backend.
+    function registerLoadedJsChunk(_chunk) {}
+    contextPrototype.G = function() {
+        return [];
+    };
     /**
  * Determine the chunk to register from a registration entry.
  * In library builds, chunks are always string paths or script objects.
@@ -1308,6 +1320,8 @@ function _type_of(obj) {
         } else {
             runtimeParams = undefined;
             installCompressedModuleFactories(registration, /* offset= */ 1);
+            // Module factories are available as soon as their chunk registers.
+            registerLoadedJsChunk(chunk);
         }
         return BACKEND.registerChunk(chunk, runtimeParams);
     }
@@ -1445,7 +1459,7 @@ function _type_of(obj) {
                                         return _ts_generator(this, function(_state) {
                                             switch(_state.label){
                                                 case 0:
-                                                    if (typeof __utoo_global__["ScriptValue"] !== 'undefined') {
+                                                    if (Object.prototype.hasOwnProperty.call(__utoo_global__, "ScriptValue")) {
                                                         return [
                                                             2,
                                                             __utoo_global__["ScriptValue"]
@@ -1457,7 +1471,7 @@ function _type_of(obj) {
                                                     ];
                                                 case 1:
                                                     _state.sent();
-                                                    if (typeof __utoo_global__["ScriptValue"] !== 'undefined') {
+                                                    if (Object.prototype.hasOwnProperty.call(__utoo_global__, "ScriptValue")) {
                                                         return [
                                                             2,
                                                             __utoo_global__["ScriptValue"]

@@ -15,7 +15,7 @@ function fixture() {
   fs.mkdirSync(targetDir, { recursive: true });
   const project = fs.mkdtempSync(path.join(targetDir, "serve-lazy-hmr-"));
   onTestFinished(() => fs.rmSync(project, { recursive: true, force: true }));
-  const run = (phase: "seed" | "restart" | "fallback") =>
+  const run = (phase: "seed" | "restart" | "fallback", version = "") =>
     promisify(execFile)(
       process.execPath,
       [
@@ -23,6 +23,7 @@ function fixture() {
         path.join(testDir, "serveLazyHmrChild.ts"),
         project,
         phase,
+        version,
       ],
       {
         cwd: packageRoot,
@@ -47,12 +48,16 @@ it("sends a fallback factory only when a route starts using an existing shared c
 it("catches up a delayed lazy HMR subscription and delivers the next edit after a cached restart", async () => {
   const { project, run } = fixture();
   // A fresh process must restore the dev server's state from disk.
-  await run("seed");
+  const seed = await run("seed");
+  const version = seed.stdout.match(/__SEEDED_LIST__(\S+)/)?.[1];
+  expect(version).toBeTruthy();
   const files = fs.readdirSync(path.join(project, ".cache"), {
     recursive: true,
   });
   expect(files.some((file) => path.basename(file) === "CURRENT")).toBe(true);
   expect(files.some((file) => file.endsWith(".sst"))).toBe(true);
-  const { stdout } = await run("restart");
+  // Leave the cache intact but rule out reading the previous output from dist.
+  fs.rmSync(path.join(project, "dist"), { recursive: true, force: true });
+  const { stdout } = await run("restart", version);
   expect(stdout).toContain("__LAZY_HMR_EDIT_RECEIVED__");
 }, 55_000);
