@@ -24,18 +24,25 @@ import initWasm, {
 import {
   disposeLoaderWorkerPool,
   runLoaderWorkerPool,
+  stopLoaderWorkerCreation,
 } from "../webpackLoaders/loaderWorkerPool";
 import { DevTaskTracker, releaseComlinkProxy } from "./devTaskTracker";
 import { resolvePersistentCacheOptions } from "./persistentCacheOptions";
 import { serializeConfigForWasm } from "./serializeConfig";
 
-class InternalEndpoint implements RemoteProjectEndpoint {
+export class InternalEndpoint implements RemoteProjectEndpoint {
   wasmInit?: ReturnType<typeof initWasm>;
   private threadWorker?: Promise<string>;
   options?: Omit<ProjectOptions, "workerUrl" | "serviceWorker">;
   loaderWorkerPoolInitialized = false;
 
   private devTasks = new DevTaskTracker();
+  private updateInfoCallbacks = new Map<
+    number,
+    ((message: UpdateMessage) => void) & {
+      [comlink.releaseProxy]?: () => void;
+    }
+  >();
 
   // This should be called only once
   async mount(opt: Omit<ProjectOptions, "workerUrl" | "serviceWorker">) {
@@ -112,13 +119,29 @@ class InternalEndpoint implements RemoteProjectEndpoint {
   }
 
   async dispose() {
-    this.devTasks.stopSession();
-
-    disposeLoaderWorkerPool();
-    this.loaderWorkerPoolInitialized = false;
+    // A build or dev call awaiting wasmInit must not reopen the pool during teardown.
     this.options = undefined;
+    stopLoaderWorkerCreation();
+    try {
+      this.devTasks.stopSession();
+      for (const cb of this.updateInfoCallbacks.values()) {
+        cb[comlink.releaseProxy]?.();
+      }
+      this.updateInfoCallbacks.clear();
 
-    await ProjectInternal.dispose();
+      if (this.wasmInit) {
+        const wasmReady = await this.wasmInit.then(
+          () => true,
+          () => false,
+        );
+        if (wasmReady) {
+          await ProjectInternal.dispose();
+        }
+      }
+    } finally {
+      disposeLoaderWorkerPool();
+      this.loaderWorkerPoolInitialized = false;
+    }
   }
 
   async dev(
@@ -290,7 +313,11 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     return await ProjectInternal.sigMd5(content);
   }
 
-  async hmrSubscribe(identifier: string, callback: (update: unknown) => void) {
+  async hmrSubscribe(
+    identifier: string,
+    callback: (update: unknown) => void,
+    expectedVersion?: string,
+  ): Promise<number | undefined> {
     try {
       await this.wasmInit!;
     } catch (err) {
@@ -300,47 +327,77 @@ class InternalEndpoint implements RemoteProjectEndpoint {
     const captured = this.devTasks.captureHmrSubscription();
     if (!captured) {
       releaseComlinkProxy(callback);
-      return;
+      return undefined;
     }
 
-    const registration = this.devTasks.registerHmrListener(
+    const registration = this.devTasks.createDedicatedHmrSubscription(
       captured,
       identifier,
       callback,
     );
     if (registration.kind === "stale") {
-      return;
-    }
-    if (registration.kind === "attached") {
-      if (registration.pending) {
-        await registration.pending;
-      }
-      return;
+      return undefined;
     }
 
-    const pending = (async () => {
+    const { subscriptionId } = registration;
+    try {
       const rootTask = await ProjectInternal.hmrEvents(
         identifier,
         (update: unknown) => {
-          this.devTasks.dispatchHmrUpdate(captured, identifier, update);
+          this.devTasks.dispatchDedicatedHmrUpdate(
+            captured,
+            subscriptionId,
+            update,
+          );
         },
+        expectedVersion,
       );
-      this.devTasks.commitHmrSubscription(captured, identifier, rootTask);
-    })();
-    this.devTasks.setHmrPending(captured, identifier, pending);
-    try {
-      await pending;
+      this.devTasks.commitDedicatedHmrSubscription(
+        captured,
+        subscriptionId,
+        rootTask,
+      );
+      return subscriptionId;
     } catch (error) {
-      this.devTasks.failHmrSubscription(captured, identifier);
+      this.devTasks.failDedicatedHmrSubscription(subscriptionId);
       throw error;
     }
   }
 
-  updateInfoSubscribe(
+  async hmrUnsubscribe(subscriptionId: number): Promise<boolean> {
+    await this.wasmInit!;
+    return this.devTasks.disposeDedicatedHmrSubscription(subscriptionId);
+  }
+
+  async updateInfoSubscribe(
     aggregationMs: number,
     callback: (message: UpdateMessage) => void,
-  ) {
-    ProjectInternal.updateInfoSubscribe(aggregationMs, callback);
+  ): Promise<number> {
+    await this.wasmInit!;
+    const subscriberId = ProjectInternal.updateInfoSubscribe(
+      aggregationMs,
+      callback,
+    );
+    this.updateInfoCallbacks.set(
+      subscriberId,
+      callback as ((message: UpdateMessage) => void) & {
+        [comlink.releaseProxy]?: () => void;
+      },
+    );
+    return subscriberId;
+  }
+
+  async updateInfoUnsubscribe(subscriberId: number): Promise<boolean> {
+    await this.wasmInit!;
+    const cb = this.updateInfoCallbacks.get(subscriberId);
+    if (cb) {
+      this.updateInfoCallbacks.delete(subscriberId);
+      cb[comlink.releaseProxy]?.();
+    }
+    const releasable = ProjectInternal as typeof ProjectInternal & {
+      updateInfoUnsubscribe?: (id: number) => boolean;
+    };
+    return releasable.updateInfoUnsubscribe?.(subscriberId) ?? false;
   }
 }
 

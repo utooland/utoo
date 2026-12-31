@@ -47,7 +47,7 @@ async function bundleMinimalHarness(): Promise<string> {
     '      "module.exports = function(source) {",',
     '      "  const cb = this.async();",',
     '      "  const id = ++n;",',
-    '      "  const delay = id <= 3 ? 1 : 40;",',
+    '      "  const delay = id <= 3 ? 1 : " + Number(params.get("loaderDelay") ?? 40) + ";",',
     `      "  bc.postMessage({ type: 'enter', id, path: this.resourcePath });",`,
     '      "  setTimeout(() => {",',
     '      "    cb(null, source);",',
@@ -228,7 +228,7 @@ const makeHeavyModule = (seed: number, count = 40) => {
 const bootMinimalProject = async (
   page: Page,
   cwd: string,
-  workerHook = "",
+  { workerHook = "", loaderDelay = 40 } = {},
 ) => {
   const pageErrors: string[] = [];
   page.on("pageerror", (err) => {
@@ -302,7 +302,8 @@ const bootMinimalProject = async (
     }) as typeof URL.createObjectURL;
   }, workerHook);
 
-  await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}`);
+  const search = new URLSearchParams({ cwd, loaderDelay: String(loaderDelay) });
+  await page.goto(`${serverUrl}/?${search}`);
   await page.waitForFunction(
     () => Boolean((window as unknown as { project?: unknown }).project),
     {
@@ -868,7 +869,9 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
         };
       }
     `;
-    const pageErrors = await bootMinimalProject(page, "/dev-timer-cleanup", workerHook);
+    const pageErrors = await bootMinimalProject(page, "/dev-timer-cleanup", {
+      workerHook,
+    });
     const worker = await workerReady;
     // Table capacity grows in chunks, so count live function references.
     const liveCallbacks = () =>
@@ -1043,6 +1046,165 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
     expect(result.closeOutcome).toBe("closed");
     expect(result.fsoStats.created).toBe(1);
     expect(result.fsoStats.disconnected).toBe(1);
+  });
+
+  async function disposeDuringFanout(page: Page, loaderDelay: number) {
+    const warnings: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "warning") {
+        warnings.push(msg.text());
+      }
+    });
+    const pageErrors = await bootMinimalProject(page, "/dev-lifecycle-dispose-3571", {
+      loaderDelay,
+    });
+    const modCount = 40;
+    const initialModBody = makeHeavyModule(0, 20);
+
+    const result = await page.evaluate(
+      async ({ count, initBody }) => {
+        const project = (window as any).project;
+        let maxEnteredId = 0;
+        let resolveEnter4: (() => void) | null = null;
+        const entered4 = new Promise<void>((r) => {
+          resolveEnter4 = r;
+        });
+        const loaderBc = new BroadcastChannel("__loader_sync__");
+        loaderBc.onmessage = (ev) => {
+          if (ev.data?.type === "enter") {
+            maxEnteredId = Math.max(maxEnteredId, ev.data.id);
+            if (ev.data.id >= 4 && resolveEnter4) {
+              const fn = resolveEnter4;
+              resolveEnter4 = null;
+              fn();
+            }
+          }
+        };
+
+        const imports: string[] = [];
+        const sums: string[] = [];
+        for (let i = 0; i < count; i += 1) {
+          await project.writeFile(`src/m_${i}.ts`, initBody, "utf8");
+          imports.push(`import { total as t_${i} } from "./m_${i}";`);
+          sums.push(`t_${i}`);
+        }
+        const fullHome = `${imports.join("\n")}\nexport const total = ${sums.join(" + ")};\n`;
+        const stubHome = `export const total = 0;\n`;
+        await project.writeFile("src/Home.ts", stubHome, "utf8");
+        await project.writeFile(
+          "src/index.ts",
+          `import { total } from "./Home";\nconsole.log(total);\n`,
+          "utf8",
+        );
+
+        let resolveFirst!: () => void;
+        const firstUpdate = new Promise<void>((r) => {
+          resolveFirst = r;
+        });
+        let seenFirst = false;
+        await project.dev({
+          config: {
+            entry: [{ import: "./src/index.ts" }],
+            output: { path: "dist" },
+            module: {
+              rules: {
+                "*.ts": {
+                  loaders: [{ loader: "async-pure-loader" }],
+                },
+              },
+            },
+          },
+          onUpdate: () => {
+            if (!seenFirst) {
+              seenFirst = true;
+              resolveFirst();
+            }
+          },
+        });
+        await firstUpdate;
+
+        // Trigger fanout so loader workers are actively running, then dispose directly.
+        await project.writeFile("src/Home.ts", fullHome, "utf8");
+        await entered4;
+
+        const t0 = performance.now();
+        await project.dispose();
+        const disposeMs = Math.round(performance.now() - t0);
+        await new Promise((r) => setTimeout(r, 50));
+        loaderBc.close();
+
+        return {
+          disposeMs,
+          maxEnteredId,
+          fsoStats: (window as any).__fsoStats,
+        };
+      },
+      { count: modCount, initBody: initialModBody },
+    );
+
+    expect(pageErrors).toEqual([]);
+    expect(
+      warnings.filter((w) =>
+        /Rust project disposal exceeded 5000ms/i.test(w),
+      ),
+    ).toEqual([]);
+    // The fourth call triggered disposal. No sibling waiting for this worker may start.
+    expect(result.maxEnteredId).toBe(4);
+    expect(result.disposeMs).toBeLessThan(1_000);
+    expect(result.fsoStats.created).toBe(1);
+    expect(result.fsoStats.disconnected).toBe(1);
+  }
+
+  for (const delay of [40, 300, 600]) {
+    test(`Project.dispose() cancels queued work with an active ${delay}ms loader`, async ({
+      page,
+    }) => {
+      await disposeDuringFanout(page, delay);
+    });
+  }
+
+  test("Project.dispose() releases a loader that exited before reporting ready", async ({
+    page,
+  }) => {
+    const pageErrors = await bootMinimalProject(page, "/dev-dispose-loader-startup");
+    const elapsed = await page.evaluate(async () => {
+      const { project, createCompanionProject } = window as any;
+      await project.writeFile("src/index.ts", "export default 1");
+      const channel = new BroadcastChannel("loader-startup");
+      const started = new Promise<void>((resolve) => {
+        channel.onmessage = () => resolve();
+      });
+      const loaderWorkerUrl = URL.createObjectURL(
+        new Blob(
+          [`onmessage = () => {
+            new BroadcastChannel("loader-startup").postMessage("started");
+            self.close();
+          };`],
+          { type: "application/javascript" },
+        ),
+      );
+      try {
+        const companion = createCompanionProject({ loaderWorkerUrl });
+        await companion.dev({
+          config: {
+            entry: [{ import: "./src/index.ts" }],
+            output: { path: "dist" },
+            module: {
+              rules: { "*.ts": { loaders: [{ loader: "async-pure-loader" }] } },
+            },
+          },
+        });
+        await started;
+        const t0 = performance.now();
+        await companion.dispose();
+        return performance.now() - t0;
+      } finally {
+        channel.close();
+        URL.revokeObjectURL(loaderWorkerUrl);
+      }
+    });
+    expect(pageErrors).toEqual([]);
+    expect(elapsed).toBeLessThan(1_000);
   });
 });
 

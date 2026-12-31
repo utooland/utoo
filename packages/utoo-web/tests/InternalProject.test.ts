@@ -8,6 +8,8 @@ import {
 import { serializeConfigForWasm } from "../src/project/serializeConfig";
 
 const installSpy = vi.hoisted(() => vi.fn(async () => {}));
+const disposeSpy = vi.hoisted(() => vi.fn(async () => {}));
+const registerWorkerSchedulerSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("../src/utoo", () => ({
   default: vi.fn(async () => {}),
@@ -15,12 +17,17 @@ vi.mock("../src/utoo", () => ({
   DirEntryType: {},
   Fs: {},
   initLogFilter: vi.fn(),
+  getWasmMemory: vi.fn(() => ({})),
+  getWasmModule: vi.fn(() => ({})),
+  registerWorkerScheduler: registerWorkerSchedulerSpy,
   Project: {
     install: installSpy,
+    dispose: disposeSpy,
   },
 }));
 
-import { internalEndpoint } from "../src/project/InternalProject";
+import { InternalEndpoint, internalEndpoint } from "../src/project/InternalProject";
+import * as loaderWorkerPool from "../src/webpackLoaders/loaderWorkerPool";
 
 describe("DevTaskTracker lifecycle", () => {
   it("frees a delayed HMR RootTask that resolves after stopSession() and preserves the newer session", () => {
@@ -355,6 +362,107 @@ describe("DevTaskTracker lifecycle", () => {
     expect(updateRelease2).toHaveBeenCalledTimes(1);
     expect(saveRelease2).toHaveBeenCalledTimes(1);
   });
+
+  it("catches rejected dedicated HMR callbacks and keeps the subscription active", async () => {
+    const tracker = new DevTaskTracker();
+    const generation = tracker.beginDev();
+    const sessionId = tracker.commitDev(generation, { free: vi.fn() });
+    const cap = tracker.captureHmrSubscription()!;
+    const error = new Error("async HMR failed");
+    const listener = vi.fn(async () => {}).mockRejectedValueOnce(error);
+    const reg = tracker.createDedicatedHmrSubscription(
+      cap,
+      "entry.js",
+      listener,
+    );
+    if (reg.kind !== "start") {
+      throw new Error("expected a dedicated subscription");
+    }
+
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      tracker.dispatchDedicatedHmrUpdate(cap, reg.subscriptionId, { v: 1 });
+      await vi.waitFor(() =>
+        expect(log).toHaveBeenCalledWith(
+          expect.stringContaining("entry.js"),
+          error,
+        ),
+      );
+      tracker.dispatchDedicatedHmrUpdate(cap, reg.subscriptionId, { v: 2 });
+      expect(listener).toHaveBeenLastCalledWith({ v: 2 });
+    } finally {
+      log.mockRestore();
+      tracker.stopSession(sessionId);
+    }
+  });
+
+  it("manages isolated dedicated HMR subscriptions and frees late tasks on early unsubscribe", () => {
+    const tracker = new DevTaskTracker();
+    const gen = tracker.beginDev();
+    const sessionId = tracker.commitDev(gen, { free: vi.fn() });
+    const cap = tracker.captureHmrSubscription()!;
+
+    const updates1: unknown[] = [];
+    const updates2: unknown[] = [];
+    const release1 = vi.fn();
+    const release2 = vi.fn();
+    const listener1 = Object.assign((u: unknown) => updates1.push(u), {
+      [comlink.releaseProxy]: release1,
+    });
+    const listener2 = Object.assign((u: unknown) => updates2.push(u), {
+      [comlink.releaseProxy]: release2,
+    });
+
+    const reg1 = tracker.createDedicatedHmrSubscription(
+      cap,
+      "entry.js",
+      listener1,
+    );
+    const reg2 = tracker.createDedicatedHmrSubscription(
+      cap,
+      "entry.js",
+      listener2,
+    );
+    expect(reg1.kind).toBe("start");
+    expect(reg2.kind).toBe("start");
+    if (reg1.kind !== "start" || reg2.kind !== "start") {
+      throw new Error("expected start registrations");
+    }
+    expect(reg1.subscriptionId).not.toBe(reg2.subscriptionId);
+
+    const task1 = { free: vi.fn() };
+    const task2 = { free: vi.fn() };
+    expect(
+      tracker.commitDedicatedHmrSubscription(cap, reg1.subscriptionId, task1),
+    ).toBe(true);
+
+    // Unsubscribe reg2 BEFORE its RootTask finishes initializing in WASM.
+    expect(tracker.disposeDedicatedHmrSubscription(reg2.subscriptionId)).toBe(
+      true,
+    );
+    expect(release2).toHaveBeenCalledTimes(1);
+    expect(
+      tracker.commitDedicatedHmrSubscription(cap, reg2.subscriptionId, task2),
+    ).toBe(false);
+    expect(task2.free).toHaveBeenCalledTimes(1);
+
+    tracker.dispatchDedicatedHmrUpdate(cap, reg1.subscriptionId, { v: 1 });
+    tracker.dispatchDedicatedHmrUpdate(cap, reg2.subscriptionId, { v: 2 });
+    expect(updates1).toEqual([{ v: 1 }]);
+    expect(updates2).toEqual([]);
+
+    // Active unsubscribe frees task1 and releases its Comlink proxy without touching session.
+    expect(tracker.disposeDedicatedHmrSubscription(reg1.subscriptionId)).toBe(
+      true,
+    );
+    expect(task1.free).toHaveBeenCalledTimes(1);
+    expect(release1).toHaveBeenCalledTimes(1);
+    expect(tracker.disposeDedicatedHmrSubscription(reg1.subscriptionId)).toBe(
+      false,
+    );
+
+    tracker.stopSession(sessionId);
+  });
 });
 
 describe("InternalEndpoint.install", () => {
@@ -381,6 +489,149 @@ describe("InternalEndpoint.install", () => {
     } finally {
       internalEndpoint.wasmInit = prevWasmInit;
     }
+  });
+});
+
+describe("InternalEndpoint.dispose and loaderWorkerPool lifecycle", () => {
+  it("disposes Rust project before terminating loader workers and stops dev session first", async () => {
+    const order: string[] = [];
+    const endpoint = new InternalEndpoint();
+    endpoint.wasmInit = Promise.resolve({} as never);
+    endpoint.loaderWorkerPoolInitialized = true;
+    endpoint.options = {
+      cwd: "/project",
+      threadWorkerUrl: "",
+    };
+
+    const devTasks = (endpoint as unknown as { devTasks: DevTaskTracker })
+      .devTasks;
+    const stopSessionSpy = vi
+      .spyOn(devTasks, "stopSession")
+      .mockImplementation(() => {
+        order.push("stopSession");
+        return true;
+      });
+    disposeSpy.mockImplementationOnce(async () => {
+      order.push("ProjectInternal.dispose");
+    });
+    const disposePoolSpy = vi
+      .spyOn(loaderWorkerPool, "disposeLoaderWorkerPool")
+      .mockImplementation(() => {
+        order.push("disposeLoaderWorkerPool");
+      });
+
+    try {
+      await endpoint.dispose();
+      expect(order).toEqual([
+        "stopSession",
+        "ProjectInternal.dispose",
+        "disposeLoaderWorkerPool",
+      ]);
+      expect(endpoint.loaderWorkerPoolInitialized).toBe(false);
+      expect(endpoint.options).toBeUndefined();
+    } finally {
+      stopSessionSpy.mockRestore();
+      disposePoolSpy.mockRestore();
+    }
+  });
+
+  it("still terminates loader workers in finally when ProjectInternal.dispose rejects", async () => {
+    const endpoint = new InternalEndpoint();
+    endpoint.wasmInit = Promise.resolve({} as never);
+    endpoint.loaderWorkerPoolInitialized = true;
+    disposeSpy.mockRejectedValueOnce(new Error("dispose boom"));
+    const disposePoolSpy = vi
+      .spyOn(loaderWorkerPool, "disposeLoaderWorkerPool")
+      .mockImplementation(() => {});
+
+    try {
+      await expect(endpoint.dispose()).rejects.toThrow("dispose boom");
+      expect(disposePoolSpy).toHaveBeenCalledTimes(1);
+      expect(endpoint.loaderWorkerPoolInitialized).toBe(false);
+      expect(endpoint.options).toBeUndefined();
+    } finally {
+      disposePoolSpy.mockRestore();
+    }
+  });
+
+  it("skips ProjectInternal.dispose when called before mount or after rejected wasmInit", async () => {
+    disposeSpy.mockClear();
+    const disposePoolSpy = vi
+      .spyOn(loaderWorkerPool, "disposeLoaderWorkerPool")
+      .mockImplementation(() => {});
+
+    try {
+      const unmounted = new InternalEndpoint();
+      await unmounted.dispose();
+      expect(disposeSpy).not.toHaveBeenCalled();
+      expect(disposePoolSpy).toHaveBeenCalledTimes(1);
+
+      const failedMount = new InternalEndpoint();
+      failedMount.wasmInit = Promise.reject(new Error("wasm failed"));
+      await failedMount.dispose();
+      expect(disposeSpy).not.toHaveBeenCalled();
+      expect(disposePoolSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      disposePoolSpy.mockRestore();
+    }
+  });
+
+  it("blocks creation immediately but keeps existing workers alive until Rust finishes disposing", async () => {
+    const endpoint = new InternalEndpoint();
+    endpoint.wasmInit = Promise.resolve({} as never);
+    const worker = { postMessage: vi.fn(), terminate: vi.fn() };
+    const Worker = vi.fn(() => worker);
+    vi.stubGlobal("Worker", Worker);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      disposeSpy.mockImplementationOnce(() => {
+        resolve();
+        return pending;
+      });
+    });
+    try {
+      await loaderWorkerPool.runLoaderWorkerPool("/project", "/worker.js");
+      endpoint.loaderWorkerPoolInitialized = true;
+      const create = registerWorkerSchedulerSpy.mock.lastCall![0];
+      const request = { options: { filename: "loader.js", cwd: "." } };
+      create(request);
+
+      const disposal = endpoint.dispose();
+      expect(() => create(request)).toThrow(/disposed/);
+      await started;
+      expect(() => create(request)).toThrow(/disposed/);
+      expect(Worker).toHaveBeenCalledTimes(1);
+      expect(worker.postMessage).toHaveBeenCalledTimes(1);
+      expect(worker.terminate).not.toHaveBeenCalled();
+
+      finish();
+      await disposal;
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      finish();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("throws synchronously from the worker creator after disposeLoaderWorkerPool()", async () => {
+    registerWorkerSchedulerSpy.mockClear();
+    await loaderWorkerPool.runLoaderWorkerPool(
+      "/project",
+      "data:text/javascript,",
+    );
+    expect(registerWorkerSchedulerSpy).toHaveBeenCalledTimes(1);
+    const creator = registerWorkerSchedulerSpy.mock.calls[0][0] as (
+      creation: unknown,
+    ) => unknown;
+
+    loaderWorkerPool.disposeLoaderWorkerPool();
+
+    expect(() =>
+      creator({ options: { filename: "loader.js", cwd: "." } }),
+    ).toThrow(/Loader worker pool has been disposed/);
   });
 });
 
@@ -484,5 +735,29 @@ describe("serializeConfigForWasm", () => {
         { content: /foo/i },
       ],
     });
+  });
+
+  it("clears activeSessionId in beginDev so a stale stopSession(prevId) cannot abort an in-flight replacement dev()", () => {
+    const tracker = new DevTaskTracker();
+    const task1 = { free: vi.fn() };
+    const task2 = { free: vi.fn() };
+
+    const gen1 = tracker.beginDev();
+    const session1Id = tracker.commitDev(gen1, task1);
+    expect(tracker.activeSessionId).toBe(session1Id);
+
+    // Replacement dev() begins startup in WASM before commitDev runs.
+    const gen2 = tracker.beginDev();
+    expect(task1.free).toHaveBeenCalledTimes(1);
+    expect(tracker.activeSessionId).toBeNull();
+    expect(tracker.captureHmrSubscription()).toBeNull();
+
+    // Late stopDev(session1Id) from the retired session must no-op and leave gen2 intact.
+    expect(tracker.stopSession(session1Id)).toBe(false);
+
+    const session2Id = tracker.commitDev(gen2, task2);
+    expect(session2Id).toBeGreaterThan(session1Id);
+    expect(tracker.activeSessionId).toBe(session2Id);
+    expect(task2.free).not.toHaveBeenCalled();
   });
 });

@@ -27,7 +27,9 @@ use turbopack_core::{
     },
     environment::{BrowserEnvironment, Environment, ExecutionEnvironment},
     ident::Layer,
-    module_graph::binding_usage_info::OptionBindingUsageInfo,
+    module_graph::{
+        binding_usage_info::OptionBindingUsageInfo, style_groups::StyleGroupsAlgorithm,
+    },
     resolve::options::{ImportMap, ImportMapping},
     source_map::{OptionSourceMapType, SourceMapGenerationOptions},
     virtual_source::VirtualSource,
@@ -206,19 +208,16 @@ pub async fn get_client_runtime_entries(
                 .as_ref()
                 .map_or("TURBOPACK", RcStr::as_str),
         );
-        let init_hmr_args = serde_json::to_string(&chunk_update_listeners_global)?;
-        #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-        let init_hmr_args = {
-            let browser_to_terminal = config
-                .dev_server()
-                .await?
-                .browser_to_terminal
-                .unwrap_or_default();
-            format!(
-                "{init_hmr_args}, {}",
-                serde_json::to_string(&browser_to_terminal)?
-            )
-        };
+        let browser_to_terminal = config
+            .dev_server()
+            .await?
+            .browser_to_terminal
+            .unwrap_or_default();
+        let init_hmr_args = format!(
+            "{}, {}",
+            serde_json::to_string(&chunk_update_listeners_global)?,
+            serde_json::to_string(&browser_to_terminal)?
+        );
         let hmr_bootstrap = format!(
             "import {{ initHMR }} from {hmr_client_path:?};\n\ninitHMR({init_hmr_args});\n",
         );
@@ -822,6 +821,20 @@ pub async fn get_client_chunking_context(
             builder = builder.dynamic_hmr_chunk_lists();
         }
         builder = builder.manifest_chunks(lazy);
+        if dev_server.share_async_css.unwrap_or_default() {
+            // Sharing changes the cascade for global overrides across routes.
+            // Keep it independent of production CSS grouping and dev JS sharing.
+            builder = builder.chunking_config(
+                Vc::<CssChunkType>::default().to_resolved().await?,
+                ChunkingConfig {
+                    style_groups_algorithm: StyleGroupsAlgorithm::Strict,
+                    // Keep CSS URLs stable across edits. Lazy routes can introduce new
+                    // consumers, so keep their styles separate from the first load.
+                    max_merge_chunk_size: if lazy { 1 } else { usize::MAX },
+                    ..Default::default()
+                },
+            );
+        }
         if dev_server.share_async_chunks_enabled() {
             // Grouping by consumers can trade a larger first route for fewer repeated downloads.
             builder = builder.dev_chunking_config(

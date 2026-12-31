@@ -81,6 +81,8 @@ pub struct DevServer {
     pub dynamic_hmr_chunk_lists: Option<bool>,
     /// Group development JavaScript by the dynamic imports that consume it.
     pub share_async_chunks: Option<bool>,
+    /// Share CSS across dynamic imports in development. Off by default.
+    pub share_async_css: Option<bool>,
     /// Compile client dynamic import targets when their manifest chunk is first requested.
     pub lazy_dynamic_imports: Option<bool>,
     /// Forward browser console output to the development terminal.

@@ -9,6 +9,7 @@ import { createWorkerFromDataUri } from "../workers/inline";
 import { LoaderRunnerMeta } from "./types";
 
 let nextWorkerId = 0;
+let poolDisposed = false;
 
 const loaderWorkers: Record<string, Map<number, Worker>> = {};
 
@@ -17,8 +18,12 @@ export const runLoaderWorkerPool = async (
   loaderWorkerUrl: string,
   loadersImportMap?: Record<string, string>,
 ) => {
+  poolDisposed = false;
   registerWorkerScheduler(
-    async (creation: WebWorkerCreation) => {
+    (creation: WebWorkerCreation) => {
+      if (poolDisposed) {
+        throw new Error("Loader worker pool has been disposed");
+      }
       const {
         options: { filename, cwd },
       } = creation;
@@ -94,7 +99,12 @@ export const runLoaderWorkerPool = async (
   );
 };
 
+export function stopLoaderWorkerCreation(): void {
+  poolDisposed = true;
+}
+
 export function disposeLoaderWorkerPool(): void {
+  stopLoaderWorkerCreation();
   for (const workers of Object.values(loaderWorkers)) {
     for (const worker of workers.values()) {
       worker.terminate();
