@@ -26,6 +26,8 @@ let workspaceCheckDepth = 0;
 let workspaceEpoch = 0;
 let lastValidatedFsVersion: number | undefined;
 let validatedInTopLevelCall = false;
+let readInstallVersion: (() => number) | undefined;
+let installVersion: number | undefined;
 
 const getCurrentFsVersion = (): number | undefined => {
   const fn = (fs as { getMutationVersion?: () => number | undefined })
@@ -277,8 +279,21 @@ const createRequire = (
   const context = path.dirname(issuer);
   const req = (id: string) =>
     loadModule(id, context, importMaps, entrypoint, false, requireChain);
-  req.resolve = (id: string): string =>
-    loadModule(id, context, importMaps, entrypoint, true, requireChain);
+  req.resolve = (id: string): string => {
+    if (workspaceCheckDepth === 0 && readInstallVersion) {
+      // The transform executor resolves each loader before running its chain.
+      // Ordinary edits and identical installs keep the immutable modules hot.
+      const current = readInstallVersion();
+      if (current !== installVersion) {
+        resetModuleCache();
+        installVersion = current;
+      }
+      // Track the original request, including an absent import map entry that
+      // may override an installed loader in a subsequent browser session.
+      void nodePolyFills.process.env[`UTOO_WEB_LOADER_${id}`];
+    }
+    return loadModule(id, context, importMaps, entrypoint, true, requireChain);
+  };
   req.cache = installedModules;
   return req;
 };
@@ -527,10 +542,7 @@ const loadModule = (
   }
 };
 
-export async function cjs(
-  entrypoint: string,
-  importMaps: Record<string, string>,
-) {
+function resetModuleCache() {
   for (const id of Object.keys(installedModulesStore)) {
     delete installedModulesStore[id];
   }
@@ -547,6 +559,16 @@ export async function cjs(
   [pkgJsonCache, immutableResolutionCache, searchPathsCache].forEach((c) => {
     for (const key in c) delete c[key];
   });
+}
+
+export async function cjs(
+  entrypoint: string,
+  importMaps: Record<string, string>,
+  getInstallVersion?: () => number,
+) {
+  resetModuleCache();
+  readInstallVersion = getInstallVersion;
+  installVersion = readInstallVersion?.();
 
   await Promise.all(
     Object.entries(importMaps).map(async ([k, v]) => {
