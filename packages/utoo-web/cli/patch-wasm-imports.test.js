@@ -47,6 +47,61 @@ const GLUE_WITH_ENV_NAMESPACE = [
   '}',
 ].join('\n');
 
+const GLUE_WITH_CLOCK = GLUE_WITH_ENV_NAMESPACE.replace(
+  'const import0 = {',
+  `const import0 = {
+        __wbg_performance_abc123: function(arg0) {
+            const ret = arg0.performance;
+            return ret;
+        },
+        __wbg_now_a1: function(arg0) {
+            const ret = arg0.now();
+            return ret;
+        },
+        __wbg_now_a2: function() {
+            const ret = Date.now();
+            return ret;
+        },`,
+);
+
+test('wasmtimer instants share a timeline across workers without changing Date.now', () => {
+  const { source } = patchSource(GLUE_WITH_CLOCK);
+  assert.equal(patchSource(source).source, source);
+  function clocks(timeOrigin, now) {
+    const performance = { timeOrigin, now: () => now };
+    const imports = new Function(
+      'globalThis', 'Date', source + '\nreturn __wbg_get_imports({});',
+    )({ performance }, { now: () => 789 })['./index_bg.js'];
+    assert.equal(imports.__wbg_now_a2(), 789);
+    assert.equal(performance.now(), now);
+    return imports.__wbg_now_a1(performance);
+  }
+  assert.equal(clocks(1750, 15) - clocks(0, 1745), 20);
+  assert.equal(clocks(0, 1785) - clocks(1750, 15), 20);
+  assert.equal(clocks(undefined, 15), 15);
+});
+
+test('wasm-bindgen debug wrappers preserve the same clock adjustment', () => {
+  const debug = GLUE_WITH_CLOCK.replace(
+    '__wbg_now_a1: function(arg0) {',
+    '__wbg_now_a1: function() { return logError(function (arg0) {',
+  ).replace('},\n        __wbg_now_a2', '}, arguments); },\n        __wbg_now_a2');
+  const { source } = patchSource(debug);
+  const imports = new Function(
+    'globalThis', 'logError', source + '\nreturn __wbg_get_imports({});',
+  )({ performance: { timeOrigin: 100 } }, (fn, args) => fn(...args));
+  assert.equal(imports['./index_bg.js'].__wbg_now_a1({ now: () => 10 }), 110);
+});
+
+test('changes to the generated Performance binding require review', () => {
+  for (const glue of [
+    GLUE_WITH_CLOCK.replace('arg0.now()', 'arg0.now() + arg0.timeOrigin'),
+    GLUE_WITH_CLOCK.replace('arg0.now()', 'readNow(arg0)'),
+  ]) {
+    assert.throws(() => patchSource(glue), /Performance\.now/);
+  }
+});
+
 test('patchSource injects the env.read_custom_section import', () => {
   const { source, patched } = patchSource(GLUE);
   assert.equal(patched, true);

@@ -19,6 +19,12 @@ use crate::virtual_root::resolve_virtual_path;
 
 /// Monotonic counter incremented whenever WASM/OPFS project files are mutated.
 static FS_MUTATION_VERSION: AtomicU32 = AtomicU32::new(0);
+static INSTALL_VERSION: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(feature = "utoopack")]
+pub(crate) fn bump_install_version() {
+    INSTALL_VERSION.fetch_add(1, Ordering::Release);
+}
 
 pub(crate) fn bump_fs_mutation_version() {
     FS_MUTATION_VERSION.fetch_add(1, Ordering::Release);
@@ -48,8 +54,9 @@ async fn exists(path: &Path) -> Result<bool, anyhow::Error> {
 ///
 /// Supports patterns like `packages/*/package.json` where `*` matches any single directory.
 async fn glob_match(_glob: &OpfsGlob, pattern: &Path) -> Result<Vec<PathBuf>, anyhow::Error> {
-    let pattern_str = pattern.to_string_lossy();
-    let components: Vec<&str> = pattern_str.split('/').collect();
+    // Keep the root component of absolute workspace patterns. Otherwise OPFS
+    // prepends the cwd again and the lockfile sees a relative member path.
+    let components: Vec<_> = pattern.iter().collect();
 
     let mut results = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = vec![(PathBuf::new(), 0)];
@@ -109,6 +116,11 @@ pub struct Fs;
 
 #[wasm_bindgen]
 impl Fs {
+    #[wasm_bindgen(js_name = installVersion)]
+    pub fn install_version() -> u32 {
+        INSTALL_VERSION.load(Ordering::Acquire)
+    }
+
     #[wasm_bindgen(js_name = mutationVersion)]
     pub fn mutation_version() -> u32 {
         FS_MUTATION_VERSION.load(Ordering::Acquire)

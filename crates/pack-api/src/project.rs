@@ -58,10 +58,7 @@ use turbopack_core::{
         GraphEntries, ModuleGraph, ModuleGraphOptions, SingleModuleGraph, VisitedModules,
         chunk_group_info::{ChunkGroupEntry, EntryHeuristics},
     },
-    output::{
-        ExpandOutputAssetsInput, ExpandedOutputAssets, OutputAsset, OutputAssets,
-        expand_output_assets,
-    },
+    output::{ExpandedOutputAssets, OutputAsset, OutputAssets},
     raw_output::RawOutput,
     reference::all_assets_from_entries,
     source_map::SourceMapType,
@@ -1363,17 +1360,28 @@ impl Project {
 
     #[turbo_tasks::function]
     pub async fn get_all_entries(self: Vc<Self>) -> Result<Vc<GraphEntries>> {
-        let endpoint_entries = self
-            .get_all_endpoints()
-            .await?
-            .iter()
-            .map(|endpoint| endpoint.entries().owned())
-            .try_join()
-            .await?;
-
+        let (endpoint_entries, explicit) = futures::future::try_join(
+            async {
+                self.get_all_endpoints()
+                    .await?
+                    .iter()
+                    .map(|endpoint| endpoint.entries().owned())
+                    .try_join()
+                    .await
+            },
+            async {
+                Ok::<_, anyhow::Error>(if self.config().server().await?.has_explicit_entries() {
+                    Some(self.server_entries().await?.graph_entries())
+                } else {
+                    None
+                })
+            },
+        )
+        .await?;
         let result = GraphEntries::concatenate(
             endpoint_entries
                 .into_iter()
+                .chain(explicit)
                 .chain(std::iter::once(self.client_main_modules().owned().await?)),
         );
 
@@ -1385,15 +1393,19 @@ impl Project {
         self: Vc<Self>,
         graphs: Vc<ModuleGraph>,
     ) -> Result<Vc<GraphEntries>> {
-        let result = GraphEntries::concatenate(
-            self.get_all_endpoints()
-                .await?
-                .iter()
-                .map(|endpoint| endpoint.additional_entries(graphs).owned())
-                .try_join()
-                .await?,
-        );
-        Ok(result.cell())
+        let server = self.config().server().await?;
+        let plan = server.has_output().then(|| self.server_plan(graphs));
+        let mut additional = self
+            .get_all_endpoints()
+            .await?
+            .iter()
+            .map(|endpoint| endpoint.additional_entries(graphs).owned())
+            .try_join()
+            .await?;
+        if let Some(plan) = plan {
+            additional.push(plan.await?.additional_entries());
+        }
+        Ok(GraphEntries::concatenate(additional).cell())
     }
 
     #[turbo_tasks::function]
@@ -1431,15 +1443,18 @@ impl Project {
     ) -> Result<Vc<BaseAndFullModuleGraph>> {
         async move {
             let module_graphs_op = whole_app_module_graph_operation(self);
-            Ok(if self.mode().await?.is_production() {
-                module_graphs_op.connect()
-            } else {
-                // In development mode, we need to to take and drop the issues, otherwise every
-                // route will report all issues.
-                let vc = module_graphs_op.resolve().strongly_consistent().await?;
-                module_graphs_op.drop_issues();
-                *vc
-            })
+            Ok(
+                if self.mode().await?.is_production() || self.config().server().await?.has_output()
+                {
+                    module_graphs_op.connect()
+                } else {
+                    // Standalone dev endpoints report their own graph issues.
+                    // Mixed projects rely on this graph for both targets.
+                    let vc = module_graphs_op.resolve().strongly_consistent().await?;
+                    module_graphs_op.drop_issues();
+                    *vc
+                },
+            )
         }
         .instrument(tracing::trace_span!("module graph for app"))
         .await
@@ -1599,8 +1614,7 @@ impl Project {
                 output_root: server_root,
                 output_root_to_root_path: rcstr!("/ROOT"),
                 environment: self.server_compile_time_info().environment(),
-                // Server function modules live in a separate graph, so they
-                // can't use the whole-app deterministic ID map. Use named IDs.
+                // Preserve the server runtime's existing named module IDs.
                 module_id_strategy: ModuleIdStrategy {
                     module_id_map: None,
                     fallback: ModuleIdFallback::Ident,
@@ -1611,29 +1625,13 @@ impl Project {
                 runtime_root: Vc::cell(None),
                 runtime_export: Vc::cell(vec![]),
                 config,
+                // Keep the existing server export names. Only remove imports
+                // that the final graph has already dropped.
                 export_usage: Vc::cell(None),
-                unused_references: Vc::cell(Default::default()),
+                unused_references: self.unused_references(),
                 platform: Platform::Node.cell(),
             },
         ))
-    }
-
-    /// Build a module graph specifically for server function modules.
-    /// Always uses per-entry graph (not whole-app) since server functions
-    /// are discovered dynamically and are not part of the app's entry registry.
-    #[turbo_tasks::function]
-    pub(super) async fn server_fn_module_graph(
-        self: Vc<Self>,
-        entries: Vc<GraphEntries>,
-    ) -> Result<Vc<ModuleGraph>> {
-        Ok(ModuleGraph::from_graphs(
-            vec![SingleModuleGraph::new_with_entries(
-                entries.to_resolved().await?,
-                self.module_graph_options(false).await?,
-            )],
-            None,
-        )
-        .connect())
     }
 
     #[turbo_tasks::function]
@@ -2046,74 +2044,61 @@ pub async fn activate_lazy_chunk_operation(chunk_path: RcStr) -> Result<Vc<bool>
     Ok(Vc::cell(true))
 }
 
+#[turbo_tasks::function(operation, root)]
+fn mixed_app_entries_operation(project: ResolvedVc<Project>) -> Vc<GraphEntries> {
+    project.get_all_entries()
+}
+
 // This is a performance optimization. This function is a root aggregation function that
 // aggregates over the whole subgraph.
 #[turbo_tasks::function(operation, root)]
 async fn whole_app_module_graph_operation(
     project: ResolvedVc<Project>,
 ) -> Result<Vc<BaseAndFullModuleGraph>> {
-    let mode = project.mode();
-    let graph_options = project.module_graph_options(true).await?;
-    let base_single_module_graph = SingleModuleGraph::new_with_entries(
-        project.get_all_entries().to_resolved().await?,
-        graph_options,
-    );
+    let (entries, graph_options) = futures::future::try_join(
+        async {
+            if project.config().server().await?.has_output() {
+                // A restored explicit entry may change as its context is
+                // revalidated. Avoid walking both the stale and current roots.
+                mixed_app_entries_operation(project)
+                    .resolve()
+                    .strongly_consistent()
+                    .await
+            } else {
+                project.get_all_entries().to_resolved().await
+            }
+        },
+        project.module_graph_options(true),
+    )
+    .await?;
+    let base_single_module_graph = SingleModuleGraph::new_with_entries(entries, graph_options);
     let base = ModuleGraph::from_graphs(vec![base_single_module_graph], None);
 
-    let remove_unused_imports = *project.config().remove_unused_imports(mode).await?;
-
-    let (base, base_binding_usage_info) = if remove_unused_imports {
-        let binding_usage_info = compute_binding_usage_info(
-            base, /* remove_unused_imports */ true, /* drop_unused_module_data */ false,
-        );
-        (
-            ModuleGraph::from_graphs(vec![base_single_module_graph], Some(binding_usage_info)),
-            Some(binding_usage_info),
-        )
-    } else {
-        (base, None)
-    };
-
+    // Discovery reads the unpruned graph. A server function may become a
+    // root here, so compute binding usage only once all roots are known.
     let additional_entries = project
         .get_all_additional_entries(base.connect())
         .to_resolved()
         .await?;
+    let mut graphs = vec![base_single_module_graph];
+    let unpruned = if *additional_entries.await? == GraphEntries::default() {
+        base
+    } else {
+        graphs.push(SingleModuleGraph::new_with_entries_visited(
+            additional_entries,
+            VisitedModules::from_graph(base_single_module_graph),
+            graph_options,
+        ));
+        ModuleGraph::from_graphs(graphs.clone(), None)
+    };
 
-    // An empty extension leaves the module graph unchanged, so its binding usage analysis
-    // can be reused. Read the entries even in this case to track future additions.
-    if *additional_entries.await? == GraphEntries::default() {
-        if let Some(binding_usage_info) = base_binding_usage_info {
-            // Discovery is complete: the base is also the final graph, so its unused ASTs can
-            // be released without repeating binding-usage analysis.
-            binding_usage_info
-                .connect()
-                .await?
-                .drop_unused_module_data(base.connect())
-                .await?;
-        }
-        let base = base.connect().to_resolved().await?;
-        return Ok(BaseAndFullModuleGraph {
-            base,
-            full: base,
-            binding_usage_info: base_binding_usage_info,
-        }
-        .cell());
-    }
-
-    let base_visited_modules = VisitedModules::from_graph(base_single_module_graph);
-    let additional_module_graph = SingleModuleGraph::new_with_entries_visited(
-        additional_entries,
-        base_visited_modules,
-        graph_options,
-    );
-
-    let graphs = vec![base_single_module_graph, additional_module_graph];
-
+    let remove_unused_imports = *project
+        .config()
+        .remove_unused_imports(project.mode())
+        .await?;
     let (full, binding_usage_info) = if remove_unused_imports {
-        let full_with_unused_references = ModuleGraph::from_graphs(graphs.clone(), None);
         let binding_usage_info = compute_binding_usage_info(
-            full_with_unused_references,
-            /* remove_unused_imports */ true,
+            unpruned, /* remove_unused_imports */ true,
             /* drop_unused_module_data */ true,
         );
         (
@@ -2121,7 +2106,7 @@ async fn whole_app_module_graph_operation(
             Some(binding_usage_info),
         )
     } else {
-        (ModuleGraph::from_graphs(graphs, None), None)
+        (unpruned, None)
     };
 
     Ok(BaseAndFullModuleGraph {
@@ -2134,12 +2119,11 @@ async fn whole_app_module_graph_operation(
 
 #[turbo_tasks::value(shared)]
 pub struct BaseAndFullModuleGraph {
-    /// The base module graph generated from the entry points.
+    /// The unpruned graph used to discover any additional roots.
     pub base: ResolvedVc<ModuleGraph>,
-    /// The base graph plus any modules that were generated from additional entries (for which the
-    /// base graph is needed).
+    /// Shared binding usage for the complete set of entries.
     pub binding_usage_info: Option<OperationVc<BindingUsageInfo>>,
-    /// `full_with_unused_references` but with unused references removed.
+    /// The final graph with additional roots and optional unused reference removal.
     pub full: ResolvedVc<ModuleGraph>,
 }
 
@@ -2149,15 +2133,14 @@ async fn any_output_changed(
     paths: Vec<FileSystemPath>,
     server: bool,
 ) -> Result<Vc<Completion>> {
-    let all_assets = expand_output_assets(
-        roots.await?.into_iter().map(ExpandOutputAssetsInput::Asset),
-        true,
-    )
-    .await?;
+    // Both subscriptions and the writer can share the expansion of a mixed
+    // endpoint. Keep filtering and content tracking specific to each target.
+    let all_assets = all_assets_from_entries(roots).await?;
     let completions = all_assets
-        .into_iter()
+        .iter()
+        .copied()
         .map(|m| {
-            let paths = paths.clone();
+            let paths = &paths;
 
             async move {
                 let asset_path = m.path().await?;

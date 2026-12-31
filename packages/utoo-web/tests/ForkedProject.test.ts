@@ -397,6 +397,31 @@ describe("ForkedProject", () => {
     }
   });
 
+  it("drops queued update info callbacks after unsubscribe", async () => {
+    let deliver!: (message: unknown) => Promise<void>;
+    const updateInfoUnsubscribe = vi.fn();
+    const forked = createForkedPair({
+      updateInfoSubscribe: (_ms: number, callback: typeof deliver) => {
+        deliver = callback;
+        return 17;
+      },
+      updateInfoUnsubscribe,
+    });
+    const received = vi.fn();
+    const unsubscribe = forked.updateInfoSubscribe(30, received);
+    await vi.waitFor(() => expect(deliver).toBeTypeOf("function"));
+    await deliver({ updateType: "start", value: null });
+    const queued = deliver({ updateType: "end", value: null });
+    unsubscribe();
+    unsubscribe();
+    await queued;
+    expect(received).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(updateInfoUnsubscribe).toHaveBeenCalledWith(17),
+    );
+    expect(updateInfoUnsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores late update callbacks from a replaced subscription before the new baseline settles", async () => {
     const callbacks: Array<(u: unknown) => void> = [];
     let subSeq = 0;

@@ -69,6 +69,45 @@ describe("ServiceWorker MIME and scope path resolution", () => {
 });
 
 describe("installServiceWorker heartbeat lifecycle", () => {
+  it("restores only the active host and its live frames without starting another heartbeat", async () => {
+    vi.useFakeTimers();
+    const active = { state: "activated", postMessage: vi.fn() };
+    const container = Object.assign(new EventTarget(), {
+      register: vi.fn(async () => ({
+        active,
+        addEventListener: vi.fn(),
+      })),
+    });
+    vi.stubGlobal("window", { location: { href: "https://example.test/" } });
+    vi.stubGlobal("navigator", { serviceWorker: container });
+    const controller = new AbortController();
+    await installServiceWorker("/sw.js", "/app", "out", controller.signal);
+    const send = (data: object, source: object = active) =>
+      container.dispatchEvent(
+        Object.assign(new Event("message"), { source, data }),
+      );
+    active.postMessage.mockClear();
+    send({ [SWMessageType.PreviewClient]: "old" });
+    send({ [SWMessageType.PreviewClient]: "live" });
+    send({ [SWMessageType.PreviewClient]: "old", removed: true });
+    send({ [SWMessageType.Reconnect]: true }, {});
+    expect(active.postMessage).not.toHaveBeenCalled();
+    send({ [SWMessageType.Reconnect]: true });
+    expect(active.postMessage).toHaveBeenCalledWith({
+      [SWMessageType.HandShake]: true,
+      scope: "/app",
+      targetDirToCwd: "out",
+      clients: ["live"],
+    });
+    vi.advanceTimersByTime(10_000);
+    expect(active.postMessage).toHaveBeenCalledTimes(2);
+    controller.abort();
+    active.postMessage.mockClear();
+    send({ [SWMessageType.Reconnect]: true });
+    vi.advanceTimersByTime(10_000);
+    expect(active.postMessage).not.toHaveBeenCalled();
+  });
+
   it("deduplicates heartbeat interval and container listener across repeated installs", async () => {
     vi.useFakeTimers();
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 import type { ConfigComplete } from "../config/types";
 
@@ -15,6 +16,7 @@ assert(
       "mixed",
       "server-only",
       "server-functions",
+      "server-functions-fragments",
       "server-functions-entry",
       "external-node",
       "external-mixed",
@@ -1021,6 +1023,7 @@ async function serverScenario(
   build: typeof import("../commands/build").build,
 ) {
   const withFunctionEntry = scenario === "server-functions-entry";
+  const withFragments = scenario === "server-functions-fragments";
   const inputPath = path.join(projectPath, "src");
   const sources: Record<string, string> = {
     "client.js":
@@ -1044,17 +1047,41 @@ async function serverScenario(
     "server-lazy.js": 'export const lazy = "server-lazy-value";',
     "shared.js": 'export const shared = "shared-in-each-environment";',
     "function-client.js":
-      'import { shared } from "./shared.js"; import { perform } from "./actions.js"; globalThis.run = () => perform(shared);',
+      'import { shared } from "./shared.js"; import { perform } from "./actions.js"; globalThis.run = () => perform(shared); globalThis.lazy = () => import("./function-lazy.js");',
+    "function-lazy.js":
+      'import { perform } from "./actions.js"; export const lazy = () => perform("lazy-client-call");',
     "actions.js":
-      '"use server"; import { secret } from "./action-private.js"; import { shared } from "./shared.js"; export async function perform(value) { return secret + shared + value; }',
+      '"use server"; import { DatabaseSync } from "node:sqlite"; import { secret } from "./action-private.js"; import { shared } from "./shared.js"; export async function perform(value) { const db = new DatabaseSync(":memory:"); return db.prepare("SELECT 123 AS server_value").get().server_value + secret + shared + value; }',
     "action-private.js": 'export const secret = "server-action-secret";',
     "transport.js":
       "export function createServerReference(id, name) { return async (...args) => ({ id, name, args }); }",
     "register.js":
-      "export function registerServerReference(action, id, name) { globalThis.actions ??= new Map(); globalThis.actions.set(id, {action, name}); }",
+      "export function registerServerReference(action) { (globalThis.actions ??= []).push(action); }",
   };
+  if (withFunctionEntry) {
+    // Keep an observable read so concatenation cannot inline the shared source away.
+    sources["shared.js"] =
+      'export const shared = globalThis.shared ?? "shared-in-each-environment";';
+    sources["server-main.js"] +=
+      'import { perform } from "./actions.js"; globalThis.serverAction = perform;';
+    // The primary runtime must also register a function that only the lazy
+    // page and the secondary server entry import directly.
+    sources["function-lazy.js"] +=
+      'import { lookup } from "./lookup.js"; export const other = () => lookup();';
+    sources["lookup.js"] =
+      '"use server"; export async function lookup() { return "private-lookup-result"; }';
+    sources["secondary.js"] =
+      'import { perform } from "./actions.js"; import { lookup } from "./lookup.js"; globalThis.secondaryActions = [perform, lookup];';
+  }
   fs.mkdirSync(inputPath, { recursive: true });
-  fs.writeFileSync(path.join(projectPath, "package.json"), '{"private":true}');
+  // Keep the proxy transition for both implicit and named runtimes, even
+  // when the package declares that its modules have no side effects.
+  fs.writeFileSync(
+    path.join(projectPath, "package.json"),
+    withFragments || withFunctionEntry
+      ? '{"private":true,"sideEffects":false}'
+      : '{"private":true}',
+  );
   for (const [name, contents] of Object.entries(sources))
     fs.writeFileSync(path.join(inputPath, name), contents);
 
@@ -1116,11 +1143,21 @@ async function serverScenario(
         clientProxy: "./src/transport.js",
         serverRegister: "./src/register.js",
       };
+      config.sourceMaps = true;
       if (withFunctionEntry) {
+        config.optimization = {
+          minify: true,
+          concatenateModules: true,
+          removeUnusedImports: true,
+          removeUnusedExports: true,
+        };
         serverConfig.entry = [
           { name: "alpha", import: "./src/server-main.js" },
           { name: "admin", import: "./src/server-admin.js" },
+          { name: "secondary", import: "./src/secondary.js" },
         ];
+      } else if (withFragments) {
+        config.optimization = { minify: true, treeShaking: true };
       }
     }
   }
@@ -1146,11 +1183,13 @@ async function serverScenario(
   await assertExportedReport(reportPath, result.entries);
   assert.equal(
     result.entries.length,
-    scenario === "mixed" || withFunctionEntry
-      ? 3
-      : scenario === "server-only"
-        ? 1
-        : 2,
+    withFunctionEntry
+      ? 4
+      : scenario === "mixed"
+        ? 3
+        : scenario === "server-only"
+          ? 1
+          : 2,
   );
   assert.equal(
     new Set(result.entries.map((entry) => entry.path)).size,
@@ -1266,7 +1305,7 @@ async function serverScenario(
         `${root} unexpectedly includes ${suffix}`,
       );
   };
-  if (scenario !== "server-functions") {
+  if (scenario !== "server-functions" && !withFragments) {
     const main = findReport("/src/server-main.js", "server");
     verify(
       main,
@@ -1330,10 +1369,54 @@ async function serverScenario(
         ["/src/function-client.js", "/src/transport.js"],
       );
     if (withFunctionEntry) {
+      verify(
+        findReport("/src/secondary.js", "server"),
+        "/src/secondary.js",
+        ["/src/actions.js", "/src/action-private.js", "/src/lookup.js"],
+        ["/src/transport.js", "/src/admin-only.js"],
+      );
       assert.equal(
         server.entry.path,
         findReport("/src/server-main.js", "server").entry.path,
         "Server Functions must belong to the primary configured server entry",
+      );
+      assert.equal(
+        findReport("/src/lookup.js", "server").entry.path,
+        server.entry.path,
+        "A function discovered through a lazy page must join the primary entry",
+      );
+    }
+    if (functionCase) {
+      // The proxy, graph marker and implementation can have the same path.
+      // Restrict the target to the actual registered server root.
+      const actions = new Set(
+        graph.header.modules.flatMap(({ path, ident }, index) =>
+          path.endsWith(serverRoot) && server.scope.roots.has(ident)
+            ? [index]
+            : [],
+        ),
+      );
+      assert.equal(actions.size, 1);
+      for (const [from, roots] of [
+        [clientRoot, client.scope.roots],
+        ...(withFunctionEntry
+          ? [["/src/server-main.js", server.scope.roots] as const]
+          : []),
+      ] as const) {
+        assert(
+          hasImportPath(graph, from, serverRoot, false, {
+            roots,
+            members: actions,
+          }),
+          `${from} should reach the same server function`,
+        );
+      }
+      assert(
+        hasImportPath(graph, clientRoot, serverRoot, true, {
+          roots: client.scope.roots,
+          members: actions,
+        }),
+        "Lazy client imports should also reach the server function",
       );
     }
     const sharedMembers = (report: Report) =>
@@ -1366,9 +1449,72 @@ async function serverScenario(
       assert.equal(server.entry.name, "alpha");
     }
   }
-  if (scenario === "mixed" || scenario === "node" || withFunctionEntry) {
+  if (
+    scenario === "mixed" ||
+    scenario === "node" ||
+    scenario.startsWith("server-functions")
+  ) {
     delete process.env.ANALYZE;
     await build({ config, tracing: false }, projectPath, projectPath);
+    if (scenario.startsWith("server-functions")) {
+      const clientFiles = Object.entries(readFiles(clientOutput));
+      assert(clientFiles.some(([file]) => file.endsWith(".js.map")));
+      const client = clientFiles
+        .filter(([file]) => /\.js(\.map)?$/.test(file))
+        .map(([, bytes]) => Buffer.from(bytes, "base64").toString())
+        .join("\n");
+      assert.match(client, /lazy-client-call/);
+      assert.doesNotMatch(
+        client,
+        /server-action-secret|private-lookup-result|node:sqlite|DatabaseSync|server_value/,
+      );
+      const server = Object.entries(readFiles(serverOutput))
+        .filter(([file]) => file.endsWith(".js"))
+        .map(([, bytes]) => Buffer.from(bytes, "base64").toString())
+        .join("\n");
+      assert.match(server, /server-action-secret/);
+      assert.match(server, /node:sqlite/);
+      if (withFunctionEntry)
+        assert.equal(server.match(/private-lookup-result/g)?.length, 1);
+      assert.equal(
+        server.match(/SELECT 123 AS server_value/g)?.length,
+        1,
+        "Share one function implementation across the server entries",
+      );
+      // Node 20 can still build and inspect the bundles without node:sqlite.
+      if (isBuiltin("node:sqlite")) {
+        const entry = fs
+          .readdirSync(serverOutput)
+          .find((file) =>
+            withFunctionEntry
+              ? /^alpha\..+\.js$/.test(file)
+              : file === "index.js",
+          );
+        assert(entry);
+        const require = createRequire(import.meta.url);
+        await require(path.join(serverOutput, entry));
+        const { actions, serverAction } = globalThis as typeof globalThis & {
+          actions: ((value: string) => Promise<string>)[];
+          serverAction?: (value: string) => Promise<string>;
+        };
+        assert.equal(
+          actions.length,
+          withFunctionEntry ? 2 : 1,
+          "register each implementation once in the primary entry",
+        );
+        const perform = withFunctionEntry ? serverAction : actions[0];
+        assert(perform && actions.includes(perform));
+        assert.equal(
+          await perform("!"),
+          "123server-action-secretshared-in-each-environment!",
+        );
+        if (withFunctionEntry) {
+          const lookup = actions.find((action) => action !== perform);
+          assert(lookup);
+          assert.equal(await lookup(""), "private-lookup-result");
+        }
+      }
+    }
     const statsAt = (output: string) =>
       JSON.parse(fs.readFileSync(path.join(output, "stats.json"), "utf8"));
     const topStats = statsAt(clientOutput);
@@ -1376,7 +1522,7 @@ async function serverScenario(
       Object.keys(topStats.entrypoints).sort(),
       scenario === "mixed"
         ? ["alpha"]
-        : withFunctionEntry
+        : scenario.startsWith("server-functions")
           ? ["functions"]
           : ["admin", "main"],
     );
@@ -1384,6 +1530,7 @@ async function serverScenario(
       assert.deepEqual(Object.keys(statsAt(serverOutput).entrypoints).sort(), [
         "admin",
         "alpha",
+        ...(withFunctionEntry ? ["secondary"] : []),
       ]);
   }
 }
@@ -1414,6 +1561,7 @@ async function main() {
       "mixed",
       "server-only",
       "server-functions",
+      "server-functions-fragments",
       "server-functions-entry",
     ].includes(scenario)
   ) {
