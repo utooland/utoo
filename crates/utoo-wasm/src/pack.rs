@@ -8,7 +8,7 @@ use pack_api::{
     hmr::{
         hmr_subscription_state_operation, hmr_update_with_issues_operation, HmrUpdateWithIssues,
     },
-    project::{ProjectContainer, ProjectOptions, WatchOptions},
+    project::{activate_lazy_chunk_operation, ProjectContainer, ProjectOptions, WatchOptions},
     turbo_tasks::UtooTurboTasks,
     utils::StyledStringSerialize,
 };
@@ -38,7 +38,7 @@ use turbo_tasks_backend::{
     noop_backing_storage, wasm_backing_storage, BackendOptions, EvictionMode, StartupCacheState,
     StorageMode, TurboTasksBackend,
 };
-use turbo_tasks_fs::{rebase, FileContent, FileSystem};
+use turbo_tasks_fs::{invalidation, rebase, DiskFileSystem, FileContent, FileSystem};
 use turbo_tasks_hash::hash_xxh3_hash64;
 use turbopack_core::{
     asset::{Asset, AssetContent},
@@ -77,6 +77,109 @@ unsafe extern "C" {
 const MAX_CACHED_BUILD_PROJECTS: usize = 2;
 static GLOBAL_DEV_PROJECT: RwLock<Option<Arc<PackProject>>> = RwLock::new(None);
 static GLOBAL_BUILD_PROJECTS: RwLock<Vec<Arc<PackProject>>> = RwLock::new(Vec::new());
+
+// Only fingerprints enter the task graph. The source stays in the loader worker.
+static LOADER_INPUTS: RwLock<Vec<(RcStr, RcStr)>> = RwLock::new(Vec::new());
+
+pub(crate) fn register_loader_input(name: &str, source: &str) {
+    LOADER_INPUTS.write().push((
+        format!("UTOO_WEB_LOADER_{name}").into(),
+        format!("{:016x}", hash_xxh3_hash64(source)).into(),
+    ));
+}
+
+// node_modules is deliberately ignored by the watcher. Keep only the identity
+// of each installed link so a repeated install does not invalidate every read.
+type InstalledPackages = rustc_hash::FxHashMap<String, u64>;
+static INSTALLED_PACKAGES: LazyLock<parking_lot::Mutex<InstalledPackages>> =
+    LazyLock::new(Default::default);
+
+pub(crate) async fn refresh_installed_packages(
+    lock: opfs_project::package_lock::PackageLock,
+    options: &opfs_project::InstallOptions,
+    success: bool,
+) -> Result<()> {
+    let omit_dev = options.omit.contains(&opfs_project::OmitType::Dev);
+    let omit_optional = options.omit.contains(&opfs_project::OmitType::Optional);
+    let projects = {
+        let dev = GLOBAL_DEV_PROJECT.read();
+        let builds = GLOBAL_BUILD_PROJECTS.read();
+        dev.iter().chain(builds.iter()).cloned().collect::<Vec<_>>()
+    };
+    let paths = {
+        let mut previous = INSTALLED_PACKAGES.lock();
+        let mut current = InstalledPackages::default();
+        current.reserve(lock.packages.len());
+        let mut paths = Vec::new();
+        let root = Path::new(VIRTUAL_PROJECT_ROOT);
+        for (path, pkg) in lock.packages {
+            if !path.contains("node_modules/") || Path::new(&path).has_root() {
+                continue;
+            }
+            let link = pkg.link == Some(true);
+            let may_omit_dev = pkg.dev == Some(true) || pkg.dev_optional == Some(true) || link;
+            let may_omit_optional = pkg.is_optional() || link;
+            let identity = hash_xxh3_hash64((
+                pkg.name,
+                pkg.version,
+                pkg.resolved,
+                pkg.integrity,
+                pkg.shasum,
+                pkg.link,
+                pkg.dev,
+                pkg.optional,
+                pkg.dev_optional,
+                pkg.os.is_some() || pkg.cpu.is_some(),
+                omit_dev && may_omit_dev,
+                omit_optional && may_omit_optional,
+            ));
+            if !projects.is_empty() && (previous.remove(&path) != Some(identity) || !success) {
+                paths.push(root.join(&path));
+            }
+            if success {
+                current.insert(path, identity);
+            }
+        }
+        if !projects.is_empty() {
+            paths.extend(previous.keys().map(|path| root.join(path)));
+        }
+        // A failed install may have updated only a subset of the links.
+        *previous = current;
+        paths
+    };
+    if paths.is_empty() {
+        return Ok(());
+    }
+
+    // Loader workers cache resolved CJS packages separately from the graph.
+    // Publish the change before any invalidated transform can run again.
+    crate::fs::bump_install_version();
+
+    // Invalidate package subtrees and parent directory lookups (including
+    // previous misses) before install resolves, without replacing live roots.
+    runtime()
+        .spawn(async move {
+            for project in projects {
+                let container = project.container;
+                let fs = project
+                    .turbo_tasks
+                    .run(async move {
+                        let root = container.project().project_root().await?;
+                        let fs = ResolvedVc::try_downcast_type::<DiskFileSystem>(root.fs)
+                            .context("expected an OPFS project filesystem")?;
+                        fs.await
+                    })
+                    .await?;
+                fs.invalidate_path_and_children_with_reason(paths.iter().cloned(), |path| {
+                    invalidation::Initialize {
+                        path: path.to_string_lossy().into(),
+                    }
+                });
+            }
+            Ok(())
+        })
+        .await?
+}
 
 #[derive(Clone)]
 enum UpdateInfoTarget {
@@ -256,6 +359,7 @@ pub struct PackProject {
     pub turbo_tasks: UtooTurboTasks,
     pub container: ResolvedVc<ProjectContainer>,
     pub dev: bool,
+    lazy_dynamic_imports: bool,
     pub project_root: String,
     pub output_path: PathBuf,
     pub output_paths: Vec<PathBuf>,
@@ -608,6 +712,8 @@ async fn await_active_shutdowns() -> Result<()> {
 }
 
 pub async fn dispose_pack_project() -> Result<()> {
+    LOADER_INPUTS.write().clear();
+    INSTALLED_PACKAGES.lock().clear();
     await_in_flight_cache_saves().await;
     let draining: Vec<(Arc<PackProject>, OutputReservationGuard)> = {
         let mut in_flight = IN_FLIGHT_OUTPUTS.write();
@@ -932,6 +1038,7 @@ async fn resolve_project_root() -> Result<String> {
 
 struct EffectivePackConfig {
     config_json: String,
+    lazy_dynamic_imports: bool,
     output_path: PathBuf,
     virtual_output_path: PathBuf,
     output_paths: Vec<PathBuf>,
@@ -1178,6 +1285,8 @@ async fn load_effective_config(
         .with_context(|| format!("Invalid utoopack configuration: {config_json}"))?;
     Ok(EffectivePackConfig {
         config_json,
+        lazy_dynamic_imports: dev
+            && config.pointer("/devServer/lazyDynamicImports") == Some(&Value::Bool(true)),
         output_path,
         virtual_output_path,
         output_paths,
@@ -1262,7 +1371,7 @@ fn build_project_options(
         },
         dev,
         pack_path: rcstr!("./"),
-        process_env: Default::default(),
+        process_env: LOADER_INPUTS.read().clone(),
     }
 }
 
@@ -1287,6 +1396,7 @@ async fn create_pack_project(
         .into()
     };
     let config_json = effective.config_json.clone();
+    let lazy_dynamic_imports = effective.lazy_dynamic_imports;
     let watch_ignored = effective.watch_ignored.clone();
     let output_path = effective.output_path.clone();
     let output_paths = effective.output_paths.clone();
@@ -1403,6 +1513,7 @@ async fn create_pack_project(
                 turbo_tasks,
                 container,
                 dev,
+                lazy_dynamic_imports,
                 project_root,
                 output_path,
                 output_paths,
@@ -1785,6 +1896,7 @@ pub async fn build(options: BuildOptions) -> std::result::Result<JsValue, wasm_b
         }
         let ephemeral_effective = EffectivePackConfig {
             config_json: effective.config_json.clone(),
+            lazy_dynamic_imports: false,
             output_path: effective.output_path.clone(),
             virtual_output_path: effective.virtual_output_path.clone(),
             output_paths: effective.output_paths.clone(),
@@ -2142,6 +2254,62 @@ pub async fn project_entrypoints_subscribe(
         turbo_tasks,
         task_id,
     })
+}
+
+// The default ident-based filename stays stable. A [contenthash] suffix
+// changes when activation rewrites the manifest requested by the entry.
+fn hashed_manifest_stem(path: &str) -> Option<&str> {
+    let (stem, hash) = path.strip_suffix(".js")?.rsplit_once('.')?;
+    (hash.len() >= 6 && hash.bytes().all(|c| c.is_ascii_hexdigit())).then_some(stem)
+}
+
+/// Activate only preview requests inside the current dev output. Return a
+/// replacement path when the entry still points to a pre-activation hash.
+pub async fn resolve_lazy_chunk(path: &str) -> Result<Option<String>> {
+    let Some(project) = GLOBAL_DEV_PROJECT.read().clone() else {
+        return Ok(None);
+    };
+    if !project.lazy_dynamic_imports {
+        return Ok(None);
+    }
+    let root = Path::new(&project.project_root);
+    let requested = normalize_lexical_path(root, path);
+    let Ok(relative) = requested.strip_prefix(&project.output_path) else {
+        return Ok(None);
+    };
+    let chunk_path = RcStr::from(relative.to_string_lossy().into_owned());
+    let container = project.container;
+    let turbo_tasks = project.turbo_tasks.clone();
+    let virtual_path = real_to_virtual_with_root(&requested, root);
+    let task = runtime().spawn(async move {
+        turbo_tasks
+            .run(async move {
+                if !*activate_lazy_chunk_operation(chunk_path)
+                    .read_strongly_consistent()
+                    .await?
+                {
+                    return Ok(None);
+                }
+                read_strongly_consistent_and_apply_effects(
+                    get_all_written_entrypoints_with_issues_operation(container),
+                    |v| &v.effects,
+                )
+                .await?;
+                let Some(stem) = virtual_path.to_str().and_then(hashed_manifest_stem) else {
+                    return Ok(None);
+                };
+                // Use this compilation's assets, never a stale file from OPFS.
+                let current = collect_expected_output_assets_operation(container)
+                    .read_strongly_consistent()
+                    .await?;
+                Ok(current.iter().find_map(|(path, _)| {
+                    (hashed_manifest_stem(path) == Some(stem)).then(|| path.to_string())
+                }))
+            })
+            .await
+    });
+    let _operation = OperationGuard::track_tokio(&task);
+    Ok(task.await??)
 }
 
 /// Write all entrypoints to disk.

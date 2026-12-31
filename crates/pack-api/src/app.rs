@@ -1,6 +1,6 @@
 mod entry_chunks;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bincode::{Decode, Encode};
 use pack_core::client::context::{
     get_client_module_options_context, get_client_resolve_options_context,
@@ -28,6 +28,7 @@ use turbopack_core::chunk::ChunkingContextExt;
 use turbopack_core::output::OutputAssetsWithReferenced;
 use turbopack_core::resolve::origin::ResolveOrigin;
 use turbopack_core::{
+    asset::Asset,
     chunk::{
         ChunkableModule, ChunkingContext, EvaluatableAsset, EvaluatableAssets,
         availability_info::AvailabilityInfo,
@@ -125,32 +126,7 @@ impl AppProject {
         > = FxHashMap::default();
         let server_config = project.config().server().await?;
         if server_config.function.is_some() {
-            let server_module_options_context = get_server_module_options_context(
-                project.project_path().owned().await?,
-                project.execution_context(),
-                project.server_compile_time_info().environment(),
-                project.mode(),
-                project.config(),
-            )
-            .to_resolved()
-            .await?;
-            let server_resolve_options_context = get_server_resolve_options_context(
-                project.project_path().owned().await?,
-                project.mode(),
-                project.config(),
-                project.config().server_externals_config(),
-                project.execution_context(),
-                project.pack_path().owned().await?,
-            )
-            .to_resolved()
-            .await?;
-            let transition = ServerReferenceTransition::new(
-                *project.server_compile_time_info().to_resolved().await?,
-                *server_module_options_context,
-                *server_resolve_options_context,
-            )
-            .to_resolved()
-            .await?;
+            let transition = project.server_reference_transition().to_resolved().await?;
             named_transitions.insert(rcstr!("server-reference"), ResolvedVc::upcast(transition));
         }
 
@@ -331,8 +307,11 @@ impl AppEntrypoint {
         asset_context: Vc<Box<dyn AssetContext>>,
         runtime_entries: Vc<EvaluatableAssets>,
     ) -> Result<Vc<EvaluatableAssets>> {
-        let runtime_entries = runtime_entries.await?;
-        let modules = self.app_entry_modules(asset_context).await?;
+        let (runtime_entries, modules) = futures::future::try_join(
+            runtime_entries.into_future(),
+            self.app_entry_modules(asset_context).into_future(),
+        )
+        .await?;
 
         let mut all_runtime_entries = Vec::with_capacity(modules.len() + runtime_entries.len());
 
@@ -360,9 +339,14 @@ impl AppEntrypoint {
     ) -> Result<Vc<ModuleGraph>> {
         let project = self.project();
 
-        let evaluatable_assets = self.entry_evaluatable_assets(asset_context, runtime_entries);
-
-        Ok(project.module_graph_for_modules(evaluatable_assets))
+        // Mixed projects share the graph across targets. Each endpoint still
+        // chunks only its own entry and subscribes to its own output assets.
+        if project.config().server().await?.has_output() {
+            return Ok(*project.whole_app_module_graphs().await?.full);
+        }
+        Ok(project.module_graph_for_modules(
+            self.entry_evaluatable_assets(asset_context, runtime_entries),
+        ))
     }
 
     #[turbo_tasks::function]
@@ -496,6 +480,23 @@ pub struct AppEndpoint {
     pub entrypoints: Vec<ResolvedVc<AppEntrypoint>>,
 }
 
+impl AppEndpoint {
+    fn entry_output_assets(&self) -> Vc<OutputAssets> {
+        let asset_context = self.app_project.app_module_context();
+        let runtime_entries = self.app_project.app_runtime_entries();
+        let mut vcs = self
+            .entrypoints
+            .iter()
+            .map(|e| e.output_assets_for_entry(Vc::upcast(asset_context), runtime_entries))
+            .collect::<Vec<_>>();
+        // Copy assets are project-level output. Include the shared task in every
+        // endpoint so writing any endpoint independently preserves the historical
+        // aggregated-endpoint behavior. The all-endpoints path deduplicates assets.
+        vcs.push(self.project.copy_output_assets());
+        OutputAssets::concat(vcs)
+    }
+}
+
 #[turbo_tasks::value_impl]
 impl AppEndpoint {
     #[turbo_tasks::function]
@@ -539,29 +540,11 @@ impl Endpoint for AppEndpoint {
     async fn output(self: Vc<Self>) -> Result<Vc<EndpointOutput>> {
         async move {
             let this = self.await?;
-            let asset_context = this.app_project.app_module_context();
-            let runtime_entries = this.app_project.app_runtime_entries();
-            let client_output_assets = {
-                let mut vcs = this
-                    .entrypoints
-                    .iter()
-                    .map(|e| e.output_assets_for_entry(Vc::upcast(asset_context), runtime_entries))
-                    .collect::<Vec<_>>();
-                // Copy assets are project-level output. Include the shared task in every
-                // endpoint so writing any endpoint independently preserves the historical
-                // aggregated-endpoint behavior. The all-endpoints path deduplicates assets.
-                vcs.push(this.project.copy_output_assets());
-                OutputAssets::concat(vcs)
-            };
+            let client_output_assets = this.entry_output_assets();
 
             // Build server functions as Node.js if configured
             let server_config = this.project.config().server().await?;
-            let server_output = if server_config.function.is_some()
-                || server_config
-                    .entry
-                    .as_ref()
-                    .is_some_and(|entry| entry.has_entries())
-            {
+            let server_output = if server_config.has_output() {
                 Some(this.app_project.server_output_assets())
             } else {
                 None
@@ -581,8 +564,7 @@ impl Endpoint for AppEndpoint {
                 async {
                     match server_output {
                         Some(server_output) => {
-                            // Drive the independent Server build concurrently with Client path
-                            // discovery while preserving the Vc for the final asset union.
+                            // Drive server chunking concurrently with client path discovery.
                             server_output.await?;
                             Ok(Some(server_output))
                         }
@@ -620,13 +602,7 @@ impl Endpoint for AppEndpoint {
     async fn server_changed(self: Vc<Self>) -> Result<Vc<Completion>> {
         let this = self.await?;
         let server_config = this.project.config().server().await?;
-        if *this.project.platform().await? == Platform::Web
-            && server_config.function.is_none()
-            && !server_config
-                .entry
-                .as_ref()
-                .is_some_and(|entry| entry.has_entries())
-        {
+        if *this.project.platform().await? == Platform::Web && !server_config.has_output() {
             return Ok(Completion::new());
         }
         let EndpointOutput {
@@ -643,13 +619,276 @@ impl Endpoint for AppEndpoint {
         if *this.project.platform().await? == Platform::Node {
             return Ok(Completion::new());
         }
-        let EndpointOutput {
-            output_assets,
-            project,
-            ..
-        } = *self.output().await?;
-        Ok(project.client_changed(*output_assets))
+        // Use the entry roots directly so revalidating server assets in a
+        // mixed graph does not wake the client's change subscription.
+        Ok(this.project.client_changed(this.entry_output_assets()))
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, NonLocalValue, Encode, Decode)]
+struct ServerEntryModules {
+    name: RcStr,
+    modules: Vec<ResolvedVc<Box<dyn Module>>>,
+    preserve_entry_name: bool,
+}
+
+#[turbo_tasks::value]
+pub(super) struct ServerEntries {
+    entries: Vec<ServerEntryModules>,
+}
+
+fn entry_group(modules: &[ResolvedVc<Box<dyn Module>>]) -> ChunkGroupEntry {
+    ChunkGroupEntry::Entry {
+        modules: modules.to_vec(),
+        heuristics: EntryHeuristics::default(),
+    }
+}
+
+impl ServerEntries {
+    pub(super) fn graph_entries(&self) -> GraphEntries {
+        GraphEntries::from_chunk_groups(
+            self.entries
+                .iter()
+                .map(|e| entry_group(&e.modules))
+                .collect(),
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, NonLocalValue, Encode, Decode)]
+struct SharedServerGroup {
+    entries: Vec<usize>,
+    modules: Vec<ResolvedVc<Box<dyn Module>>>,
+}
+
+#[turbo_tasks::value]
+pub(super) struct ServerPlan {
+    entries: Vec<ServerEntryModules>,
+    shared: Vec<SharedServerGroup>,
+    has_additional_roots: bool,
+}
+
+impl ServerPlan {
+    pub(super) fn additional_entries(&self) -> GraphEntries {
+        // Explicit entries are already in the base graph. Register only the
+        // new combined primary group and any groups shared by named entries.
+        let mut groups = Vec::new();
+        if self.has_additional_roots {
+            groups.push(entry_group(&self.entries[0].modules));
+        }
+        groups.extend(self.shared.iter().map(|group| entry_group(&group.modules)));
+        GraphEntries::from_chunk_groups(groups)
+    }
+}
+
+#[turbo_tasks::value_impl]
+impl Project {
+    #[turbo_tasks::function]
+    async fn server_reference_transition(self: Vc<Self>) -> Result<Vc<ServerReferenceTransition>> {
+        let project_path = self.project_path().owned().await?;
+        let compile_time_info = self.server_compile_time_info();
+        let module_options = get_server_module_options_context(
+            project_path.clone(),
+            self.execution_context(),
+            compile_time_info.environment(),
+            self.mode(),
+            self.config(),
+        );
+        let resolve_options = get_server_resolve_options_context(
+            project_path,
+            self.mode(),
+            self.config(),
+            self.config().server_externals_config(),
+            self.execution_context(),
+            self.pack_path().owned().await?,
+        );
+        Ok(ServerReferenceTransition::new(
+            compile_time_info,
+            module_options,
+            resolve_options,
+        ))
+    }
+
+    /// Resolve explicit server roots before graph construction. This must not
+    /// depend on the graph or on the discovered server functions.
+    #[turbo_tasks::function]
+    pub(super) async fn server_entries(self: Vc<Self>) -> Result<Vc<ServerEntries>> {
+        let config = self.config().server().await?;
+        let mut specs = Vec::new();
+        match &config.entry {
+            Some(ServerEntry::Import(import)) => specs.push((rcstr!("index"), import, false)),
+            Some(ServerEntry::Entries(entries)) => {
+                let mut names = FxHashSet::default();
+                for entry in entries {
+                    if !names.insert(&entry.name) {
+                        bail!("duplicate server entry name `{}`", entry.name);
+                    }
+                    specs.push((entry.name.clone(), &entry.import, true));
+                }
+            }
+            None => return Ok(ServerEntries { entries: vec![] }.cell()),
+        }
+
+        let project_path = self.project_path().owned().await?;
+        let origin = PlainResolveOrigin::new(
+            Vc::upcast(self.server_reference_transition().server_context()),
+            project_path.join("_")?,
+        )
+        .await?;
+        let entries = specs
+            .into_iter()
+            .map(async |(name, import, preserve_entry_name)| {
+                let relative_import = convert_to_project_relative(import, &project_path.path)?;
+                let request = Request::relative(
+                    relative_import.into(),
+                    Default::default(),
+                    Default::default(),
+                    false,
+                );
+                let ty = ReferenceType::Entry(EntryReferenceSubType::default());
+                let modules = origin
+                    .asset_context()
+                    .resolve_asset(origin.origin_path(), request, origin.resolve_options(), ty)
+                    .await?
+                    .primary_modules()
+                    .await?
+                    .iter()
+                    .copied()
+                    .filter(|m| ResolvedVc::try_downcast::<Box<dyn EvaluatableAsset>>(*m).is_some())
+                    .collect::<Vec<_>>();
+                if modules.is_empty() {
+                    bail!("server entry `{name}` did not resolve to an evaluatable module");
+                }
+                Ok(ServerEntryModules {
+                    name,
+                    modules,
+                    preserve_entry_name,
+                })
+            })
+            .try_join()
+            .await?;
+        Ok(ServerEntries { entries }.cell())
+    }
+
+    /// Plan server groups from the base graph. The additional roots extend
+    /// that graph through VisitedModules, reusing the existing server nodes.
+    #[turbo_tasks::function]
+    pub(super) async fn server_plan(
+        self: Vc<Self>,
+        base: ResolvedVc<ModuleGraph>,
+    ) -> Result<Vc<ServerPlan>> {
+        let server = self.config().server().await?;
+        let mut entries = if server.has_explicit_entries() {
+            self.server_entries().await?.entries.clone()
+        } else {
+            Vec::new()
+        };
+        // Only explicit entry modules must stay in their own wrappers. A
+        // discovered function can be evaluated by the primary entry and
+        // still share its implementation with other named entries.
+        let explicit_roots = (entries.len() > 1).then(|| {
+            entries
+                .iter()
+                .flat_map(|entry| entry.modules.iter().copied())
+                .collect::<FxHashSet<_>>()
+        });
+        let mut has_additional_roots = false;
+        if server.function.is_some() {
+            let mut functions = turbo_tasks::FxIndexSet::default();
+            for module in base.await?.iter_nodes() {
+                if let Some(marker) = ResolvedVc::try_downcast_type::<ServerReferenceModule>(module)
+                    && let Some(server) = ResolvedVc::try_sidecast::<Box<dyn EvaluatableAsset>>(
+                        marker.await?.server_module,
+                    )
+                {
+                    functions.insert(ResolvedVc::upcast::<Box<dyn Module>>(server));
+                }
+            }
+            // A "use server" file can itself be the explicit runtime entry.
+            if let Some(primary) = entries.first() {
+                for module in &primary.modules {
+                    functions.swap_remove(module);
+                }
+            }
+            if !functions.is_empty() {
+                // Register functions before running the first explicit entry.
+                // Stable ordering keeps chunk hashes independent of traversal order.
+                let mut functions = functions
+                    .into_iter()
+                    .map(|module| async move { Ok((module.ident().to_string().await?, module)) })
+                    .try_join()
+                    .await?;
+                functions.sort_by(|a, b| a.0.cmp(&b.0));
+                if entries.is_empty() {
+                    entries.push(ServerEntryModules {
+                        name: rcstr!("index"),
+                        modules: Vec::new(),
+                        preserve_entry_name: false,
+                    });
+                }
+                let primary = &mut entries[0].modules;
+                primary.splice(..0, functions.into_iter().map(|(_, m)| m));
+                has_additional_roots = true;
+            }
+        }
+
+        let shared = if let Some(roots) = explicit_roots {
+            shared_server_groups(&*base.await?, &entries, &roots)?
+        } else {
+            Vec::new()
+        };
+        Ok(ServerPlan {
+            entries,
+            shared,
+            has_additional_roots,
+        }
+        .cell())
+    }
+}
+
+fn shared_server_groups(
+    graph: &ModuleGraph,
+    entries: &[ServerEntryModules],
+    explicit_roots: &FxHashSet<ResolvedVc<Box<dyn Module>>>,
+) -> Result<Vec<SharedServerGroup>> {
+    let mut module_usage = FxHashMap::default();
+    for (entry_index, entry) in entries.iter().enumerate() {
+        graph.traverse_nodes_dfs(
+            entry.modules.iter().copied(),
+            &mut module_usage,
+            |module, usage| {
+                usage
+                    .entry(module)
+                    .or_insert_with(Vec::new)
+                    .push(entry_index);
+                Ok(GraphTraversalAction::Continue)
+            },
+            |_, _| Ok(()),
+        )?;
+    }
+
+    let mut groups = FxHashMap::default();
+    for (module, indices) in module_usage {
+        if indices.len() > 1
+            && !explicit_roots.contains(&module)
+            && ResolvedVc::try_sidecast::<Box<dyn ChunkableModule>>(module).is_some()
+        {
+            groups.entry(indices).or_insert_with(Vec::new).push(module);
+        }
+    }
+
+    // Wider groups first so narrower groups can depend on their chunks.
+    let mut shared = groups
+        .into_iter()
+        .map(|(entries, modules)| SharedServerGroup { entries, modules })
+        .collect::<Vec<_>>();
+    shared.sort_by(|a, b| {
+        b.entries
+            .len()
+            .cmp(&a.entries.len())
+            .then_with(|| a.entries.cmp(&b.entries))
+    });
+    Ok(shared)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, NonLocalValue, Encode, Decode)]
@@ -661,7 +900,6 @@ pub(crate) struct ServerBuildEntry {
 
 #[turbo_tasks::value]
 pub(crate) struct ServerBuild {
-    pub graph: Option<ResolvedVc<ModuleGraph>>,
     pub entries: Vec<ServerBuildEntry>,
 }
 
@@ -669,276 +907,41 @@ pub(crate) struct ServerBuild {
 impl AppProject {
     #[turbo_tasks::function]
     async fn server_output_assets(self: Vc<Self>) -> Result<Vc<OutputAssets>> {
-        Ok(OutputAssets::concat(
+        let output = OutputAssets::concat(
             self.server_build()
                 .await?
                 .entries
                 .iter()
                 .map(|entry| *entry.assets)
                 .collect(),
-        ))
+        );
+        // Start the server wrappers while the client computes its initial
+        // paths. All app endpoints reuse this task and the emitter reads
+        // the same memoized content.
+        output
+            .await?
+            .iter()
+            .map(|asset| asset.content().into_future())
+            .try_join()
+            .await?;
+        Ok(output)
     }
 
-    /// Build each configured server entry and any server modules discovered through client references.
+    /// Emit the planned groups with the same final graph as the client.
     #[turbo_tasks::function]
     pub(crate) async fn server_build(self: Vc<Self>) -> Result<Vc<ServerBuild>> {
-        let this = self.await?;
-        let project = *this.project;
-        let entrypoints = self.resolved_entrypoints().await?.to_vec();
-        let asset_context = Vc::upcast(self.app_module_context());
-        let runtime_entries = self.app_runtime_entries();
-        let server_config = project.config().server().await?;
-
-        let server_function_assets: Vec<ResolvedVc<Box<dyn EvaluatableAsset>>> =
-            if server_config.function.is_some() {
-                // Await all graphs simultaneously for better parallelization.
-                let resolved_graphs = entrypoints
-                    .iter()
-                    .map(|e| async {
-                        let graph = e
-                            .module_graph_for_entry(asset_context, runtime_entries)
-                            .to_resolved()
-                            .await?;
-                        Ok((graph, graph.await?))
-                    })
-                    .try_join()
-                    .await?;
-
-                // Production entries share the whole-app graph; development entries may have
-                // separate graphs. Scan each distinct graph once.
-                let mut visited_graphs = FxHashSet::default();
-                let mut unique_server_modules = turbo_tasks::FxIndexSet::default();
-                for (graph_id, graph) in &resolved_graphs {
-                    if !visited_graphs.insert(*graph_id) {
-                        continue;
-                    }
-                    for module in graph.iter_nodes() {
-                        if let Some(server_ref) =
-                            ResolvedVc::try_downcast_type::<ServerReferenceModule>(module)
-                        {
-                            let inner = server_ref.await?;
-                            unique_server_modules.insert(inner.server_module);
-                        }
-                    }
-                }
-
-                // Resolving VCs to strings for a deterministic sorting pass guarantees our
-                // AST chunk hashes remain tightly identical between runs, following Next.js's
-                // FxIndexMap/IndexSet pattern for chunking server routines.
-                let mut pairs = unique_server_modules
-                    .into_iter()
-                    .map(|m| async move { Ok((m.ident().to_string().await?, m)) })
-                    .try_join()
-                    .await?;
-
-                pairs.sort_by(|a, b| a.0.cmp(&b.0));
-                let server_modules: Vec<_> = pairs.into_iter().map(|(_, m)| m).collect();
-
-                server_modules
-                    .iter()
-                    .filter_map(|m| ResolvedVc::try_sidecast::<Box<dyn EvaluatableAsset>>(*m))
-                    .collect()
-            } else {
-                // A plain server entry does not use the server-reference transition, so its
-                // build can start without waiting for every client module graph.
-                Vec::new()
-            };
-
-        let mut entry_specs = Vec::new();
-        if let Some(entry) = &server_config.entry {
-            match entry {
-                ServerEntry::Import(import) => {
-                    entry_specs.push((rcstr!("index"), Some(import.clone()), true, false));
-                }
-                ServerEntry::Entries(entries) => {
-                    entry_specs.extend(entries.iter().enumerate().map(|(index, entry)| {
-                        (
-                            entry.name.clone(),
-                            Some(entry.import.clone()),
-                            index == 0,
-                            true,
-                        )
-                    }));
-                }
-            }
-        }
-        if entry_specs.is_empty() && !server_function_assets.is_empty() {
-            entry_specs.push((rcstr!("index"), None, true, false));
-        }
-
-        let mut entry_names = turbo_tasks::FxIndexSet::default();
-        for (name, _, _, _) in &entry_specs {
-            if !entry_names.insert(name.clone()) {
-                bail!("duplicate server entry name `{name}`");
-            }
-        }
-
-        let server_asset_context = if entry_specs.iter().any(|(_, import, _, _)| import.is_some()) {
-            let server_layer =
-                Layer::new_with_user_friendly_name(rcstr!("server"), rcstr!("Nodejs"));
-            let server_compile_time_info = project.server_compile_time_info();
-            let server_module_options_context = get_server_module_options_context(
-                project.project_path().owned().await?,
-                project.execution_context(),
-                project.server_compile_time_info().environment(),
-                project.mode(),
-                project.config(),
-            );
-            let server_resolve_options_context = get_server_resolve_options_context(
-                project.project_path().owned().await?,
-                project.mode(),
-                project.config(),
-                project.config().server_externals_config(),
-                project.execution_context(),
-                project.pack_path().owned().await?,
-            );
-            // Share the empty transition options with ServerReferenceTransition so
-            // imports reached from both paths resolve to the same server module.
-            Some(Vc::upcast(ModuleAssetContext::new(
-                Vc::default(),
-                server_compile_time_info,
-                server_module_options_context,
-                server_resolve_options_context,
-                server_layer,
-            )))
-        } else {
-            None
-        };
-
-        let project_path = project.project_path().owned().await?;
-        let mut build_entries = Vec::new();
-        for (name, entry_import, include_server_functions, preserve_entry_name) in entry_specs {
-            let mut evaluatable_assets = if include_server_functions {
-                server_function_assets.clone()
-            } else {
-                Vec::new()
-            };
-
-            if let Some(entry_import) = entry_import {
-                let relative_import =
-                    convert_to_project_relative(&entry_import, &project_path.path)?;
-                let entry_request = Request::relative(
-                    relative_import.into(),
-                    Default::default(),
-                    Default::default(),
-                    false,
-                );
-                let origin = PlainResolveOrigin::new(
-                    server_asset_context.context("missing module context for server entry")?,
-                    project_path.join("_")?,
-                )
-                .await?;
-                let resolve_options = origin.resolve_options();
-                let asset_context = origin.asset_context();
-                let origin_path = origin.origin_path();
-                let ty = ReferenceType::Entry(EntryReferenceSubType::default());
-                let modules = asset_context
-                    .resolve_asset(origin_path, entry_request, resolve_options, ty)
-                    .await?
-                    .primary_modules()
-                    .await?;
-                for &module in &*modules {
-                    if let Some(entry) =
-                        ResolvedVc::try_downcast::<Box<dyn EvaluatableAsset>>(module)
-                    {
-                        evaluatable_assets.push(entry);
-                    }
-                }
-            }
-
-            if evaluatable_assets.is_empty() {
-                bail!("server entry `{name}` did not resolve to an evaluatable module");
-            }
-            build_entries.push((name, evaluatable_assets, preserve_entry_name));
-        }
-
-        if build_entries.is_empty() {
-            return Ok(ServerBuild {
-                graph: None,
-                entries: vec![],
-            }
-            .cell());
-        }
-
-        // Build one graph for all server entries so shared modules can be identified across
-        // independently emitted entry chunk groups.
-        let entry_modules = build_entries
-            .iter()
-            .map(|(_, assets, _)| {
-                assets
-                    .iter()
-                    .map(|entry| ResolvedVc::upcast(*entry))
-                    .collect::<Vec<ResolvedVc<Box<dyn Module>>>>()
-            })
-            .collect::<Vec<_>>();
-        let all_entry_modules = entry_modules.iter().flatten().copied().collect::<Vec<_>>();
-        let entry_groups = entry_modules
-            .iter()
-            .map(|modules| ChunkGroupEntry::Entry {
-                modules: modules.clone(),
-                heuristics: EntryHeuristics::default(),
-            })
-            .collect::<Vec<_>>();
-        let initial_server_module_graph = project
-            .server_fn_module_graph(GraphEntries::from_chunk_groups(entry_groups.clone()).cell());
-        let initial_module_graph = initial_server_module_graph.await?;
-
-        let mut module_usage = FxHashMap::default();
-        for (entry_index, modules) in entry_modules.iter().enumerate() {
-            initial_module_graph.traverse_nodes_dfs(
-                modules.iter().copied(),
-                &mut module_usage,
-                |module, usage| {
-                    usage
-                        .entry(module)
-                        .or_insert_with(Vec::new)
-                        .push(entry_index);
-                    Ok(GraphTraversalAction::Continue)
-                },
-                |_, _| Ok(()),
-            )?;
-        }
-
-        let entry_module_set = all_entry_modules.iter().copied().collect::<FxHashSet<_>>();
-        let mut shared_module_groups = FxHashMap::default();
-        for (module, entry_indices) in module_usage {
-            if entry_indices.len() <= 1 || entry_module_set.contains(&module) {
-                continue;
-            }
-            if let Some(module) = ResolvedVc::try_sidecast::<Box<dyn ChunkableModule>>(module) {
-                shared_module_groups
-                    .entry(entry_indices)
-                    .or_insert_with(Vec::new)
-                    .push(module);
-            }
-        }
-        let mut shared_module_groups = shared_module_groups.into_iter().collect::<Vec<_>>();
-        // A shared module's dependencies are used by at least the same entries, so build wider
-        // groups first and make them available to the narrower groups that depend on them.
-        shared_module_groups.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-        // Shared modules are graph roots too, allowing their chunk group to be emitted first and
-        // marked available while each entry chunk is constructed.
-        let server_module_graph = if shared_module_groups.is_empty() {
-            initial_server_module_graph
-        } else {
-            let mut graph_entries = entry_groups;
-            graph_entries.extend(shared_module_groups.iter().map(|(_, modules)| {
-                ChunkGroupEntry::Entry {
-                    modules: modules
-                        .iter()
-                        .map(|module| ResolvedVc::upcast(*module))
-                        .collect(),
-                    heuristics: EntryHeuristics::default(),
-                }
-            }));
-            project.server_fn_module_graph(GraphEntries::from_chunk_groups(graph_entries).cell())
-        };
+        let project = self.project();
         let server_chunking_context = project.server_fn_chunking_context();
+        let graphs = project.whole_app_module_graphs().await?;
+        let plan = project.server_plan(*graphs.base).await?;
+        let server_module_graph = *graphs.full;
+        let project_path = project.project_path().owned().await?;
 
         let mut entry_availability = AvailabilityInfo::root();
-        let mut shared_assets_by_entry = vec![Vec::<Vc<OutputAssets>>::new(); build_entries.len()];
-        for (entry_indices, shared_modules) in shared_module_groups {
-            let shared_name: RcStr = if entry_indices.len() == build_entries.len() {
+        let mut shared_assets_by_entry = vec![Vec::<Vc<OutputAssets>>::new(); plan.entries.len()];
+        for group in &plan.shared {
+            let entry_indices = &group.entries;
+            let shared_name: RcStr = if entry_indices.len() == plan.entries.len() {
                 rcstr!("server-shared")
             } else {
                 format!(
@@ -958,29 +961,28 @@ impl AppProject {
             let shared_group = server_chunking_context
                 .chunk_group(
                     shared_ident,
-                    vec![ChunkGroupKey::Entry(
-                        shared_modules
-                            .iter()
-                            .map(|module| ResolvedVc::upcast(*module))
-                            .collect(),
-                    )]
-                    .into(),
+                    vec![ChunkGroupKey::Entry(group.modules.clone())].into(),
                     server_module_graph,
                     entry_availability,
                 )
                 .await?;
             entry_availability = shared_group.availability_info;
-            for entry_index in entry_indices {
+            for &entry_index in entry_indices {
                 shared_assets_by_entry[entry_index].push(*shared_group.assets);
             }
         }
 
-        let entries = build_entries
+        let entries = plan
+            .entries
             .iter()
             .enumerate()
-            .map(|(entry_index, (name, _, preserve_entry_name))| {
+            .map(|(entry_index, entry)| {
                 let project_path = project_path.clone();
-                let modules = &entry_modules[entry_index];
+                let ServerEntryModules {
+                    name,
+                    modules,
+                    preserve_entry_name,
+                } = entry;
                 let shared_assets =
                     OutputAssets::concat(shared_assets_by_entry[entry_index].clone());
                 async move {
@@ -1011,10 +1013,6 @@ impl AppProject {
             .try_join()
             .await?;
 
-        Ok(ServerBuild {
-            graph: Some(server_module_graph.to_resolved().await?),
-            entries,
-        }
-        .cell())
+        Ok(ServerBuild { entries }.cell())
     }
 }

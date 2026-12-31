@@ -12,6 +12,10 @@ export enum SWMessageType {
   HandShake = 0x53570000, // "SW" in hex
   HeartbeatPing,
   HeartbeatPong,
+  BindPreview,
+  Disconnect,
+  Reconnect,
+  PreviewClient,
 }
 
 /** @deprecated use SWMessageType */

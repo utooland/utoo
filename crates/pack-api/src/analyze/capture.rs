@@ -10,14 +10,11 @@ use turbo_tasks::{
     ValueToStringRef, Vc,
 };
 use turbo_tasks_fs::{DiskFileSystem, File, FileContent, FileSystem};
-use turbopack_core::{
-    issue::PlainIssue, module::Module, module_graph::ModuleGraph, output::OutputAssets,
-};
+use turbopack_core::{issue::PlainIssue, module::Module, output::OutputAssets};
 
 use super::{
-    AnalyzeChunkGroup, AnalyzeModuleGraphs, AnalyzeRouteEntry, RouteBundleSummary,
-    analyze_module_graphs, analyze_module_index, analyze_output_assets, analyze_route_entry_id,
-    trace::trace_files,
+    AnalyzeChunkGroup, AnalyzeRouteEntry, RouteBundleSummary, analyze_module_graph,
+    analyze_module_index, analyze_output_assets, analyze_route_entry_id, trace::trace_files,
 };
 use crate::{
     app::AppProject, project::ProjectContainer, utils::strongly_consistent_catch_collectables,
@@ -56,7 +53,6 @@ struct EntryCapture {
     name: RcStr,
     environment: AnalyzeEnvironment,
     modules: Vec<ResolvedVc<Box<dyn Module>>>,
-    graph: ResolvedVc<ModuleGraph>,
     assets: ResolvedVc<OutputAssets>,
 }
 
@@ -120,12 +116,8 @@ async fn write_analyze_data_operation(
 
     let project = project.with_analyze_config();
     let app = *project.app_project().await?;
-    let has_server_entries = server
-        .entry
-        .as_ref()
-        .is_some_and(|entry| entry.has_entries());
     ensure!(
-        app.is_some() || has_server_entries,
+        app.is_some() || server.has_explicit_entries(),
         "Bundle analysis requires at least one application or server entry"
     );
     let app_context = match app {
@@ -133,16 +125,16 @@ async fn write_analyze_data_operation(
         // The server builder is also usable without browser or Node app entrypoints.
         None => AppProject::new(project, Vc::cell(vec![])),
     };
-    let (app_capture, server_build) = futures::future::try_join(
+    let graph = project.whole_app_module_graphs().await?.full;
+    let (mut entries, server_build) = futures::future::try_join(
         async {
             if app.is_none() {
-                return Ok::<_, anyhow::Error>((None, vec![]));
+                return Ok::<_, anyhow::Error>(vec![]);
             }
             let environment = match &*project.platform().await? {
                 Platform::Web => AnalyzeEnvironment::Client,
                 Platform::Node => AnalyzeEnvironment::Server,
             };
-            let graph = project.whole_app_module_graphs().await?.full;
             let context = Vc::upcast(app_context.app_module_context());
             let runtime_entries = app_context.app_runtime_entries();
             let entries = app_context
@@ -154,7 +146,6 @@ async fn write_analyze_data_operation(
                     Ok(EntryCapture {
                         name: entry.await?.name.clone(),
                         environment,
-                        graph,
                         modules: entry
                             .entry_evaluatable_assets(context, runtime_entries)
                             .await?
@@ -170,10 +161,10 @@ async fn write_analyze_data_operation(
                 })
                 .try_join()
                 .await?;
-            Ok((Some(graph), entries))
+            Ok(entries)
         },
         async {
-            if has_server_entries || server.function.is_some() {
+            if server.has_output() {
                 Ok(Some(app_context.server_build().await?))
             } else {
                 Ok(None)
@@ -181,22 +172,15 @@ async fn write_analyze_data_operation(
         },
     )
     .await?;
-    let (app_graph, mut entries) = app_capture;
-    let mut graphs = app_graph.into_iter().collect::<Vec<_>>();
-    if let Some(server_build) = server_build
-        && let Some(graph) = server_build.graph
-    {
-        graphs.push(graph);
+    if let Some(server_build) = server_build {
         entries.extend(server_build.entries.iter().map(|entry| EntryCapture {
             name: entry.name.clone(),
             environment: AnalyzeEnvironment::Server,
             modules: entry.modules.clone(),
-            graph,
             assets: entry.assets,
         }));
     }
-    let graphs = AnalyzeModuleGraphs(graphs).cell();
-    let module_index = analyze_module_index(graphs);
+    let module_index = analyze_module_index(*graph);
     let root = DiskFileSystem::new(rcstr!("pack-bundle-analysis"), Vc::cell(output_path))
         .root()
         .owned()
@@ -226,7 +210,6 @@ async fn write_analyze_data_operation(
                     name,
                     environment,
                     modules,
-                    graph,
                     assets,
                 },
             )| {
@@ -310,7 +293,7 @@ async fn write_analyze_data_operation(
 
     let (entries, summaries): (Vec<_>, Vec<_>) = captures.into_iter().unzip();
     root.join("modules.data")?
-        .write(analyze_module_graphs(graphs))
+        .write(analyze_module_graph(*graph))
         .as_side_effect()
         .await?;
     root.join("route-summaries.json")?

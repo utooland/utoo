@@ -421,7 +421,10 @@ export class ForkedProject implements ProjectEndpoint {
   ): () => void {
     let unsubscribed = false;
     let resolvedId: number | undefined;
-    const proxied = comlink.proxy(callback);
+    const proxied = comlink.proxy((message: UpdateMessage) => {
+      if (unsubscribed) return;
+      return callback(message);
+    });
     const releaseProxied = () => {
       (proxied as { [comlink.releaseProxy]?: () => void })[
         comlink.releaseProxy

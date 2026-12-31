@@ -1,6 +1,7 @@
 import {
   getWasmMemory,
   getWasmModule,
+  Project,
   registerWorkerScheduler,
   WebWorkerCreation,
   WebWorkerTermination,
@@ -19,6 +20,17 @@ export const runLoaderWorkerPool = async (
   loadersImportMap?: Record<string, string>,
 ) => {
   poolDisposed = false;
+  // Register once per pool, before the first build creates its task graph.
+  // Older and PM-only bindings do not provide loader input tracking.
+  if (
+    loadersImportMap &&
+    "registerLoaderInput" in Project &&
+    typeof Project.registerLoaderInput === "function"
+  ) {
+    for (const [name, source] of Object.entries(loadersImportMap)) {
+      Project.registerLoaderInput(name, source);
+    }
+  }
   registerWorkerScheduler(
     (creation: WebWorkerCreation) => {
       if (poolDisposed) {

@@ -59,6 +59,12 @@ impl Project {
         with_project(|p| p.set_cwd(path));
     }
 
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = registerLoaderInput)]
+    pub fn register_loader_input(name: &str, source: &str) {
+        pack::register_loader_input(name, source);
+    }
+
     #[wasm_bindgen(getter)]
     pub fn cwd() -> String {
         with_project(|p| p.cwd().to_string_lossy().to_string())
@@ -177,6 +183,12 @@ impl Project {
     #[wasm_bindgen(js_name = stopDev)]
     pub async fn stop_dev() -> Result<(), JsError> {
         pack::stop_dev_project().await.map_err(to_js_error)
+    }
+
+    #[cfg(feature = "utoopack")]
+    #[wasm_bindgen(js_name = resolveLazyChunk)]
+    pub async fn resolve_lazy_chunk(path: &str) -> Result<Option<String>, JsError> {
+        pack::resolve_lazy_chunk(path).await.map_err(to_js_error)
     }
 
     /// Subscribe to HMR events for a specific identifier.

@@ -1041,8 +1041,13 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
     subCall.callback({ updateType: "start", value: null });
     await vi.waitFor(() => expect(events).toHaveLength(1));
 
+    // Queue the message across the real Comlink port, then unsubscribe in
+    // this turn, before the message can reach the subscribing thread.
+    const queued = subCall.callback({ updateType: "end", value: null });
     unsubscribe();
     unsubscribe();
+    await queued;
+    expect(events).toEqual([{ updateType: "start", value: null }]);
     await vi.waitFor(() =>
       expect(MockWorker.updateInfoUnsubscribeCalls).toEqual([
         subCall.subscriberId,

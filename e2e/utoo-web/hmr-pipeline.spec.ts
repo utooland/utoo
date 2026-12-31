@@ -167,7 +167,11 @@ test.afterAll(async () => {
 
 const trackedPageErrors = new WeakMap<Page, string[]>();
 
-async function bootHmrPage(page: Page, cwd: string): Promise<string[]> {
+async function bootHmrPage(
+  page: Page,
+  cwd: string,
+  scope = "/preview/",
+): Promise<string[]> {
   let pageErrors = trackedPageErrors.get(page);
   if (!pageErrors) {
     pageErrors = [];
@@ -183,7 +187,7 @@ async function bootHmrPage(page: Page, cwd: string): Promise<string[]> {
     });
   }
 
-  await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}&scope=/preview/`);
+  await page.goto(`${serverUrl}/?cwd=${encodeURIComponent(cwd)}&scope=${scope}`);
   await page.waitForFunction(
     () => Boolean((window as unknown as { project?: unknown }).project),
     { timeout: 20_000 },
@@ -227,6 +231,169 @@ async function bootHmrPage(page: Page, cwd: string): Promise<string[]> {
 
   return pageErrors;
 }
+
+async function startPreview(page: Page, id: string, scope = "/preview/") {
+  const errors = await bootHmrPage(page, `/preview-${id}`, scope);
+  await page.evaluate(async (id) => {
+    // Both hosts may have exactly the same URL and referrer.
+    history.replaceState(null, "", "/");
+    const project = (window as any).project;
+    await project.writeFile(
+      "dist/index.html",
+      `<!doctype html><body>${id}<script src="./id.js"></script>`,
+    );
+    await project.writeFile("dist/id.js", `document.body.dataset.id = "${id}"`);
+  }, id);
+  return errors;
+}
+
+async function checkPreview(
+  page: Page,
+  id: string,
+  scope = "/preview/",
+  frameFirst = false,
+) {
+  const result = await page.evaluate(async ({ scope, frameFirst }) => {
+    const url = `${scope}index.html`;
+    const first = frameFirst ? undefined : await fetch(url);
+    const frame = document.createElement("iframe");
+    frame.src = url;
+    frame.id = "preview";
+    document.getElementById("preview")?.remove();
+    const loaded = new Promise((resolve) => {
+      frame.onload = resolve;
+    });
+    document.body.append(frame);
+    await loaded;
+    const response = first ?? await fetch(url);
+    return {
+      status: response.status,
+      source: await response.text(),
+      marker: frame.contentDocument?.body.innerText,
+      script: frame.contentDocument?.body.dataset.id,
+      path: frame.contentWindow?.location.pathname,
+    };
+  }, { scope, frameFirst });
+  expect(result).toEqual({
+    status: 200,
+    source: `<!doctype html><body>${id}<script src="./id.js"></script>`,
+    marker: id,
+    script: id,
+    path: `${scope}index.html`,
+  });
+}
+
+for (const scope of ["/preview/", "/other/"]) {
+  test(`preview tabs isolate concurrent navigations and scripts with second scope ${scope}`, async ({
+    page,
+    context,
+  }) => {
+    const errors = await startPreview(page, "A");
+    await checkPreview(page, "A");
+    const other = await context.newPage();
+    const otherErrors = await startPreview(other, "B", scope);
+    await Promise.all([
+      checkPreview(page, "A"),
+      checkPreview(other, "B", scope),
+    ]);
+    await checkPreview(page, "A");
+    await other.locator("#preview").evaluate(
+      (frame: HTMLIFrameElement) =>
+        new Promise<void>((resolve) => {
+          frame.onload = () => resolve();
+          frame.contentWindow!.location.reload();
+        }),
+    );
+    await expect(other.frameLocator("#preview").locator("body")).toHaveAttribute(
+      "data-id",
+      "B",
+    );
+    await other.evaluate(() => (window as any).project.dispose());
+    if (scope === "/preview/") {
+      const status = await other.evaluate(async () =>
+        (await fetch("/preview/index.html")).status,
+      );
+      expect(status).toBe(503);
+    }
+    await other.close();
+    await checkPreview(page, "A");
+    await page.evaluate(() => (window as any).project.dispose());
+    expect([...errors, ...otherErrors]).toEqual([]);
+  });
+}
+
+async function stopPreviewWorker(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const url = await page.evaluate(
+      () => navigator.serviceWorker.controller!.scriptURL,
+    );
+    let version: { versionId: string; runningStatus: string } | undefined;
+    cdp.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
+      version = versions.find((worker) => worker.scriptURL === url) ?? version;
+    });
+    await cdp.send("ServiceWorker.enable");
+    await expect.poll(() => version?.runningStatus).toBe("running");
+    await cdp.send("ServiceWorker.stopWorker", { versionId: version!.versionId });
+    await expect.poll(() => version?.runningStatus).toBe("stopped");
+  } finally {
+    await cdp.detach();
+  }
+}
+
+test("the first preview requests after a worker restart recover both hosts and existing frames", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Stopping a live worker requires CDP");
+  const errors = await startPreview(page, "A");
+  await checkPreview(page, "A");
+  const other = await context.newPage();
+  const otherErrors = await startPreview(other, "B");
+  await checkPreview(other, "B");
+  const firstReads = (host: Page) =>
+    host.evaluate(async () => {
+      const frame = document.querySelector("iframe")!.contentWindow!;
+      return Promise.all(
+        [window, frame].map(async (client) => {
+          const response = await client.fetch("/preview/id.js", {
+            signal: AbortSignal.timeout(5_000),
+          });
+          return [response.status, await response.text()];
+        }),
+      );
+    });
+  await stopPreviewWorker(page);
+  const expected = (id: string) => [
+    200,
+    `document.body.dataset.id = "${id}"`,
+  ];
+  expect(await Promise.all([firstReads(page), firstReads(other)])).toEqual([
+    [expected("A"), expected("A")],
+    [expected("B"), expected("B")],
+  ]);
+  await stopPreviewWorker(page);
+  await Promise.all([
+    checkPreview(page, "A", "/preview/", true),
+    checkPreview(other, "B", "/preview/", true),
+  ]);
+  await other.evaluate(() => (window as any).project.dispose());
+  await stopPreviewWorker(page);
+  await checkPreview(page, "A");
+  // An old iframe can still issue requests after its host has been disposed.
+  // Its ID is absent from the live hosts' handshakes after this restart.
+  const orphanReads = await other.evaluate(async () => {
+    const frame = document.querySelector("iframe")!.contentWindow!;
+    const first = await frame.fetch("/preview/id.js");
+    const second = await frame.fetch("/preview/id.js");
+    return [first.status, second.status];
+  });
+  expect(orphanReads).toEqual([503, 503]);
+  await other.close();
+  await page.evaluate(() => (window as any).project.dispose());
+  expect([...errors, ...otherErrors]).toEqual([]);
+});
 
 const WRITE_FIXTURE_SCRIPT = `
   function makeViewSource(label) {
@@ -295,6 +462,106 @@ const WRITE_FIXTURE_SCRIPT = `
     );
   }
 `;
+
+for (const chunkFilename of [
+  "static/[name].js",
+  "static/[name].[contenthash].js",
+]) {
+  test(`preview activates nested lazy imports with ${chunkFilename}`, async ({
+    page,
+  }) => {
+    const errors = await bootHmrPage(page, "/lazy-preview");
+    const manifests: number[] = [];
+    page.on("response", (response) => {
+      if (
+        response.fromServiceWorker() &&
+        response.url().includes("lazy-compilation-")
+      ) {
+        manifests.push(response.status());
+      }
+    });
+    const result = await page.evaluate(async (chunkFilename) => {
+      const { project } = window as any;
+      await project.mkdir("src/nested", { recursive: true });
+      await project.writeFile(
+        "src/main.js",
+        'window.load = () => import("./nested/view.js").then(m => m.default())',
+      );
+      await project.writeFile(
+        "src/nested/view.js",
+        'export default async () => (await import("./detail.js")).default',
+      );
+      await project.writeFile(
+        "src/nested/detail.js",
+        'window.loaded = true; export default "LAZY_DETAIL"',
+      );
+      let ready!: () => void;
+      const built = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const issues: unknown[] = [];
+      const session = await project.dev({
+        config: {
+          entry: [{ import: "./src/main.js", name: "main" }],
+          output: {
+            publicPath: "/preview/",
+            filename: "static/[name].js",
+            chunkFilename,
+            path: "dist",
+          },
+          devServer: { hot: true, lazyDynamicImports: true },
+          stats: true,
+          sourceMaps: false,
+        },
+        onUpdate: (result: { issues: unknown[] }) => {
+          issues.push(...result.issues);
+          ready();
+        },
+      });
+      await built;
+      const files = await project.readdir("dist/static");
+      const initial = await Promise.all(
+        files
+          .filter(({ name }: { name: string }) => name.endsWith(".js"))
+          .map(({ name }: { name: string }) =>
+            project.readFile(`dist/static/${name}`, "utf8"),
+          ),
+      );
+      const stats = JSON.parse(
+        await project.readFile("dist/stats.json", "utf8"),
+      );
+      const scripts = stats.entrypoints.main.chunks
+        .filter((name: string) => name.endsWith(".js"))
+        .map((name: string) => `<script src="./${name}"></script>`)
+        .join("");
+      await project.writeFile(
+        "dist/index.html",
+        `<!doctype html><body>${scripts}`,
+      );
+      const frame = document.createElement("iframe");
+      const loaded = new Promise((resolve) => {
+        frame.onload = resolve;
+      });
+      frame.src = "/preview/index.html";
+      document.body.append(frame);
+      await loaded;
+      const view = frame.contentWindow as any;
+      const deferred =
+        !view.loaded && !initial.join("").includes("LAZY_DETAIL");
+      const values = await Promise.all([view.load(), view.load()]);
+      await session.close();
+      await project.dispose();
+      return { values, deferred, issues };
+    }, chunkFilename);
+    expect(result).toEqual({
+      values: ["LAZY_DETAIL", "LAZY_DETAIL"],
+      deferred: true,
+      issues: [],
+    });
+    expect(manifests).toEqual([200, 200]);
+    expect(errors).toEqual([]);
+  });
+}
 
 test.describe("@utoo/web HMR pipeline end-to-end regressions (#3554)", () => {
   test("preserves immediate edits occurring before initial hmrSubscribe baseline settles via expectedVersion across absolute and relative script URLs", async ({

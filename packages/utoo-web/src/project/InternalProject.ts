@@ -210,6 +210,18 @@ export class InternalEndpoint implements RemoteProjectEndpoint {
     await ProjectInternal.stopDev();
   }
 
+  // Only preview requests activate lazy imports. Reading the output through
+  // the public filesystem API must leave a deferred module untouched.
+  async readLazyChunk(path: string) {
+    const resolve = (
+      ProjectInternal as {
+        resolveLazyChunk?: (path: string) => Promise<string | undefined>;
+      }
+    ).resolveLazyChunk;
+    const current = await resolve?.(path);
+    return this.readFile(current ?? path);
+  }
+
   async readFile(path: string, encoding?: "utf8") {
     await this.wasmInit!;
     let ret;
