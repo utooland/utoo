@@ -83,8 +83,9 @@ const ENV_PROPERTY_RE = /(\n\s*)(["']env["']\s*:\s*)([$A-Z_a-z][$\w]*)(\s*,)/;
 // between workers, each of which starts performance.now() at a different
 // time. Translate only this import, leaving Date.now and the host untouched.
 // Debug glue adds a logError wrapper on the function's opening line.
+// Release glue can pass a JS heap handle instead of the Performance object.
 const PERFORMANCE_NOW_RE =
-  /(__wbg_now_\w+\s*[:=][^\n]*\n\s*const ret = )arg0\.now\(\);/g;
+  /(__wbg_now_\w+\s*[:=][^\n]*\n\s*const ret = )(arg0|getObject\(arg0\))\.now\(\);/g;
 
 function patchWorkerClock(glue) {
   if (!glue.includes('__wbg_performance_')) return glue;
@@ -95,7 +96,7 @@ function patchWorkerClock(glue) {
   }
   return (
     'const __utooTimeOrigin = globalThis.performance?.timeOrigin ?? 0;\n' +
-    glue.replace(PERFORMANCE_NOW_RE, '$1__utooTimeOrigin + arg0.now();')
+    glue.replace(PERFORMANCE_NOW_RE, '$1__utooTimeOrigin + $2.now();')
   );
 }
 

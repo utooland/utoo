@@ -81,6 +81,18 @@ test('wasmtimer instants share a timeline across workers without changing Date.n
   assert.equal(clocks(undefined, 15), 15);
 });
 
+test('release glue resolves the Performance handle before reading the worker clock', () => {
+  const release = GLUE_WITH_CLOCK.replace('arg0.now()', 'getObject(arg0).now()');
+  const { source } = patchSource(release);
+  const performance = { timeOrigin: 100, now: () => 10 };
+  const imports = new Function(
+    'globalThis', 'getObject', 'Date', source + '\nreturn __wbg_get_imports({});',
+  )({ performance }, (handle) => [performance][handle], { now: () => 789 });
+  assert.equal(imports['./index_bg.js'].__wbg_now_a1(0), 110);
+  assert.equal(imports['./index_bg.js'].__wbg_now_a2(), 789);
+  assert.equal(patchSource(source).source, source);
+});
+
 test('wasm-bindgen debug wrappers preserve the same clock adjustment', () => {
   const debug = GLUE_WITH_CLOCK.replace(
     '__wbg_now_a1: function(arg0) {',

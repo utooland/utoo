@@ -350,6 +350,21 @@ const makeHeavyModule = (seed: number, count = 40) => {
   return lines.join("\n");
 };
 
+// wasm-bindgen can use either an exported externref table or numeric handles
+// into a private JS heap. Expose the latter only in the two worker probes.
+async function inspectWorkerBindings(page: Page) {
+  await page.addInitScript(() => {
+    const decode = window.atob.bind(window);
+    window.atob = (data) =>
+      decode(data).replace(
+        /function __wbg_get_imports\([^)]*\)\s*\{/,
+        `$&if (typeof addHeapObject === "function") {
+          self.__wasmHandles = { heap, addHeapObject, dropObject };
+        }`,
+      );
+  });
+}
+
 const bootMinimalProject = async (
   page: Page,
   cwd: string,
@@ -1280,6 +1295,7 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
   test("releases cancelled aggregation callbacks during rapid edits and close", async ({
     page,
   }) => {
+    await inspectWorkerBindings(page);
     const workerReady = page.waitForEvent("worker");
     const workerHook = `
       for (const name of ["instantiate", "instantiateStreaming"]) {
@@ -1299,7 +1315,12 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
     // Table capacity grows in chunks, so count live function references.
     const liveCallbacks = () =>
       worker.evaluate(() => {
+        const heap = (self as any).__wasmHandles?.heap as unknown[] | undefined;
+        if (heap) {
+          return heap.filter((value) => typeof value === "function").length;
+        }
         const table = (self as any).__externrefs as WebAssembly.Table;
+        if (!table) throw new Error("Missing wasm-bindgen reference storage");
         let count = 0;
         for (let i = 0; i < table.length; i++) {
           if (typeof table.get(i) === "function") count++;
@@ -1356,6 +1377,7 @@ test.describe("@utoo/web dev session teardown and watcher lifecycle", () => {
 
     await controller.evaluate((c) => c.edit(1));
     const baseline = await liveCallbacks();
+    expect(baseline).toBeGreaterThan(0);
     await controller.evaluate(async (c) => {
       for (let i = 2; i <= 13; i++) await c.edit(i);
       await c.close();
@@ -1645,7 +1667,17 @@ test("WASM workers measure elapsed time from a common performance origin", async
             if (!key.startsWith("__wbg_now_")) continue;
             // Date.now ignores the receiver. Debug bindings wrap both in
             // zero-argument functions, so arity cannot distinguish them.
-            fn({ now() { self.__readClock = () => fn(performance); return 0; } });
+            const read = (clock) => {
+              const handles = self.__wasmHandles;
+              if (!handles) return fn(clock);
+              const index = handles.addHeapObject(clock);
+              try {
+                return fn(index);
+              } finally {
+                handles.dropObject(index);
+              }
+            };
+            read({ now() { self.__readClock = () => read(performance); return 0; } });
           }
         }
         return instantiate.apply(WebAssembly, arguments);
@@ -1653,6 +1685,7 @@ test("WASM workers measure elapsed time from a common performance origin", async
     }
   `;
   const first = page.waitForEvent("worker");
+  await inspectWorkerBindings(page);
   const errors = await bootMinimalProject(page, "/clock-a", { workerHook });
   const sample = async (worker: import("@playwright/test").Worker) =>
     worker.evaluate(() => {
@@ -1669,6 +1702,7 @@ test("WASM workers measure elapsed time from a common performance origin", async
   });
   const other = await page.context().newPage();
   const second = other.waitForEvent("worker");
+  await inspectWorkerBindings(other);
   const otherErrors = await bootMinimalProject(other, "/clock-b", { workerHook });
   const middle = await sample(await second);
   const end = await sample(a);
