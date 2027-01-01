@@ -4498,6 +4498,7 @@ dependencies = [
  "rustc-hash 2.1.1",
  "serde",
  "serde_json",
+ "tempfile",
  "testing",
  "tokio",
  "tracing-subscriber",

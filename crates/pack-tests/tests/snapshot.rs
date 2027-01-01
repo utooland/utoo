@@ -2,6 +2,9 @@
 #![allow(unexpected_cfgs)]
 #![cfg(test)]
 
+// Share the Pack integration binary instead of linking a separate copy of the
+// bundler and persistence backend for the reload test.
+mod persistent_cache;
 mod util;
 
 use anyhow::{Context, Result};

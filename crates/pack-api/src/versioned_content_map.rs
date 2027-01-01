@@ -1,12 +1,15 @@
+use std::{mem::take, ops::Deref};
+
 use anyhow::{Result, bail};
 use bincode::{Decode, Encode};
 use pack_core::emit_assets;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use rustc_hash::FxHashMap;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    FxIndexSet, GcRoot, NonLocalValue, OperationValue, OperationVc, ResolvedVc, State, TraitRef,
-    TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat, turbo_tasks,
+    FxIndexSet, GcRoot, Invalidator, NonLocalValue, OperationValue, OperationVc, OrderedAutoSet,
+    ResolvedVc, TraitRef, TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat,
+    get_invalidator, turbo_tasks,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
 use turbopack_browser::ecmascript::EcmascriptDevChunkList;
@@ -48,7 +51,7 @@ pub struct PathToOutputOperation(
     FxHashMap<FileSystemPath, ExpandedOutputAssetsOperationSet>,
 );
 
-/// The operations that produce the assets at one path, pinned against GC while retained in `State`.
+/// The operations that produce the assets at one path, pinned against GC while in the map.
 #[derive(Clone, Default, PartialEq, Eq, ValueDebugFormat, Debug, NonLocalValue)]
 struct ExpandedOutputAssetsOperationSet(FxIndexSet<GcRoot<ExpandedOutputAssets>>);
 
@@ -94,15 +97,64 @@ fn remember_version<T>(recent: &mut Vec<(RcStr, T)>, id: RcStr, version: T) {
     recent.push((id, version));
 }
 
+#[derive(Debug, NonLocalValue)]
+struct SessionStateInner<T: NonLocalValue> {
+    value: T,
+    invalidators: OrderedAutoSet<Invalidator>,
+}
+
+/// The asset maps are rebuilt on every session. Track readers like `State`,
+/// but avoid marking the enclosing `ProjectContainer::new_operation` dirty
+/// when this non-serialized value is repopulated.
+#[derive(Debug, NonLocalValue)]
+struct SessionState<T: NonLocalValue> {
+    inner: Mutex<SessionStateInner<T>>,
+}
+
+impl<T: NonLocalValue> SessionState<T> {
+    fn new(value: T) -> Self {
+        Self {
+            inner: Mutex::new(SessionStateInner {
+                value,
+                invalidators: OrderedAutoSet::new(),
+            }),
+        }
+    }
+
+    fn get(&self) -> impl Deref<Target = T> + '_ {
+        let invalidator = get_invalidator();
+        let mut inner = self.inner.lock();
+        if let Some(invalidator) = invalidator {
+            inner.invalidators.insert(invalidator);
+        }
+        MutexGuard::map(inner, |state| &mut state.value)
+    }
+
+    fn update_conditionally(&self, update: impl FnOnce(&mut T) -> bool) {
+        let invalidators = {
+            let mut inner = self.inner.lock();
+            if !update(&mut inner.value) {
+                return;
+            }
+            take(&mut inner.invalidators)
+        };
+        // Drop the mutex guard before invalidating tasks to avoid lock-order inversion
+        // with backend task-storage shard locks.
+        if !invalidators.is_empty() {
+            Invalidator::invalidate_all(invalidators, &*turbo_tasks());
+        }
+    }
+}
+
 // Changing CSS grouping on restart can replace paths tracked by the previous
 // HMR session. Rebuild the map and its invalidators from cached asset operations,
-// and keep active operations pinned against `turbopackGc` while retained in `State`.
-// Each task reading or writing either State must therefore be session-dependent.
+// and keep active operations pinned against `turbopackGc` while retained in memory.
+// Each task reading or writing either SessionState must therefore be session-dependent.
 #[turbo_tasks::value(serialization = "skip", evict = "never", eq = "manual", cell = "new")]
 pub struct VersionedContentMap {
     // TODO: turn into a bi-directional multimap, OutputAssets -> FxIndexSet<FileSystemPath>
-    map_path_to_op: State<PathToOutputOperation>,
-    map_op_to_compute_entry: State<OutputOperationToComputeEntry>,
+    map_path_to_op: SessionState<PathToOutputOperation>,
+    map_op_to_compute_entry: SessionState<OutputOperationToComputeEntry>,
     // Lazy imports can repartition an already served list before its WebSocket
     // subscription arrives. Retain immutable versions for that short window.
     // This cache is only consulted at subscription time. It must neither
@@ -116,8 +168,8 @@ impl VersionedContentMap {
     // should be a singleton for each project.
     pub fn new() -> ResolvedVc<Self> {
         VersionedContentMap {
-            map_path_to_op: State::new(PathToOutputOperation(FxHashMap::default())),
-            map_op_to_compute_entry: State::new(FxHashMap::default()),
+            map_path_to_op: SessionState::new(PathToOutputOperation(FxHashMap::default())),
+            map_op_to_compute_entry: SessionState::new(FxHashMap::default()),
             chunk_list_history: Mutex::default(),
         }
         .resolved_cell()
