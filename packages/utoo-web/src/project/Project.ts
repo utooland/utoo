@@ -18,6 +18,7 @@ import {
   Dirent,
   InstallOptions,
   PackFile,
+  PersistentCacheSaveEvent,
   ProjectEndpoint,
   ProjectOptions,
   RawStats,
@@ -29,11 +30,16 @@ import {
 import { createWorkerFromDataUri } from "../workers/inline";
 import { checkCompatibility } from "./checkCompatibility";
 import { ForkedProject } from "./ForkedProject";
+import {
+  resolveDevPersistentCacheOptions,
+  resolvePersistentCacheOptions,
+  sanitizeBuildCallOptions,
+} from "./persistentCacheOptions";
 
 let ProjectWorker: Worker | undefined;
 let ProjectDisposal: Promise<void> | undefined;
 
-const ConnectedPorts = new Set<MessagePort>();
+const ConnectedPorts = new WeakSet<MessagePort>();
 const ActiveProjects = new Set<Project>();
 const RUST_DISPOSE_TIMEOUT_MS = 5_000;
 const INVALIDATION_MARKER = "__turbo_tasks_invalidated_db";
@@ -212,8 +218,6 @@ function stopListeningForWorkerConnections(): void {
     navigator.serviceWorker.removeEventListener("message", connectWorker);
     listensForServiceWorkerMessages = false;
   }
-
-  ConnectedPorts.clear();
 }
 
 function logIssuesSafely(issues: BuildOutput["issues"] | undefined): void {
@@ -523,14 +527,23 @@ export class Project implements ProjectEndpoint {
   }
 
   #trackPersistentCache(
-    options?: Pick<BuildCallOptions, "persistentCaching" | "config">,
+    options?: Pick<
+      BuildCallOptions,
+      | "cache"
+      | "persistentCaching"
+      | "ignorePersistentCache"
+      | "persistentCacheMaxRawBytes"
+      | "persistentCacheMaxCompressedBytes"
+      | "config"
+    >,
   ) {
-    if (options?.persistentCaching === false) {
+    const cache = resolvePersistentCacheOptions(options);
+    if (cache.enabled === false) {
       return;
     }
     if (options?.config != null) {
       const enabled =
-        options.persistentCaching ?? options.config.persistentCaching ?? false;
+        cache.enabled ?? options.config.persistentCaching ?? false;
       if (enabled) {
         this.#activePersistentCacheDirs.add(
           options.config.cacheDirectory || ".turbopack",
@@ -538,7 +551,7 @@ export class Project implements ProjectEndpoint {
       }
       return;
     }
-    if (options?.persistentCaching === true) {
+    if (cache.enabled === true) {
       this.#configlessPersistentForce = true;
     } else {
       this.#configlessPersistentProbe = true;
@@ -577,8 +590,9 @@ export class Project implements ProjectEndpoint {
 
   public async build(options?: BuildCallOptions): Promise<BuildOutput> {
     this.#trackPersistentCache(options);
+    const sanitized = sanitizeBuildCallOptions(options);
     try {
-      const res = await this.#call(() => this.remote.build(options));
+      const res = await this.#call(() => this.remote.build(sanitized));
       logIssuesSafely(res.issues);
       return res;
     } catch (error) {
@@ -786,15 +800,26 @@ export class Project implements ProjectEndpoint {
       };
     }
 
-    onUpdateCallback = comlink.proxy((result: BuildOutput) => {
+    const cache = resolveDevPersistentCacheOptions(options);
+    // Void callbacks can be async. Await them so Comlink forwards rejections
+    // without trying to clone callback return values.
+    onUpdateCallback = comlink.proxy(async (result: BuildOutput) => {
       if (closed) {
         return;
       }
       logIssuesSafely(result?.issues);
       const { errors, warnings } = splitIssuesForHmrBuilt(result?.issues);
       hmrServer.sendBuilt(errors, warnings);
-      options?.onUpdate?.(result);
+      await options?.onUpdate?.(result);
     });
+    const onPersistentCacheSaveCallback = cache.onSave
+      ? comlink.proxy(async (event: PersistentCacheSaveEvent) => {
+          if (closed) {
+            return;
+          }
+          await cache.onSave!(event);
+        })
+      : undefined;
 
     try {
       startPromise = this.#raceDisposal(
@@ -802,10 +827,11 @@ export class Project implements ProjectEndpoint {
           options?.config,
           onUpdateCallback,
           options?.watchOptions,
-          options?.persistentCaching,
-          options?.ignorePersistentCache,
-          options?.persistentCacheMaxRawBytes,
-          options?.persistentCacheMaxCompressedBytes,
+          cache.enabled,
+          cache.ignore,
+          cache.maxRawBytes,
+          cache.maxCompressedBytes,
+          onPersistentCacheSaveCallback,
         ),
       );
       const started = await startPromise;
@@ -848,11 +874,11 @@ export class Project implements ProjectEndpoint {
         let unsubscribed = false;
         const rawUnsubscribe = await this.hmrSubscribe(
           identifier,
-          (update) => {
+          async (update) => {
             if (closed || unsubscribed) {
               return;
             }
-            callback(update);
+            await callback(update);
           },
           expectedVersion,
         );
@@ -923,7 +949,11 @@ export class Project implements ProjectEndpoint {
     this.#throwIfDisposed();
     let unsubscribed = false;
     let subscriberId: number | undefined;
-    const proxied = comlink.proxy(callback);
+    // A worker message may already be queued when the caller unsubscribes.
+    const proxied = comlink.proxy((message: UpdateMessage) => {
+      if (unsubscribed || this.#disposed) return;
+      return callback(message);
+    });
     const releaseProxied = () => {
       (proxied as { [comlink.releaseProxy]?: () => void })[
         comlink.releaseProxy

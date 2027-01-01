@@ -2260,3 +2260,180 @@ test("persistent cache controls, version cleanup, dual-slot recovery, and dev sh
   expect(fatalConsoleMessages).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test("nested cache options report onSave and budget-exceeded details in build() and dev()", async ({
+  page,
+}) => {
+  test.setTimeout(5 * 60 * 1000);
+  const simple = createSimpleTier();
+  const consoleMessages = collectConsoleMessages(page);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  await page.goto("/?e2eEmptyProject=1");
+  await waitForProjectReady(page);
+  await cleanProjectRoot(page);
+  await writeProjectFilesAndInstall(page, simple);
+
+  // 1. Check both budgets, including the serialized result crossing the Worker boundary.
+  const [raw, compressed] = await page.evaluate(async () => {
+    const project = (window as any).project;
+    const config = {
+      entry: [{ import: "./src/index.tsx", name: "index" }],
+      output: {
+        path: ".cache-api-dist",
+        publicPath: "/preview/.cache-api-dist",
+        clean: true,
+      },
+      nodePolyFill: true,
+    };
+    const raw = await project.build({
+      config,
+      cache: { enabled: true, maxRawBytes: 64 },
+    });
+    const compressed = await project.build({
+      config,
+      persistentCaching: false,
+      cache: { enabled: true, maxCompressedBytes: 64 },
+    });
+    return [raw.persistentCacheStats, compressed.persistentCacheStats];
+  });
+  for (const stats of [raw, compressed]) {
+    expect(stats.saveStatus).toBe("budget-exceeded");
+    expect(stats.attemptedRawBytes).toBeGreaterThan(64);
+    expect(stats.budgetLimitBytes).toBe(64);
+    expect(stats.saveReason).toContain("exceeds limit");
+  }
+  expect(raw.attemptedCompressedBytes).toBeUndefined();
+  expect(compressed.attemptedCompressedBytes).toBeGreaterThan(64);
+
+  // 2. dev() with cache.onSave receives written stats.
+  const devWritten = await page.evaluate(async () => {
+    const project = (window as any).project;
+    const events: any[] = [];
+    let resolveSave!: () => void;
+    const saveDone = new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    });
+    const session = await project.dev({
+      cache: {
+        enabled: true,
+        onSave: (event: any) => {
+          events.push(event);
+          resolveSave();
+        },
+      },
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: {
+          path: ".cache-api-dev-written",
+          publicPath: "/preview/.cache-api-dev-written",
+          clean: true,
+        },
+        nodePolyFill: true,
+      },
+    });
+    await Promise.race([
+      saveDone,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("dev written onSave timed out")), 30_000),
+      ),
+    ]);
+    await session.close();
+    return events;
+  });
+  expect(devWritten.length).toBeGreaterThanOrEqual(1);
+  expect(devWritten[0].saveStatus).toBe("written");
+  expect(devWritten[0].savedRawBytes).toBeGreaterThan(0);
+  expect(devWritten[0].savedCompressedBytes).toBeGreaterThan(0);
+  expect(["a", "b"]).toContain(devWritten[0].slot);
+  expect(devWritten[0].generation).toBeGreaterThanOrEqual(1);
+
+  // 3. dev() with tiny maxRawBytes fires onSave with budget-exceeded and reports it on next onUpdate.
+  const devBudgetResult = await page.evaluate(async (targetFile: string) => {
+    const project = (window as any).project;
+    const saveEvents: any[] = [];
+    const updateStats: any[] = [];
+    let resolveSave!: () => void;
+    const firstSave = new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    });
+    let resolveUpdate!: () => void;
+    let seenFirstUpdate = false;
+    const secondUpdate = new Promise<void>((resolve) => {
+      resolveUpdate = resolve;
+    });
+
+    const session = await project.dev({
+      cache: {
+        enabled: true,
+        ignore: true,
+        maxRawBytes: 64,
+        onSave: (event: any) => {
+          saveEvents.push(event);
+          resolveSave();
+        },
+      },
+      config: {
+        entry: [{ import: "./src/index.tsx", name: "index" }],
+        output: {
+          path: ".cache-api-dev-budget",
+          publicPath: "/preview/.cache-api-dev-budget",
+          clean: true,
+        },
+        nodePolyFill: true,
+      },
+      onUpdate: (res: any) => {
+        updateStats.push(res.persistentCacheStats);
+        if (seenFirstUpdate) {
+          resolveUpdate();
+        }
+        seenFirstUpdate = true;
+      },
+    });
+
+    await Promise.race([
+      firstSave,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("dev budget onSave timed out")), 30_000),
+      ),
+    ]);
+
+    const prevContent = await project.readFile(targetFile, "utf8");
+    await project.writeFile(
+      targetFile,
+      `${prevContent}\n// trigger second dev update\n`,
+      "utf8",
+    );
+
+    await Promise.race([
+      secondUpdate,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("second dev onUpdate timed out")), 30_000),
+      ),
+    ]);
+
+    // Wait past the 1500ms debounce window to verify the open budget circuit
+    // does not re-schedule a redundant `onSave` event after the second edit.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+
+    await session.close();
+    return { saveEvents, updateStats };
+  }, simple.editTargetFile);
+
+  expect(devBudgetResult.saveEvents).toHaveLength(1);
+  expect(devBudgetResult.saveEvents[0].saveStatus).toBe("budget-exceeded");
+  expect(devBudgetResult.saveEvents[0].attemptedRawBytes).toBeGreaterThan(64);
+  expect(devBudgetResult.saveEvents[0].budgetLimitBytes).toBe(64);
+  expect(devBudgetResult.saveEvents[0].saveReason).toContain("exceeds limit");
+  expect(devBudgetResult.updateStats.length).toBeGreaterThanOrEqual(2);
+  expect(devBudgetResult.updateStats[1]?.saveStatus).toBe("budget-exceeded");
+  expect(devBudgetResult.updateStats[1]?.attemptedRawBytes).toBeGreaterThan(64);
+  expect(devBudgetResult.updateStats[1]?.budgetLimitBytes).toBe(64);
+
+  const fatalConsoleMessages = consoleMessages.filter((message) =>
+    FATAL_CONSOLE_PATTERNS.some((pattern) => pattern.test(message)),
+  );
+  expect(fatalConsoleMessages).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

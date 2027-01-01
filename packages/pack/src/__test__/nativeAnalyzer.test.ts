@@ -19,6 +19,7 @@ describe("native bundle analyzer", () => {
     "mixed",
     "server-only",
     "server-functions",
+    "server-functions-fragments",
     "server-functions-entry",
     "external-node",
     "external-mixed",

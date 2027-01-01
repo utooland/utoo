@@ -1,6 +1,14 @@
 import { getEventListeners } from "node:events";
 import * as comlink from "comlink";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { SWMessageType } from "../src/message";
 import { Project } from "../src/project/Project";
 import { installServiceWorker } from "../src/serviceWorker/install";
@@ -17,6 +25,7 @@ class MockWorker extends EventTarget {
     ignorePersistentCache: unknown;
     persistentCacheMaxRawBytes: unknown;
     persistentCacheMaxCompressedBytes: unknown;
+    onPersistentCacheSave: unknown;
   }> = [];
   static stopDevCalls: Array<number | undefined> = [];
   static buildCalls: Array<{ options: unknown }> = [];
@@ -48,6 +57,7 @@ class MockWorker extends EventTarget {
     ignorePersistentCache: unknown,
     persistentCacheMaxRawBytes: unknown,
     persistentCacheMaxCompressedBytes: unknown,
+    onPersistentCacheSave: unknown,
   ) => Promise<{ sessionId: number }>;
   static stopDevImpl?: (sessionId?: number) => Promise<void>;
   static hmrSubscribeImpl?: (
@@ -95,6 +105,7 @@ class MockWorker extends EventTarget {
             ignorePersistentCache: unknown,
             persistentCacheMaxRawBytes: unknown,
             persistentCacheMaxCompressedBytes: unknown,
+            onPersistentCacheSave: unknown,
           ) => {
             MockWorker.devCalls.push({
               config,
@@ -104,6 +115,7 @@ class MockWorker extends EventTarget {
               ignorePersistentCache,
               persistentCacheMaxRawBytes,
               persistentCacheMaxCompressedBytes,
+              onPersistentCacheSave,
             });
             if (MockWorker.devImpl) {
               return MockWorker.devImpl(
@@ -114,6 +126,7 @@ class MockWorker extends EventTarget {
                 ignorePersistentCache,
                 persistentCacheMaxRawBytes,
                 persistentCacheMaxCompressedBytes,
+                onPersistentCacheSave,
               );
             }
             return { sessionId: ++MockWorker.nextSessionId };
@@ -194,8 +207,6 @@ function createProject(serviceWorker?: ServiceWorkerOptions): Project {
 }
 
 let project: Project | undefined;
-let originalStorageDescriptor: PropertyDescriptor | undefined;
-let storageInstalled = false;
 
 function createMockOpfs(initialFiles: Record<string, string>) {
   const files = new Map<string, string>(
@@ -275,14 +286,8 @@ function createMockOpfs(initialFiles: Record<string, string>) {
     }) as unknown as FileSystemDirectoryHandle;
 
   const install = () => {
-    originalStorageDescriptor = Object.getOwnPropertyDescriptor(
-      navigator,
-      "storage",
-    );
-    storageInstalled = true;
-    Object.defineProperty(navigator, "storage", {
-      configurable: true,
-      value: {
+    vi.stubGlobal("navigator", {
+      storage: {
         getDirectory: async () => makeDirHandle("/"),
       },
     });
@@ -318,15 +323,6 @@ beforeEach(() => {
 afterEach(async () => {
   await project?.dispose();
   project = undefined;
-  if (storageInstalled) {
-    if (originalStorageDescriptor) {
-      Object.defineProperty(navigator, "storage", originalStorageDescriptor);
-    } else {
-      Reflect.deleteProperty(navigator, "storage");
-    }
-    originalStorageDescriptor = undefined;
-    storageInstalled = false;
-  }
   vi.unstubAllGlobals();
 });
 
@@ -568,6 +564,35 @@ describe("Project preview heartbeat", () => {
 });
 
 describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", () => {
+  it("propagates async onUpdate and cache.onSave errors back to the worker through Comlink", async () => {
+    project = createProject();
+    const session = await project.dev({
+      async onUpdate() {
+        throw new Error("async update failed");
+      },
+      cache: {
+        enabled: true,
+        async onSave() {
+          throw new Error("async save failed");
+        },
+      },
+    });
+
+    const { onUpdate, onPersistentCacheSave } = MockWorker.devCalls[0];
+    assert(typeof onUpdate === "function");
+    assert(typeof onPersistentCacheSave === "function");
+    const update = () => onUpdate({ issues: [] });
+    const save = () => onPersistentCacheSave({ saveStatus: "written" });
+    await Promise.all([
+      expect(update()).rejects.toThrow("async update failed"),
+      expect(save()).rejects.toThrow("async save failed"),
+    ]);
+
+    await session.close();
+    await expect(update()).resolves.toBeUndefined();
+    await expect(save()).resolves.toBeUndefined();
+  });
+
   it("returns a DevSession handle that closes idempotently without terminating the worker", async () => {
     project = createProject();
     const session = await project.dev({
@@ -909,30 +934,33 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
   });
 
   it("delivers dev onUpdate issues and broadcasts BUILT without process global", async () => {
-    const originalDescriptor = Object.getOwnPropertyDescriptor(
-      globalThis,
-      "process",
-    );
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    let workerOnUpdate: ((result: unknown) => void) | undefined;
-
-    MockWorker.devImpl = async (_config, onUpdate) => {
-      workerOnUpdate = onUpdate as (result: unknown) => void;
-      return { sessionId: 1 };
-    };
+    const handler = comlink.transferHandlers.get("proxy")!;
+    const serialize = handler.serialize.bind(handler);
+    // Hide process only for the synchronous part of the host callback.
+    // Vitest needs it while waiting for messages on the Comlink port.
+    const serializeSpy = vi
+      .spyOn(handler, "serialize")
+      .mockImplementationOnce((callback) => {
+        assert(typeof callback === "function");
+        return serialize((...args: unknown[]) => {
+          const descriptor = Object.getOwnPropertyDescriptor(
+            globalThis,
+            "process",
+          )!;
+          try {
+            Reflect.deleteProperty(globalThis, "process");
+            return callback(...args);
+          } finally {
+            Object.defineProperty(globalThis, "process", descriptor);
+          }
+        });
+      });
 
     try {
-      Object.defineProperty(globalThis, "process", {
-        value: undefined,
-        configurable: true,
-        writable: true,
-      });
-
       project = createProject();
-      const onUpdateResults: unknown[] = [];
-      const session = await project.dev({
-        onUpdate: (result) => onUpdateResults.push(result),
-      });
+      const onUpdate = vi.fn(() => typeof process);
+      const session = await project.dev({ onUpdate });
 
       let port!: MessagePort;
       const received: any[] = [];
@@ -972,10 +1000,14 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
         },
       };
 
-      workerOnUpdate?.({ issues: [syntaxIssue] });
+      const workerOnUpdate = MockWorker.devCalls[0].onUpdate;
+      assert(typeof workerOnUpdate === "function");
+      await workerOnUpdate({ issues: [syntaxIssue] });
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+      expect(onUpdate).toHaveBeenCalledWith({ issues: [syntaxIssue] });
+      expect(onUpdate).toHaveReturnedWith("undefined");
 
       await vi.waitFor(() => {
-        expect(onUpdateResults).toHaveLength(1);
         expect(received.some((m) => m.action === "built")).toBe(true);
       });
 
@@ -984,10 +1016,9 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
       expect(builtMsg.errors[0].message).toContain("const broken = ;");
 
       await session.close();
+      port.close();
     } finally {
-      if (originalDescriptor) {
-        Object.defineProperty(globalThis, "process", originalDescriptor);
-      }
+      serializeSpy.mockRestore();
       errorSpy.mockRestore();
     }
   });
@@ -1010,8 +1041,13 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
     subCall.callback({ updateType: "start", value: null });
     await vi.waitFor(() => expect(events).toHaveLength(1));
 
+    // Queue the message across the real Comlink port, then unsubscribe in
+    // this turn, before the message can reach the subscribing thread.
+    const queued = subCall.callback({ updateType: "end", value: null });
     unsubscribe();
     unsubscribe();
+    await queued;
+    expect(events).toEqual([{ updateType: "start", value: null }]);
     await vi.waitFor(() =>
       expect(MockWorker.updateInfoUnsubscribeCalls).toEqual([
         subCall.subscriberId,
@@ -1207,53 +1243,122 @@ describe("Project DevSession, coexistence, watchOptions, and deps.packageJson", 
 });
 
 describe("Project persistent cache crash invalidation", () => {
-  it("forwards persistentCaching, ignorePersistentCache, and size limits in dev() and build()", async () => {
+  it("forwards nested cache options (with precedence over deprecated flags) and gates cache.onSave on close", async () => {
     MockWorker.buildImpl = async () => ({ issues: [] });
     project = createProject();
 
+    const saveEvents: unknown[] = [];
     const session = await project.dev({
       config: { mode: "development" } as any,
       watchOptions: { ignored: [".cache-tmp"] },
-      persistentCaching: true,
-      ignorePersistentCache: true,
-      persistentCacheMaxRawBytes: 192 * 1024 * 1024,
-      persistentCacheMaxCompressedBytes: 96 * 1024 * 1024,
-    });
-    await session.close();
-
-    await project.build({
-      config: { mode: "production" } as any,
-      persistentCaching: true,
-      ignorePersistentCache: true,
-      persistentCacheMaxRawBytes: 256 * 1024 * 1024,
-      persistentCacheMaxCompressedBytes: 128 * 1024 * 1024,
+      cache: {
+        enabled: true,
+        ignore: true,
+        maxRawBytes: 192 * 1024 * 1024,
+        maxCompressedBytes: 96 * 1024 * 1024,
+        onSave: (event) => saveEvents.push(event),
+      },
+      // Deprecated top-level fields should be ignored when cache.* is present.
+      persistentCaching: false,
+      ignorePersistentCache: false,
+      persistentCacheMaxRawBytes: 1,
+      persistentCacheMaxCompressedBytes: 1,
     });
 
     expect(MockWorker.devCalls).toHaveLength(1);
-    expect(MockWorker.devCalls[0].config).toEqual({ mode: "development" });
-    expect(MockWorker.devCalls[0].watchOptions).toEqual({
-      ignored: [".cache-tmp"],
+    const devCall = MockWorker.devCalls[0];
+    expect(devCall.config).toEqual({ mode: "development" });
+    expect(devCall.watchOptions).toEqual({ ignored: [".cache-tmp"] });
+    expect(devCall.persistentCaching).toBe(true);
+    expect(devCall.ignorePersistentCache).toBe(true);
+    expect(devCall.persistentCacheMaxRawBytes).toBe(192 * 1024 * 1024);
+    expect(devCall.persistentCacheMaxCompressedBytes).toBe(96 * 1024 * 1024);
+    expect(typeof devCall.onPersistentCacheSave).toBe("function");
+
+    await (devCall.onPersistentCacheSave as (e: unknown) => Promise<void>)({
+      saveStatus: "written",
+      slot: "a",
+      generation: 1,
     });
-    expect(MockWorker.devCalls[0].persistentCaching).toBe(true);
-    expect(MockWorker.devCalls[0].ignorePersistentCache).toBe(true);
-    expect(MockWorker.devCalls[0].persistentCacheMaxRawBytes).toBe(
-      192 * 1024 * 1024,
-    );
-    expect(MockWorker.devCalls[0].persistentCacheMaxCompressedBytes).toBe(
-      96 * 1024 * 1024,
-    );
+    await vi.waitFor(() => {
+      expect(saveEvents).toEqual([
+        { saveStatus: "written", slot: "a", generation: 1 },
+      ]);
+    });
+
+    await session.close();
+    await (devCall.onPersistentCacheSave as (e: unknown) => Promise<void>)({
+      saveStatus: "skipped",
+    });
+    expect(saveEvents).toHaveLength(1);
+
+    const buildCache = {
+      enabled: true,
+      ignore: true,
+      maxRawBytes: 256 * 1024 * 1024,
+      maxCompressedBytes: 128 * 1024 * 1024,
+    };
+    await project.build({
+      config: { mode: "production" } as any,
+      cache: buildCache,
+    });
 
     expect(MockWorker.buildCalls).toEqual([
       {
         options: {
           config: { mode: "production" },
-          persistentCaching: true,
-          ignorePersistentCache: true,
-          persistentCacheMaxRawBytes: 256 * 1024 * 1024,
-          persistentCacheMaxCompressedBytes: 128 * 1024 * 1024,
+          cache: buildCache,
         },
       },
     ]);
+  });
+
+  it("strips non-cloneable cache.onSave when build() receives a shared DevPersistentCacheOptions object", async () => {
+    MockWorker.buildImpl = async () => ({ issues: [] });
+    project = createProject();
+
+    await project.build({
+      config: { mode: "production" } as any,
+      cache: {
+        enabled: true,
+        ignore: true,
+        maxRawBytes: 128 * 1024 * 1024,
+        onSave: () => {},
+      } as any,
+    });
+
+    expect(MockWorker.buildCalls).toEqual([
+      {
+        options: {
+          config: { mode: "production" },
+          cache: {
+            enabled: true,
+            ignore: true,
+            maxRawBytes: 128 * 1024 * 1024,
+          },
+        },
+      },
+    ]);
+  });
+
+  it("tracks persistent cache directory from cache.enabled on crash invalidation", async () => {
+    const opfs = createMockOpfs({});
+    opfs.install();
+    MockWorker.buildImpl = async () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    };
+
+    project = createProject();
+    await expect(
+      project.build({
+        config: { cacheDirectory: ".nested-cache" } as any,
+        cache: { enabled: true },
+      }),
+    ).rejects.toThrow(/unreachable/);
+
+    const markerPath =
+      "/project/.nested-cache/.cache/turbopack/__turbo_tasks_invalidated_db";
+    expect(opfs.files.get(markerPath)).toBeDefined();
   });
 
   it("reads persistentCaching and cacheDirectory from utoopack.json when build() omits config", async () => {

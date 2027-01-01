@@ -8,5 +8,7 @@ export async function consumeHmrSubscription<Result extends { type: string }>(
     if (result.type !== "issues") {
       onUpdate(result);
     }
+    // The browser drops this resource without sending an unsubscribe.
+    if (result.type === "notFound") return;
   }
 }

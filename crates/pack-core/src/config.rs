@@ -195,6 +195,16 @@ pub struct ServerConfig {
     pub output: Option<ServerOutputConfig>,
 }
 
+impl ServerConfig {
+    pub fn has_explicit_entries(&self) -> bool {
+        self.entry.as_ref().is_some_and(ServerEntry::has_entries)
+    }
+
+    pub fn has_output(&self) -> bool {
+        self.function.is_some() || self.has_explicit_entries()
+    }
+}
+
 #[turbo_tasks::value]
 #[derive(Clone, Debug, Serialize, Deserialize, OperationValue)]
 #[serde(untagged)]
