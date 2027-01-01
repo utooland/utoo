@@ -130,8 +130,14 @@ async fn run_session(project_root: &Path, db_path: &Path, mode: Mode) -> Result<
     Ok(outcome.had_new_data)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn unchanged_reload_skips_persistent_cache_rewrite_in_build_and_dev() -> Result<()> {
+#[test]
+fn unchanged_reload_skips_persistent_cache_rewrite_in_build_and_dev() -> Result<()> {
+    let _guard = crate::SNAPSHOT_TEST_LOCK.lock().unwrap();
+    check_reloads()
+}
+
+#[tokio::main(flavor = "multi_thread")]
+async fn check_reloads() -> Result<()> {
     for mode in [Mode::Build, Mode::Dev, Mode::DevRoot] {
         let root = tempfile::tempdir()?;
         let db = tempfile::tempdir()?;
