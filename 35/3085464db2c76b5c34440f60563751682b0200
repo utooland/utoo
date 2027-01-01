@@ -1,0 +1,35 @@
+.github/scripts/test-utooweb-bench.mjs
+  s_6b917a29e6694c::t_86957cb8b0a020 15-17,20-23,132-168
+  s_6b917a29e6694c::t_79bfde77c3fd93 190,228
+  s_6b917a29e6694c::t_a2413a17c278ce 214,222-223,231,243
+  s_6b917a29e6694c::t_906b2715f225b2 169
+.github/workflows/utooweb-ci.yml
+  s_6b917a29e6694c::t_1d6a694ef27b45 7,10,21-23,25,28,30,32,34-35,38-42,44-45,47-48
+.github/workflows/utooweb-bench.yml
+  s_6b917a29e6694c::t_79bfde77c3fd93 5
+.github/workflows/utooweb-build.yml
+  s_6b917a29e6694c::t_2eae45d9551c3b 1-250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "353085464db2c76b5c34440f60563751682b0200",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1d6a694ef27b45": 13,
+    "t_2eae45d9551c3b": 13,
+    "t_79bfde77c3fd93": 13,
+    "t_86957cb8b0a020": 13,
+    "t_a2413a17c278ce": 13
+  }
+}
