@@ -1,0 +1,55 @@
+crates/utoo-wasm/src/fs.rs
+  s_4923a504d1ff0b::t_f73d5ed30d4b66 16,119,131,170,265
+crates/utoo-wasm/clippy.toml
+  s_4923a504d1ff0b::t_49b315c7492a7e 25,31
+crates/utoo-wasm/Cargo.toml
+  s_4923a504d1ff0b::t_66476015ce288e 20
+crates/utoo-wasm/src/pm.rs
+  s_4923a504d1ff0b::t_4571c957f55d20 123
+crates/utoo-wasm/src/lib.rs
+  s_4923a504d1ff0b::t_7d5e78a101f7e2 168-170,172-213,215-251,254-271,273-294,298-302,397,426-434,453-455,457-463
+  s_4923a504d1ff0b::t_b8b5a49de79737 456
+e2e/utoo-web/pm-install-robustness.spec.ts
+  s_4923a504d1ff0b::t_96d2e399b357f4 142,1623-1624,1632-1634,1642-1646
+  s_4923a504d1ff0b::t_d1cd2a9440f75c 1625-1631,1635-1641
+e2e/utoo-web/pm-tar-fixture.ts
+  s_4923a504d1ff0b::t_4a4c95d012e763 492,574,690
+packages/utoo-web/tests/InternalProject.test.ts
+  s_4923a504d1ff0b::t_9c67ac5b3c828b 212,215-232
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_4923a504d1ff0b::t_9fe42324cf199c 116-138
+packages/utoo-web/src/project/ForkedProject.ts
+  s_4923a504d1ff0b::t_52d415c5ec45aa 33
+Cargo.lock
+  s_4923a504d1ff0b::t_23360a85401ed0 4250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "3f50141f1c60048c1230d429d824ec63e0fc6ee5",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4571c957f55d20": 51,
+    "t_49b315c7492a7e": 51,
+    "t_4a4c95d012e763": 51,
+    "t_52d415c5ec45aa": 51,
+    "t_66476015ce288e": 51,
+    "t_7d5e78a101f7e2": 51,
+    "t_96d2e399b357f4": 51,
+    "t_9c67ac5b3c828b": 51,
+    "t_9fe42324cf199c": 51,
+    "t_b8b5a49de79737": 51,
+    "t_d1cd2a9440f75c": 51,
+    "t_f73d5ed30d4b66": 51
+  }
+}

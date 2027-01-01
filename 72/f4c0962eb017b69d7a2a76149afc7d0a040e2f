@@ -1,0 +1,32 @@
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_6b917a29e6694c::t_5d3d73398c7e51 188-202,207-209,308
+next.js
+  s_d216d76f69c217::t_30549f1f70bb24 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "72f4c0962eb017b69d7a2a76149afc7d0a040e2f",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_d216d76f69c217": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca23-b3d2-78f3-b238-8701ac619579",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5d3d73398c7e51": 6
+  }
+}

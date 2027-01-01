@@ -1,0 +1,98 @@
+packages/utoo-web/src/project/devTaskTracker.ts
+  s_15e1637f6b017d::t_5bd00fd1cfb1b0 319
+crates/pack-api/src/project.rs
+  s_15e1637f6b017d::t_3056468da0a341 1738-1742,1768-1771,1776-1782
+packages/utoo-web/src/project/ForkedProject.ts
+  s_15e1637f6b017d::t_10b3c1ab30470c 377
+  s_15e1637f6b017d::t_4f7e319268931c 23-31,34,59,63,72,90,105-117,122-126,152-183,185,187-189,192-193,197-200,205-206,208-212,214-224,227-238,244-252,254-362,378-387
+e2e/utoo-web/pm-tar-fixture.ts
+  s_15e1637f6b017d::t_576a2b288922f8 351,356-399,402,404,413-464,466,469-473
+  s_15e1637f6b017d::t_cf10aff17d2274 400,405-408
+packages/utoo-web/tests/serviceWorker.test.ts
+  s_15e1637f6b017d::t_2b9f17d2867cf7 38-45,49-51,125-347
+packages/utoo-web/src/hmr/HmrServer.ts
+  s_15e1637f6b017d::t_c79d8a76d5abd0 54-72,98,120-130,132-133,135,311-312,477-513,518-520,523-526,529-530,538-548,550-559,563-569,598-607,625,632-636,665-670,673-680,684,700-705,717-730
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_15e1637f6b017d::t_5ed2eaf777e948 437,441
+  s_15e1637f6b017d::t_cbd0e756239a6d 341
+  s_15e1637f6b017d::t_6e30976ab02ee1 107,118-119,121,124-177,278-340,342-436,438-440,442-465
+crates/pack-core/js/src/hmr/browser-logs.ts
+  s_15e1637f6b017d::t_8dc830bd298c53 17,24,59-65,69-220,236-237,241-252,269,309-313,325-327,442
+  s_15e1637f6b017d::t_1cf0de8b3f2ed9 328-329,402-403
+crates/pack-api/src/versioned_content_map.rs
+  s_15e1637f6b017d::t_67e6884f43dcff 134
+  s_15e1637f6b017d::t_b459d56d333d9d 140
+packages/utoo-web/tests/InternalProject.test.ts
+  s_15e1637f6b017d::t_60998b7833b178 407-430
+packages/utoo-web/src/project/Project.ts
+  s_15e1637f6b017d::t_942d7d1d873094 627,643,658-670,675-679,723-726,848-872
+packages/utoo-web/tests/HmrServer.test.ts
+  s_15e1637f6b017d::t_2cec6095067276 520-584,587-594,597-682,685-856
+  s_15e1637f6b017d::t_3aa8244dadb8f1 585-586,595-596,683-684
+packages/utoo-web/src/serviceWorker/index.ts
+  s_15e1637f6b017d::t_7cf2dbbf9951b9 67-70
+packages/utoo-web/tests/Project.test.ts
+  s_15e1637f6b017d::t_6c6e63e888db6d 1141-1199,1203-1206
+  s_15e1637f6b017d::t_0a8ddb12beabc3 1200-1202
+packages/pack/src/__test__/browserLogs.test.ts
+  s_15e1637f6b017d::t_1ee5cf45594f44 609-673
+  s_15e1637f6b017d::t_56cca93457a58d 674-677
+packages/utoo-web/src/serviceWorker/install.ts
+  s_15e1637f6b017d::t_44edd63e26d640 5-9,14-15,27-30,37-39,88-91,111,133-134,140-143,149-150
+  s_15e1637f6b017d::t_281f35c3f61c43 154
+  s_15e1637f6b017d::t_c58f230ca6a5f7 12-13,16-24,26,40,64-67,69-78,110,112-132,135-136,146-148,155
+packages/utoo-web/tests/messageport.test.ts
+  s_15e1637f6b017d::t_0281e2ea825100 235-378,393-394
+  s_15e1637f6b017d::t_d62936266e4374 379-392
+e2e/utoo-web/hmr-pipeline.spec.ts
+  s_15e1637f6b017d::t_9b7edd5e506008 168-169,171-184,1319-1344,1395,1415
+  s_15e1637f6b017d::t_f838687d5e5c36 276,287,291,300,305-323,325-335,337-409,411-469,472-484,1159-1165,1168-1318,1347-1350,1352-1354,1356-1394,1396-1404,1406,1409-1414,1416-1425
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "f2621ae4065e749593d7cc67b9097beb40589328",
+  "prompts": {},
+  "sessions": {
+    "s_15e1637f6b017d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "77721ad1-ce0c-4577-95f5-662f38b818a8",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0281e2ea825100": 24,
+    "t_0a8ddb12beabc3": 24,
+    "t_10b3c1ab30470c": 24,
+    "t_1ee5cf45594f44": 24,
+    "t_281f35c3f61c43": 24,
+    "t_2b9f17d2867cf7": 24,
+    "t_2cec6095067276": 24,
+    "t_3056468da0a341": 24,
+    "t_3aa8244dadb8f1": 24,
+    "t_44edd63e26d640": 24,
+    "t_4f7e319268931c": 24,
+    "t_576a2b288922f8": 24,
+    "t_5bd00fd1cfb1b0": 24,
+    "t_5ed2eaf777e948": 24,
+    "t_60998b7833b178": 24,
+    "t_67e6884f43dcff": 24,
+    "t_6c6e63e888db6d": 24,
+    "t_6e30976ab02ee1": 24,
+    "t_7cf2dbbf9951b9": 24,
+    "t_8dc830bd298c53": 24,
+    "t_9200d52ed5a313": 24,
+    "t_942d7d1d873094": 24,
+    "t_9b7edd5e506008": 24,
+    "t_b459d56d333d9d": 24,
+    "t_c58f230ca6a5f7": 24,
+    "t_c79d8a76d5abd0": 24,
+    "t_cbd0e756239a6d": 24,
+    "t_cf10aff17d2274": 24,
+    "t_d62936266e4374": 24,
+    "t_f838687d5e5c36": 24
+  }
+}

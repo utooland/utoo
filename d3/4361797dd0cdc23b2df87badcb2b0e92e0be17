@@ -1,0 +1,21 @@
+next.js
+  h_05d0a07afcde4c 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d34361797dd0cdc23b2df87badcb2b0e92e0be17",
+  "prompts": {},
+  "humans": {
+    "h_05d0a07afcde4c": {
+      "author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_25a0e665d9d260": 4,
+    "t_282ed8ea4c9428": 4,
+    "t_41fb318fcff2e2": 4,
+    "t_46a78de3111cbc": 4,
+    "t_9e47dccefaee45": 4
+  }
+}

@@ -1,0 +1,30 @@
+crates/pack-core/src/client/context.rs
+  h_d7a261a277bab8 175,270-271
+crates/pack-tests/tests/snapshot/hmr/hot_disabled/config.json
+  h_d7a261a277bab8 1-24
+crates/pack-tests/tests/snapshot/hmr/hot_disabled/input/index.tsx
+  h_d7a261a277bab8 1-7
+crates/pack-tests/tests/snapshot/hmr/hot_disabled/output/_project___1-8w4gcllz250.js
+  h_d7a261a277bab8 1-32
+crates/pack-tests/tests/snapshot/hmr/hot_disabled/output/input_index_tsx_11lo8plvb-si2.js
+  h_d7a261a277bab8 1-6
+crates/pack-tests/tests/snapshot/hmr/hot_disabled/output/main.js
+  h_d7a261a277bab8 1-5
+crates/pack-tests/tests/snapshot/style/css_data_uri/output/input_0npg1je-ydtxb.js
+  h_d7a261a277bab8 1-2,11,18
+crates/pack-tests/tests/snapshot/style/css_data_uri/output/input_index_11lo8plvb-si2.js
+  h_d7a261a277bab8 3,5
+crates/pack-tests/tests/snapshot/style/css_data_uri/output/main.js
+  h_d7a261a277bab8 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "bbb6d7988ab92a2b8cb023a4503ad44aedb3a89c",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

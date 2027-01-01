@@ -1,0 +1,28 @@
+crates/utoo-wasm/src/deps.rs
+  h_d7a261a277bab8 46
+crates/utoo-wasm/src/pack.rs
+  h_d7a261a277bab8 308-332,339,348-349,351-353,450-456,479-488,490-492,496-502,510,669,674-678,691,698-703,745,748,752-758,761
+e2e/utoo-web/utooweb-demo.spec.ts
+  h_d7a261a277bab8 133-298
+packages/utoo-web/API.md
+  h_d7a261a277bab8 287,328,330,362,364
+packages/utoo-web/API_zh-CN.md
+  h_d7a261a277bab8 287,328,330,362,364
+packages/utoo-web/src/types.ts
+  h_d7a261a277bab8 111-115,128-132
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  h_d7a261a277bab8 19-23,37-41,46-47,198,211-234,244-247,266-282,384,470-479,481,484-493,495,513-522,524,622-625,671-672
+packages/utoo-web/tests/cjs.test.ts
+  h_d7a261a277bab8 674-736
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "51ca299863ac9ae95bf3cb19e85eb2d68189bcb4",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

@@ -1,0 +1,50 @@
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  s_6b917a29e6694c::t_722a2923eb76be 29-30,282-296,545,562-571
+crates/utoo-wasm/src/fs.rs
+  s_6b917a29e6694c::t_722a2923eb76be 22-27,119-123
+packages/utoo-web/src/webpackLoaders/loaderWorkerPool.ts
+  s_6b917a29e6694c::t_be61f41bc6f46e 4,23-33
+crates/utoo-wasm/src/project.rs
+  s_6b917a29e6694c::t_891dd6fbfd87ce 62-67
+crates/pack-core/src/shared/webpack_rules/mod.rs
+  s_6b917a29e6694c::t_891dd6fbfd87ce 182-186
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_6b917a29e6694c::t_f01a1c53138257 494-503,508,510-512,514-531,533-538,540,546-547,553,563-565,621
+  s_6b917a29e6694c::t_2022b07c133da8 506-507,532,541-545,548-552,556-561
+  s_6b917a29e6694c::t_2c3e1a176a09bf 588
+  s_6b917a29e6694c::t_c99ce78b68ee77 504-505,509,513,539,554-555,562,566-587,589-620
+crates/pack-core/js/src/loader-runner/lib/WebLoaderRunner.js
+  s_6b917a29e6694c::t_891dd6fbfd87ce 1-19
+crates/utoo-wasm/src/pack.rs
+  s_6b917a29e6694c::t_891dd6fbfd87ce 81-90,714,1370
+  s_6b917a29e6694c::t_722a2923eb76be 154-157
+packages/utoo-web/src/webpackLoaders/worker.ts
+  s_6b917a29e6694c::t_be61f41bc6f46e 62
+  s_6b917a29e6694c::t_722a2923eb76be 59-61,63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "62105c164521e4aa45f9e85525704fc938b06fe6",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2022b07c133da8": 3,
+    "t_2c3e1a176a09bf": 3,
+    "t_46a888aca63781": 3,
+    "t_722a2923eb76be": 3,
+    "t_891dd6fbfd87ce": 3,
+    "t_be61f41bc6f46e": 3,
+    "t_c99ce78b68ee77": 3,
+    "t_f01a1c53138257": 3
+  }
+}

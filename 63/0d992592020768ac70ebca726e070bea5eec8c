@@ -1,0 +1,74 @@
+crates/pack-core/src/server_reference/server_reference_transition.rs
+  s_6b917a29e6694c::t_5d7b13f1be854b 5-12,51-63,75,78-79,83,85,87-97,107-110
+packages/pack/src/__test__/nativeAnalyzerChild.ts
+  s_6b917a29e6694c::t_c67a8af53e2410 3,1059,1453-1454,1462-1468,1474-1479
+  s_6b917a29e6694c::t_bb3b97218f3348 1073
+  s_6b917a29e6694c::t_c71c40e6d85969 19,1026,1050-1052,1054,1061-1067,1069-1072,1074,1136,1138-1143,1148-1149,1295,1365-1397,1428-1432,1435-1452,1480,1488,1526
+  s_6b917a29e6694c::t_6e5620c2505911 1455-1461,1469-1473
+crates/pack-core/src/config.rs
+  s_6b917a29e6694c::t_96ed64da0623f4 198-207
+crates/pack-api/src/analyze/capture.rs
+  s_6b917a29e6694c::t_d2cd452c25cc31 13,16-17,120,128-129,132,164,167,175,183,296
+crates/pack-core/src/server_reference/proxy.rs
+  s_6b917a29e6694c::t_ecb378fdecdf88 300-302
+crates/pack-api/src/analyze.rs
+  s_6b917a29e6694c::t_92dff4b70a22b9 139,143-157,159-170,796-797,803-815
+crates/pack-api/src/entrypoint.rs
+  s_6b917a29e6694c::t_5c3f721e07d86f 90
+crates/pack-core/src/server_reference/server_reference_module.rs
+  s_6b917a29e6694c::t_0ba1b22b945f10 4,6-9,14-15,23-24,65-71,81-102
+packages/pack/src/__test__/nativeAnalyzer.test.ts
+  s_6b917a29e6694c::t_6e613983e23a22 22
+packages/pack/src/__test__/devBuildPublicationChild.ts
+  s_6b917a29e6694c::t_42585f15d511fd 142,149,229-232,245-248
+  s_6b917a29e6694c::t_28e23f6f384db5 152-228,233-241,249
+  s_6b917a29e6694c::t_e8b8aef60703c0 13,19,24-28,130-141,143-148,150-151,242-244,250-256
+crates/pack-api/src/project.rs
+  s_6b917a29e6694c::t_d0f8750a3729d2 1631,2077-2078,2083-2093,2109
+  s_6b917a29e6694c::t_20210d368d15e9 2047-2051,2059-2070
+  s_6b917a29e6694c::t_1ceda79a3f049c 1628-1629
+  s_6b917a29e6694c::t_2a89d356fb7483 61,1384,1398-1404,1407-1408,1446-1450,1453-1457,1617,2136-2138,2140-2141,2143
+  s_6b917a29e6694c::t_fbf9d7d9d577a6 2095-2098,2101
+  s_6b917a29e6694c::t_f0eb2ac5f4e26a 1451-1452,2122,2124,2126
+  s_6b917a29e6694c::t_35bcc4858d8ccc 1363-1380,1396-1397,1405-1406,2058,2071-2074
+crates/pack-api/src/app.rs
+  s_6b917a29e6694c::t_9c1da8539aec4e 3,129,342-349,547,567,605,629-632,636-637,640-650,652,654,656,658-662,664-669,671-682,684-710,712-726,729,732-742,749-751,754-760,762-771,773-779,786,788-796,798-822,826-834,836-838,840-851,853-870,872-903,905-910,922-927,929-932,935-938,958,964,969-970,973,975-979,1010
+  s_6b917a29e6694c::t_87a929c6ec62d8 31,904,911,921
+  s_6b917a29e6694c::t_e68675ce529049 310-312,780-785,787
+  s_6b917a29e6694c::t_fbf9d7d9d577a6 313-314
+  s_6b917a29e6694c::t_1e9e30973159aa 483-499,543,622-624
+  s_6b917a29e6694c::t_ae84ccee449b6c 912-920
+packages/pack/src/__test__/devBuildPublication.test.ts
+  s_6b917a29e6694c::t_e5981d45ee3a2f 8-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "630d992592020768ac70ebca726e070bea5eec8c",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_1e9e30973159aa": 6,
+    "t_2a89d356fb7483": 6,
+    "t_4b68483d1e50e8": 6,
+    "t_5d7b13f1be854b": 6,
+    "t_6835bd4770b868": 6,
+    "t_6e613983e23a22": 6,
+    "t_7ea2aee6bafdc0": 6,
+    "t_8b3dc0b8bb7f0f": 6,
+    "t_bb3b97218f3348": 6,
+    "t_c2c12eea847ce7": 6,
+    "t_c71c40e6d85969": 6,
+    "t_ecb378fdecdf88": 6,
+    "t_f4b4fa69b89a9f": 6
+  }
+}

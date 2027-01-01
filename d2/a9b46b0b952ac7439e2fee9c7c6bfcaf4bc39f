@@ -1,0 +1,53 @@
+packages/pack-shared/src/config.ts
+  s_a3d400eeec9883::t_5f44429694e4bf 78-90,140-147
+packages/pack-shared/src/__test__/ruleCondition.test.ts
+  s_a3d400eeec9883::t_a9f7e4391bfc7a 102
+  s_a3d400eeec9883::t_c1c8a5d739f722 1-101,103-188
+  s_a3d400eeec9883::t_b9acd5f24e56ce 189
+packages/pack-shared/src/ruleCondition.ts
+  s_a3d400eeec9883::t_0d936b33ff6f55 1-225
+packages/pack/src/core/project.ts
+  s_a3d400eeec9883::t_1ea307b74ad65f 1,253-268
+packages/utoo-web/src/project/InternalProject.ts
+  s_a3d400eeec9883::t_0df41ca1658285 28
+  s_a3d400eeec9883::t_21c13aeb655c27 101,141
+packages/utoo-web/tests/InternalProject.test.ts
+  s_a3d400eeec9883::t_8d93863abb9b7f 196-213,215-226,228,230,232-247,249-251,253-266,269,272-273,275,278-292
+  s_a3d400eeec9883::t_59de7a9b61b0b8 195,214,227,229,231,248,252,267-268,270-271,274,276-277,293-294
+  s_a3d400eeec9883::t_c557975473e5f1 1,5
+packages/pack-shared/src/index.ts
+  s_a3d400eeec9883::t_8a003363198bff 16
+packages/utoo-web/src/project/serializeConfig.ts
+  s_a3d400eeec9883::t_5ec78f8577b00b 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "d2a9b46b0b952ac7439e2fee9c7c6bfcaf4bc39f",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0d936b33ff6f55": 225,
+    "t_0df41ca1658285": 225,
+    "t_1ab01a833bfdb6": 225,
+    "t_1ea307b74ad65f": 225,
+    "t_21c13aeb655c27": 225,
+    "t_59de7a9b61b0b8": 225,
+    "t_5ec78f8577b00b": 225,
+    "t_5f44429694e4bf": 225,
+    "t_8a003363198bff": 225,
+    "t_8d93863abb9b7f": 225,
+    "t_a9f7e4391bfc7a": 225,
+    "t_c1c8a5d739f722": 225,
+    "t_c557975473e5f1": 225
+  }
+}

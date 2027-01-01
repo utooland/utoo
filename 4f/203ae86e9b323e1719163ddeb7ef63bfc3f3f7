@@ -1,0 +1,37 @@
+crates/utoo-wasm/src/project.rs
+  s_8624ce1dbfc614::t_6f505956fcaf07 32
+  s_8624ce1dbfc614::t_96e9d55a870b96 119-120,122
+crates/utoo-wasm/src/persistent_cache_dev.rs
+  s_8624ce1dbfc614::t_76c7e5ffb43f9a 48
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_8624ce1dbfc614::t_6b461092923f7e 61-72,191-196,287,293-297,357-391,393-394,396,399-400,404-451,453-464,467,471-474,476-655,658,661-704,707-744,747-749,754-763
+crates/utoo-wasm/src/pack.rs
+  s_8624ce1dbfc614::t_1559d6b67ed776 2495-2502,2505-2509,2524,2537-2540,2574-2575,2604-2605
+  s_8624ce1dbfc614::t_72035a655591ff 17,86-95,111-122,127,131,2321-2333,2335-2376,2378-2380,2382-2394,2396-2494,2504,2510-2520,2522-2523,2525-2527,2529-2530,2532-2536,2541-2543,2545,2547-2548,2550-2573,2576-2603,2606,2608-2641,2643,2645-2650
+next.js
+  s_8624ce1dbfc614::t_429bb57177fc84 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4f203ae86e9b323e1719163ddeb7ef63bfc3f3f7",
+  "prompts": {},
+  "sessions": {
+    "s_8624ce1dbfc614": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "32661921-352e-441c-9bc0-223ffd198835",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1559d6b67ed776": 62,
+    "t_6b461092923f7e": 62,
+    "t_6f505956fcaf07": 62,
+    "t_72035a655591ff": 62,
+    "t_76c7e5ffb43f9a": 62,
+    "t_96e9d55a870b96": 62
+  }
+}

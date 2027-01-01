@@ -1,0 +1,35 @@
+packages/utoo-web/src/serviceWorker/index.ts
+  s_b814251326b0c1::t_298d7a80981330 111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4beff7a787f79003b8c4624b4d6790bc13fa6b3d",
+  "prompts": {},
+  "sessions": {
+    "s_b814251326b0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c644-7085-7471-834b-c8be63e43958",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  },
+  "trace_turns": {
+    "t_0e5d9e7aef22b3": 1,
+    "t_1a6968ed1e7861": 1,
+    "t_1c48441943e3bc": 1,
+    "t_298d7a80981330": 1,
+    "t_36c958e204d7f6": 1,
+    "t_54401aa073f07a": 1,
+    "t_55b654e4443e8a": 1,
+    "t_6671353442b1e2": 1,
+    "t_834212995566b8": 1,
+    "t_910e8b39f8f0cb": 1,
+    "t_91b8f6a3287ff8": 1,
+    "t_9efca45e0a0afe": 1,
+    "t_c7ed4aea3c9fb6": 1,
+    "t_e4f0c3c8184295": 1
+  }
+}

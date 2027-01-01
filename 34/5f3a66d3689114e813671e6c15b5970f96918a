@@ -1,0 +1,22 @@
+crates/pack-api/src/app.rs
+  s_6b917a29e6694c::t_ae84ccee449b6c 911-919
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "345f3a66d3689114e813671e6c15b5970f96918a",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ae84ccee449b6c": 6
+  }
+}

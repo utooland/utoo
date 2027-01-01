@@ -1,0 +1,47 @@
+packages/utoo-web/src/workers/worker.ts
+  s_6b917a29e6694c::t_987da70678ff03 7
+packages/utoo-web/src/project/Project.ts
+  s_6b917a29e6694c::t_987da70678ff03 36
+e2e/utoo-web/hmr-pipeline.spec.ts
+  s_6b917a29e6694c::t_2e7573f947ae99 170-174,190,235-293,295-305,312-317
+  s_6b917a29e6694c::t_ef4ecce85dc5b9 294,306-311
+  s_6b917a29e6694c::t_cdd3fddfa90f77 318
+packages/utoo-web/src/message.ts
+  s_6b917a29e6694c::t_987da70678ff03 15-16
+packages/utoo-web/src/serviceWorker/install.ts
+  s_6b917a29e6694c::t_987da70678ff03 13-16,21,37-43,84,86-87,111-119,121-123,156,175
+packages/utoo-web/src/serviceWorker/index.ts
+  s_6b917a29e6694c::t_da3bbc1c37b658 1-2,282-285,287
+  s_6b917a29e6694c::t_ef4ecce85dc5b9 85-88,95-97,101-102,105-109,111,145,153-155,157-164,200-202,209-210,214-227,264
+  s_6b917a29e6694c::t_ed902c93a488c1 116-119,124-127,188,190-191
+  s_6b917a29e6694c::t_f6c4f1e0174a69 74-77,81,83-84,90-94,98,100,103-104,110,112-115,120-123,128-140,142,144,146-152,165-171,173-187,193-198,211-213,228,232-236,239-245,247-258,262-263,265-267
+  s_6b917a29e6694c::t_f772a2fdf291c4 78-80
+  s_6b917a29e6694c::t_a47142d81e20ba 204-207,229-231,259-261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "6ac077f140016040d75e5756f110ed2f0af1ac0d",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2e7573f947ae99": 3,
+    "t_987da70678ff03": 3,
+    "t_9a493a7241a503": 4,
+    "t_a47142d81e20ba": 4,
+    "t_da3bbc1c37b658": 3,
+    "t_ed902c93a488c1": 4,
+    "t_ef4ecce85dc5b9": 4,
+    "t_f6c4f1e0174a69": 3,
+    "t_f772a2fdf291c4": 4
+  }
+}

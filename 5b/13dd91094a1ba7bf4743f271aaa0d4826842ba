@@ -1,0 +1,27 @@
+crates/utoo-wasm/src/virtual_root.rs
+  s_ede280a0185526::t_071f98d7de4777 202-212,225,228,533-535,560-562
+  s_ede280a0185526::t_194a911e0b1ef6 165-178,187-191
+crates/utoo-wasm/src/pack.rs
+  s_ede280a0185526::t_bdd7b0a1f5271f 600-604,658-663,665,1923
+  s_ede280a0185526::t_c5781cf10b62cc 1514-1515,1831,1919-1922
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5b13dd91094a1ba7bf4743f271aaa0d4826842ba",
+  "prompts": {},
+  "sessions": {
+    "s_ede280a0185526": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "f619d3cf-1c61-4d9f-9769-6fffc521db82",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_071f98d7de4777": 4,
+    "t_bdd7b0a1f5271f": 4
+  }
+}

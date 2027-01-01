@@ -1,0 +1,32 @@
+.github/workflows/pack-codspeed.yml
+  h_d5afc821a2c98d 1-195
+bench/pack/.gitignore
+  h_d5afc821a2c98d 1
+bench/pack/README.md
+  h_d5afc821a2c98d 1-123
+bench/pack/bundle.mjs
+  h_d5afc821a2c98d 1-91
+bench/pack/cases.mjs
+  h_d5afc821a2c98d 1-60
+bench/pack/cases.test.mjs
+  h_d5afc821a2c98d 1-202
+bench/pack/codspeed.yml
+  h_d5afc821a2c98d 1-19
+bench/pack/prepare.mjs
+  h_d5afc821a2c98d 1-73
+bench/pack/runtime-lock.json
+  h_d5afc821a2c98d 1-8044
+bench/pack/verify.mjs
+  h_d5afc821a2c98d 1-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cd83e93483ebb212227385ce8a7eb4b4fb759e38",
+  "prompts": {},
+  "humans": {
+    "h_d5afc821a2c98d": {
+      "author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

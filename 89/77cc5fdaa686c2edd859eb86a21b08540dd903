@@ -1,0 +1,79 @@
+e2e/utoo-web/pm-tar-fixture.ts
+  s_4923a504d1ff0b::t_2cfd8c625c011e 1-705
+crates/utoo-wasm/Cargo.toml
+  s_4923a504d1ff0b::t_1e6e0999638ec9 20
+crates/utoo-wasm/src/fs.rs
+  s_4923a504d1ff0b::t_e969ec3ae083c5 43,277-281,283-284
+  s_4923a504d1ff0b::t_12ae44df97c6b6 3-4,16,41-42,44,76-78,151,154-155,165,167-168,202,204-205,215,217-218,228,231-232,242,244-245,255,258-259,264-265
+crates/utoo-wasm/src/pm.rs
+  s_4923a504d1ff0b::t_2815679d70fd1b 100,104,109-117,120
+  s_4923a504d1ff0b::t_a9245ef05c7932 22-30
+.github/workflows/utooweb-ci.yml
+  s_4923a504d1ff0b::t_6730a73d225e42 39,64-65
+crates/utoo-wasm/src/lib.rs
+  s_4923a504d1ff0b::t_20f0f74db14af7 125-340
+packages/utoo-web/tests/InternalProject.test.ts
+  s_4923a504d1ff0b::t_5a9574c2e47ecf 5-19
+  s_4923a504d1ff0b::t_2d9a0ba9cc4c37 208-229
+crates/utoo-wasm/src/persistent_cache.rs
+  s_4923a504d1ff0b::t_9d67639689c457 47-49
+crates/utoo-wasm/clippy.toml
+  s_4923a504d1ff0b::t_8ed92458bb1276 1-31
+crates/utoo-wasm/src/opfs_offload.rs
+  s_4923a504d1ff0b::t_a743d8a2af6819 4,13,19,21,25,28,32,38,40,44,46,50,52,56,58,62,64,68
+  s_4923a504d1ff0b::t_d9e3143f6e01b9 15
+packages/utoo-web/src/project/InternalProject.ts
+  s_4923a504d1ff0b::t_14c9044930af71 68-69
+e2e/utoo-web/pm-install-robustness.spec.ts
+  s_4923a504d1ff0b::t_2f7dc2b0904c47 1-22,24-2216
+  s_4923a504d1ff0b::t_e743d001e245b0 23
+crates/utoo-wasm/src/project.rs
+  s_4923a504d1ff0b::t_d157d2548bede5 85,90,92-93
+crates/utoo-wasm/src/pack.rs
+  s_4923a504d1ff0b::t_9896d8be252b1a 812-813,951-952,1100,1102-1103,1115,1118,1120,1375,1381,1415,1417
+Cargo.lock
+  s_4923a504d1ff0b::t_c2b00eb228033c 2423-2431,4249-4250,4255,4260-4261,4263,4270,4274-4275,4277
+packages/utoo-web/src/utoo/index.d.ts
+  s_4923a504d1ff0b::t_0e2b36ea8b6bc6 146,148,236-264,267,276-297,299,303,307,309-310,312,317-332,335-345,347-351
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8977cc5fdaa686c2edd859eb86a21b08540dd903",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_12ae44df97c6b6": 29,
+    "t_14c9044930af71": 39,
+    "t_1cf9d6564f07c6": 29,
+    "t_1e6e0999638ec9": 42,
+    "t_20f0f74db14af7": 29,
+    "t_2815679d70fd1b": 39,
+    "t_2cfd8c625c011e": 39,
+    "t_2d9a0ba9cc4c37": 39,
+    "t_2da65689a14be9": 29,
+    "t_2f7dc2b0904c47": 39,
+    "t_5a9574c2e47ecf": 39,
+    "t_6730a73d225e42": 29,
+    "t_8ed92458bb1276": 29,
+    "t_9896d8be252b1a": 29,
+    "t_9d67639689c457": 29,
+    "t_a743d8a2af6819": 29,
+    "t_a9245ef05c7932": 29,
+    "t_c1e4545ddee592": 28,
+    "t_d157d2548bede5": 39,
+    "t_d33ab693df2ea4": 28,
+    "t_d9e3143f6e01b9": 28,
+    "t_e743d001e245b0": 39,
+    "t_e969ec3ae083c5": 28
+  }
+}

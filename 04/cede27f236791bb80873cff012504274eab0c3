@@ -1,0 +1,35 @@
+packages/pack-shared/src/__test__/issue.test.ts
+  s_a2976e14bc5807::t_fdc44a9512a8b7 1-217
+packages/pack-shared/src/issue.ts
+  s_a2976e14bc5807::t_255e5cd860538c 2-14,20-23,25,102,111-210,213
+  s_a2976e14bc5807::t_ecd527fec114e7 211-212,214-216
+packages/utoo-web/src/types.ts
+  s_a2976e14bc5807::t_fb4da42f9a15ba 5-15
+packages/pack-shared/src/index.ts
+  s_a2976e14bc5807::t_47b3c6059af3c6 3-14,16-19
+packages/pack-shared/src/hmr.ts
+  s_a2976e14bc5807::t_3b1ca9574640cb 7-8,23-26,28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "04cede27f236791bb80873cff012504274eab0c3",
+  "prompts": {},
+  "sessions": {
+    "s_a2976e14bc5807": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "95d02bfe-310e-4ee2-ac41-f91ae1069f57",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_255e5cd860538c": 18,
+    "t_3b1ca9574640cb": 18,
+    "t_47b3c6059af3c6": 18,
+    "t_fb4da42f9a15ba": 18,
+    "t_fdc44a9512a8b7": 18
+  }
+}

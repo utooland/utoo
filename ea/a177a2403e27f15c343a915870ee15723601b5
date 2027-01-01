@@ -1,0 +1,27 @@
+.github/workflows/utooweb-release.yml
+  s_5e2817b268c6b9::t_e3d4970ddc1d07 56-57,60
+  s_5e2817b268c6b9::t_1b5680e4adce35 14-15,80-82,84-88
+  s_5e2817b268c6b9::t_9df0e59e3d2dc2 53,83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "eaa177a2403e27f15c343a915870ee15723601b5",
+  "prompts": {},
+  "sessions": {
+    "s_5e2817b268c6b9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ab21-b32f-74f2-89fe-f7c09d85c963",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1b5680e4adce35": 2,
+    "t_9df0e59e3d2dc2": 4,
+    "t_ac57b55badf31b": 4,
+    "t_e3d4970ddc1d07": 2
+  }
+}

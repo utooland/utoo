@@ -1,0 +1,45 @@
+.agents/skills/utoo-canary-sync/scripts/check_pr.py
+  s_275d608cbe61b3::t_880399779cc0dc 23,27
+  s_275d608cbe61b3::t_16138d5b1f0643 1-22,24-26,28-50
+.agents/skills/utoo-canary-sync/SKILL.md
+  s_275d608cbe61b3::t_2752d566eaa5b4 3,8,12,23-25,38,41-44,46-51,63,65
+  s_275d608cbe61b3::t_880399779cc0dc 45
+.agents/skills/utoo-canary-sync/scripts/check_candidate.py
+  s_275d608cbe61b3::t_16138d5b1f0643 33-34,48-54
+  s_275d608cbe61b3::t_dba0c3f0adabcf 35-36,38-39
+.agents/skills/utoo-canary-sync/references/prompts.md
+  s_275d608cbe61b3::t_795ce7acb59b5b 7,11,19,31,35
+.agents/skills/utoo-canary-sync/references/verification.md
+  s_275d608cbe61b3::t_09f4cb2a4bd5ad 3-16,18-20,76,86
+  s_275d608cbe61b3::t_795ce7acb59b5b 17
+  s_275d608cbe61b3::t_bc00f652e339a5 54,58,65,67
+.agents/skills/utoo-canary-sync/scripts/test_check_pr.py
+  s_275d608cbe61b3::t_880399779cc0dc 4,52,57-64
+  s_275d608cbe61b3::t_b5c77942e8e566 1-3,5-51,53-56,65-87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5e46354f82268614ede8e530beb67397313bfe4e",
+  "prompts": {},
+  "sessions": {
+    "s_275d608cbe61b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29743-817a-7320-9a33-540d6c062b82",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09f4cb2a4bd5ad": 20,
+    "t_16138d5b1f0643": 20,
+    "t_2752d566eaa5b4": 20,
+    "t_795ce7acb59b5b": 20,
+    "t_880399779cc0dc": 20,
+    "t_b5c77942e8e566": 20,
+    "t_bc00f652e339a5": 20,
+    "t_dba0c3f0adabcf": 20
+  }
+}

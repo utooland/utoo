@@ -1,0 +1,31 @@
+.github/workflows/utooweb-release.yml
+  s_a2976e14bc5807::t_b9d162ce4a3b92 76-79
+.github/scripts/resolve-pack-shared-version.mjs
+  s_a2976e14bc5807::t_e2364cfdf986e0 1-128
+packages/utoo-web/package.json
+  s_a2976e14bc5807::t_5fbb5186e815c0 35
+.github/scripts/test-resolve-pack-shared-version.mjs
+  s_a2976e14bc5807::t_c8a76271a33437 1-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "fea790189096f1d11afa933719bd1aad568bbafd",
+  "prompts": {},
+  "sessions": {
+    "s_a2976e14bc5807": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "95d02bfe-310e-4ee2-ac41-f91ae1069f57",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5fbb5186e815c0": 23,
+    "t_b9d162ce4a3b92": 23,
+    "t_c8a76271a33437": 23,
+    "t_e2364cfdf986e0": 23
+  }
+}

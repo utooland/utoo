@@ -1,0 +1,36 @@
+crates/pack-tests/tests/dev_persistent_cache_reload.rs
+  s_a3d400eeec9883::t_9cae15ff39ea6e 157-160
+  s_a3d400eeec9883::t_d9f9e0dc47b43e 1-127,129-156,161-171,173-263
+  s_a3d400eeec9883::t_a6c1d34134f906 128
+  s_a3d400eeec9883::t_6b756e4e2920f6 172
+crates/pack-api/src/versioned_content_map.rs
+  s_a3d400eeec9883::t_c51ed245d788fc 1-2,6-7,10-12,100-181,184-185,189-190,204-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a420e599658e3c7c631746aed514c858bc9f951b",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09f5a0c9a76a17": 260,
+    "t_0fd5599a730ea2": 260,
+    "t_21d0f203c01f3a": 260,
+    "t_6dd067b7c97ad6": 260,
+    "t_7726e5718709ec": 260,
+    "t_9cae15ff39ea6e": 260,
+    "t_a6c1d34134f906": 260,
+    "t_c51ed245d788fc": 260,
+    "t_ca307b9dc6c5f4": 260,
+    "t_d9f9e0dc47b43e": 260
+  }
+}

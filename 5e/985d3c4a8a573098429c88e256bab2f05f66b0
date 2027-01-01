@@ -1,0 +1,43 @@
+packages/pack/src/__test__/nativeAnalyzerChild.ts
+  s_6b917a29e6694c::t_c67a8af53e2410 3,1057,1444-1445,1453-1459,1465-1470
+  s_6b917a29e6694c::t_6e5620c2505911 1446-1452,1460-1464
+packages/pack/src/__test__/devBuildPublicationChild.ts
+  s_6b917a29e6694c::t_28e23f6f384db5 152-153,225-228,233-241,249
+  s_6b917a29e6694c::t_42585f15d511fd 229-232,245-248
+crates/pack-api/src/project.rs
+  s_6b917a29e6694c::t_35bcc4858d8ccc 1366-1383,1399-1400,1408-1409,2054-2059
+  s_6b917a29e6694c::t_f0eb2ac5f4e26a 1454-1455,2107,2109,2111
+  s_6b917a29e6694c::t_fbf9d7d9d577a6 2080-2083,2086
+  s_6b917a29e6694c::t_d0f8750a3729d2 1631-1632,2062-2063,2068-2078,2094
+crates/pack-api/src/app.rs
+  s_6b917a29e6694c::t_e68675ce529049 309-311,778-783,785,916
+  s_6b917a29e6694c::t_fbf9d7d9d577a6 312-313
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "5e985d3c4a8a573098429c88e256bab2f05f66b0",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_214102356e36c8": 5,
+    "t_28e23f6f384db5": 5,
+    "t_35bcc4858d8ccc": 5,
+    "t_42585f15d511fd": 5,
+    "t_6e5620c2505911": 5,
+    "t_c67a8af53e2410": 5,
+    "t_d0f8750a3729d2": 5,
+    "t_e68675ce529049": 5,
+    "t_f0eb2ac5f4e26a": 5,
+    "t_fbf9d7d9d577a6": 5
+  }
+}

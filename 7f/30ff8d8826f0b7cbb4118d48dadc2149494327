@@ -1,0 +1,14 @@
+bench/pack/runtime-lock.json
+  h_68573d66d8a64f 470-472,475-477,7930
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7f30ff8d8826f0b7cbb4118d48dadc2149494327",
+  "prompts": {},
+  "humans": {
+    "h_68573d66d8a64f": {
+      "author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}

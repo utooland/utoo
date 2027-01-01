@@ -1,0 +1,35 @@
+crates/utoo-wasm/src/pack.rs
+  s_6b917a29e6694c::t_495ef001950d87 41,81-83,86-93,112-122,125,128,132,140-149,151-155,157-158,164-169
+  s_6b917a29e6694c::t_df68041e70eb0c 84-85,94-108,126-127,129-131,133-139,150,159-163,700
+  s_6b917a29e6694c::t_8304d21f454180 109-111,123-124
+  s_6b917a29e6694c::t_7aa178037e8a0b 156
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_6b917a29e6694c::t_7aa178037e8a0b 392-396,398-401,437-439,452-453,461-467
+  s_6b917a29e6694c::t_8ed88cc2786d4e 377-391,397,402-436,440-451,454-460,468-472
+crates/utoo-wasm/src/pm.rs
+  s_6b917a29e6694c::t_495ef001950d87 133-134,138-139
+  s_6b917a29e6694c::t_8304d21f454180 135-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "961b3e1b04e3ecd14cb5261323e4c7582bf29da4",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_495ef001950d87": 3,
+    "t_7aa178037e8a0b": 3,
+    "t_8304d21f454180": 3,
+    "t_df68041e70eb0c": 3,
+    "t_e5bac63286f6d3": 4
+  }
+}

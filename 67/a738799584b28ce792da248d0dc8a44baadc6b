@@ -1,0 +1,46 @@
+packages/utoo-web/src/types.ts
+  s_4923a504d1ff0b::t_d9aee7aa527c47 3-4
+e2e/utoo-web/pm-install-robustness.spec.ts
+  s_4923a504d1ff0b::t_6931907920c323 557-558,1131-1164,1780,1799-1813,1817-1821,1823-1828,1861-1892,1918,1933-1938,1942-1943,2069-2074,2090-2092,2098-2115,2118
+packages/utoo-web/tsconfig.json
+  s_4923a504d1ff0b::t_d07da0a81ea014 24
+packages/utoo-web/vitest.config.ts
+  s_4923a504d1ff0b::t_c46b14546abedd 1-6,8-11,13-19,21-26
+  s_4923a504d1ff0b::t_867026c5e035e4 7,12,20
+crates/utoo-wasm/Cargo.toml
+  s_4923a504d1ff0b::t_189af08b48a262 20
+packages/utoo-web/tests/utooWasmStub.ts
+  s_4923a504d1ff0b::t_e81cf6f9a1a7e3 1
+e2e/utoo-web/pm-tar-fixture.ts
+  s_4923a504d1ff0b::t_70140b7a897d67 27,30,316-327,629-632,641-642
+  s_4923a504d1ff0b::t_8d375f7e4d300a 643-644
+Cargo.lock
+  s_4923a504d1ff0b::t_66781542adb7ce 4250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "67a738799584b28ce792da248d0dc8a44baadc6b",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0380ee63c15620": 59,
+    "t_189af08b48a262": 59,
+    "t_6931907920c323": 59,
+    "t_70140b7a897d67": 59,
+    "t_867026c5e035e4": 59,
+    "t_c46b14546abedd": 59,
+    "t_d07da0a81ea014": 59,
+    "t_d9aee7aa527c47": 59,
+    "t_e81cf6f9a1a7e3": 59
+  }
+}

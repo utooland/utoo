@@ -1,0 +1,40 @@
+.github/workflows/pack-codspeed-verify-3544.yml
+  s_3f3f20291d196a::t_1688f14e2a8a2b 1-160
+bench/pack/.gitignore
+  s_3f3f20291d196a::t_84fd012e98c2ca 1
+bench/pack/README.md
+  s_3f3f20291d196a::t_7c9a3b2224f193 1-123
+bench/pack/bundle.mjs
+  s_3f3f20291d196a::t_885b45f51a298e 1-91
+bench/pack/cases.mjs
+  s_3f3f20291d196a::t_8d86683e61bbb1 1-60
+bench/pack/cases.test.mjs
+  s_3f3f20291d196a::t_e9f7b76a4fd9a1 1-203
+bench/pack/codspeed.yml
+  s_3f3f20291d196a::t_55aaa0d50de4f8 1-20
+bench/pack/prepare.mjs
+  s_3f3f20291d196a::t_02fa1ec49555d6 1-73
+bench/pack/runtime-lock.json
+  s_3f3f20291d196a::t_9c393b2e78ff2c 1-8044
+bench/pack/verify.mjs
+  s_3f3f20291d196a::t_b9f3ab6df58e4e 1-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9d7428d82ac2df9083f4270f1f08bf4da4182286",
+  "prompts": {},
+  "sessions": {
+    "s_3f3f20291d196a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20794-2a4f-7722-a002-113ae03a9cf5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1688f14e2a8a2b": 13
+  }
+}

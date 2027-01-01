@@ -1,0 +1,68 @@
+packages/pack-shared/src/config.ts
+  s_2005a13339e727::t_762ab5a204096f 270-274
+  s_2005a13339e727::t_1c7a622803234d 408-409
+  s_a245c247774549::t_3ae289d0a3b1c0 269
+packages/pack-shared/src/__test__/webpackCompat.test.ts
+  s_2005a13339e727::t_6b855a4902b3dd 15-16
+crates/pack-core/src/client/context.rs
+  s_2005a13339e727::t_7cffbbdeb0554c 30,32,56,827-829,833,857
+  s_a245c247774549::t_376a8ac20fa0bc 31
+packages/pack/src/__test__/serveLazyHmr.test.ts
+  s_2005a13339e727::t_1c7a622803234d 13-14,23,63-66,71
+  s_2005a13339e727::t_6b855a4902b3dd 1,32,50-62,67-70,72-74
+packages/pack-shared/src/webpackCompat.ts
+  s_2005a13339e727::t_762ab5a204096f 812-816
+packages/pack/src/commands/dev.ts
+  s_2005a13339e727::t_762ab5a204096f 105,111-115,662
+crates/pack-schema/src/lib.rs
+  s_2005a13339e727::t_7cffbbdeb0554c 278-281,1499
+crates/pack-core/src/config.rs
+  s_2005a13339e727::t_7cffbbdeb0554c 84-85
+packages/pack/README.md
+  s_2005a13339e727::t_ebf6a5383f5c7e 426-428,432,436-449
+packages/pack/src/__test__/serveLazyHmrChild.ts
+  s_2005a13339e727::t_6b855a4902b3dd 6,153-156,195-198,203-205,259,271-272,274,320-321
+  s_2005a13339e727::t_1c7a622803234d 158,161,199-202,211-214
+packages/pack/docs/features-list.json
+  s_2005a13339e727::t_ebf6a5383f5c7e 324-325,580-584
+  s_a245c247774549::t_60280fbadbfe64 585
+packages/pack/config_schema.json
+  s_a245c247774549::t_40899910cfca8d 774-780
+packages/pack/docs/features-list.md
+  s_a245c247774549::t_4495c2dbdea3e2 57,91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7c23c056bd5bb4de2b7849aa09d631ceff84f021",
+  "prompts": {},
+  "sessions": {
+    "s_2005a13339e727": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c65f-ccd4-73a2-a2a7-0406d88e6906",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    },
+    "s_a245c247774549": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c70d-32fe-75c3-95b0-09356c99d653",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07cc091102d268": 7,
+    "t_1c7a622803234d": 10,
+    "t_3578c3539b637f": 7,
+    "t_6b855a4902b3dd": 10,
+    "t_762ab5a204096f": 10,
+    "t_7cffbbdeb0554c": 10,
+    "t_a0e560d6395ab5": 5,
+    "t_b387e595158682": 10,
+    "t_ebf6a5383f5c7e": 10
+  }
+}

@@ -1,0 +1,91 @@
+packages/utoo-web/src/project/InternalProject.ts
+  s_4923a504d1ff0b::t_b12fcc9ecf07f7 163
+.github/workflows/utooweb-ci.yml
+  s_4923a504d1ff0b::t_6d9265565f46bc 39,60-61,66-67
+Cargo.lock
+  s_4923a504d1ff0b::t_4777f2d2d92ff7 2423-2431,4249-4250,4255,4260-4261,4263,4270,4274-4275,4277
+crates/utoo-wasm/Cargo.toml
+  s_4923a504d1ff0b::t_3a6d8eb09856cd 20
+crates/utoo-wasm/clippy.toml
+  s_4923a504d1ff0b::t_fcdc5f357e7432 1-32
+crates/utoo-wasm/src/fs.rs
+  s_4923a504d1ff0b::t_31c3913725fd94 3-4,16,41-44,76-78,119,131,143,146-147,157,159-160,170,190,192-193,203,205-206,216,219-220,230,232-233,243,246-247,252-253,265,267-268
+crates/utoo-wasm/src/lib.rs
+  s_4923a504d1ff0b::t_9fdfefb8759963 126-466
+crates/utoo-wasm/src/opfs_offload.rs
+  s_4923a504d1ff0b::t_aeeba94d8860ef 17,125,168,370,372,376,378,382,385,389,395,397,401,403,407,409,413,415,419,421,425
+crates/utoo-wasm/src/pack.rs
+  s_4923a504d1ff0b::t_198a4834cd2c93 712,927-928,1066-1067,1215,1217-1218,1230,1233,1235,1499,1502-1503,1510,1515,1517,1529,1539,1549-1564,1566,1568-1571,1629,1860,2048,2204,2293
+crates/utoo-wasm/src/persistent_cache.rs
+  s_4923a504d1ff0b::t_b7b03bdaf52753 47-49
+crates/utoo-wasm/src/pm.rs
+  s_4923a504d1ff0b::t_b7711d5c2c4061 22-30,100,104,109-117,120,123,125,128,130,133
+crates/utoo-wasm/src/project.rs
+  s_4923a504d1ff0b::t_15a6ca550a89d0 16,29,34-40,44-46,54,92,97,99-101
+e2e/utoo-web/dev-lifecycle.spec.ts
+  s_4923a504d1ff0b::t_17be03ab4e6b3d 15,62-67,69,145-152,185-218,333-375,1048-1101
+e2e/utoo-web/pm-install-robustness.spec.ts
+  s_4923a504d1ff0b::t_20aa75dead3d99 1-2814
+e2e/utoo-web/pm-tar-fixture.ts
+  s_4923a504d1ff0b::t_3f7746fb0b1311 1-727
+packages/pack-shared/src/__test__/ruleCondition.test.ts
+  s_4923a504d1ff0b::t_4988b3edd1c7f6 1-204
+packages/pack-shared/src/config.ts
+  s_4923a504d1ff0b::t_3b67029c1fd8b2 78-91,141-147
+packages/pack-shared/src/index.ts
+  s_4923a504d1ff0b::t_9d76118acd812f 16
+packages/pack-shared/src/ruleCondition.ts
+  s_4923a504d1ff0b::t_c60171e3262246 1-226
+packages/pack/src/core/project.ts
+  s_4923a504d1ff0b::t_2975adf1975327 1,253-268
+packages/utoo-web/API.md
+  s_4923a504d1ff0b::t_efe7d72a531602 118-125
+packages/utoo-web/API_zh-CN.md
+  s_4923a504d1ff0b::t_a68f5d6b2d4ca1 118-125
+packages/utoo-web/src/project/ForkedProject.ts
+  s_4923a504d1ff0b::t_71b7fd1add92e3 12,38,92
+packages/utoo-web/src/project/Project.ts
+  s_4923a504d1ff0b::t_b53ad97ebfabe7 22,248-249,307-325,332-346,350,358,386,427-432,438-440,458-465,514-518,800-801
+packages/utoo-web/src/project/serializeConfig.ts
+  s_4923a504d1ff0b::t_5785678239465a 1-21
+packages/utoo-web/src/serviceWorker/install.ts
+  s_4923a504d1ff0b::t_b75d93990a52b8 5-18,21,25-26,28,37-44,50-51,66-69,71-85,90-91,94-104,112-113,115-119
+packages/utoo-web/src/types.ts
+  s_4923a504d1ff0b::t_0e6c82062ab839 3-4,21,102-106,116-123
+packages/utoo-web/src/utoo/index.d.ts
+  s_4923a504d1ff0b::t_159d13aa3e54ab 144,146,148,276-313,335,342
+packages/utoo-web/src/workers/inline.ts
+  s_4923a504d1ff0b::t_903636886b4693 18-24
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_4923a504d1ff0b::t_c03a68eadcd362 21-37,192-214
+packages/utoo-web/tests/Project.test.ts
+  s_4923a504d1ff0b::t_4b23c780a13549 1,4,6-7,134,139,274-318,366-509
+packages/utoo-web/tests/inline.test.ts
+  s_4923a504d1ff0b::t_2653b7a3b5a1f5 1-43
+packages/utoo-web/tests/utooWasmStub.ts
+  s_4923a504d1ff0b::t_7a47ae4348b7e7 1
+packages/utoo-web/tsconfig.json
+  s_4923a504d1ff0b::t_97db4615a562da 24
+packages/utoo-web/vitest.config.ts
+  s_4923a504d1ff0b::t_9d7a9f360a438b 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "458c717a715169bdcf7b2d712c8e5dac8a65ba60",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1386f2de9f2d6d": 116,
+    "t_b12fcc9ecf07f7": 116
+  }
+}

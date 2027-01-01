@@ -1,0 +1,21 @@
+packages/pack-shared/src/issue.ts
+  s_b814251326b0c1::t_b50548627360ca 45-72,102
+packages/pack-shared/src/__test__/issue.test.ts
+  s_b814251326b0c1::t_b50548627360ca 38-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "c7c3860ac1ca550501d6f65ca6dea8c305e75148",
+  "prompts": {},
+  "sessions": {
+    "s_b814251326b0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c644-7085-7471-834b-c8be63e43958",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <zoomdong@U-0K627Y2C-2335.local>"
+    }
+  }
+}

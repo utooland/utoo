@@ -1,0 +1,28 @@
+packages/pack-shared/src/styledString.ts
+  s_15e1637f6b017d::t_d9c17eef593014 1,33-34
+packages/pack-shared/package.json
+  s_15e1637f6b017d::t_296a337254da92 30
+packages/pack-shared/src/issue.ts
+  s_15e1637f6b017d::t_9644408e71d4e2 1,76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e36eaaa58170dc37326800af046ba79448250251",
+  "prompts": {},
+  "sessions": {
+    "s_15e1637f6b017d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "77721ad1-ce0c-4577-95f5-662f38b818a8",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_296a337254da92": 10,
+    "t_9644408e71d4e2": 10,
+    "t_d9c17eef593014": 10
+  }
+}

@@ -1,0 +1,41 @@
+crates/pack-core/src/config.rs
+  s_15cd6b5c48b741::t_9ca39c4da621a3 305-306
+crates/pack-core/src/shared/webpack_rules/less.rs
+  s_15cd6b5c48b741::t_e0a1af94d7194f 27
+crates/pack-core/src/shared/webpack_rules/mod.rs
+  s_15cd6b5c48b741::t_3c904ceaa0e1dc 6,15-17,172-185,213-256
+crates/pack-core/src/shared/webpack_rules/sass.rs
+  s_15cd6b5c48b741::t_6ad10ff313a4fa 28
+crates/pack-core/src/transform_options.rs
+  s_15cd6b5c48b741::t_a5f98cf929277f 32-42,44,46-48,50-52,54,56-63,65-74,82-85
+packages/pack/package.json
+  s_15cd6b5c48b741::t_10fa6cd9800f27 82
+packages/pack/src/__test__/loaderOptions.test.ts
+  s_15cd6b5c48b741::t_37d5b0f37810a7 1-61
+packages/pack/src/__test__/loaderOptionsChild.ts
+  s_15cd6b5c48b741::t_451dcae34e9458 1-37
+packages/pack/src/core/project.ts
+  s_15cd6b5c48b741::t_40bcf083fc3661 1,221-224
+packages/utoo-web/package.json
+  s_15cd6b5c48b741::t_791a0f9fac8f8c 44
+packages/utoo-web/src/webpackLoaders/cjs.ts
+  s_15cd6b5c48b741::t_9393a7d4d1cd55 422-426
+packages/utoo-web/tests/cjs.test.ts
+  s_15cd6b5c48b741::t_8e12c2b34e94e3 146-160
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "7a90309bc9be890c8b7255ad9dad3d4b3aa73ea8",
+  "prompts": {},
+  "sessions": {
+    "s_15cd6b5c48b741": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2abde-1c54-7220-900e-3bef6906cbbc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "yuzheng14 <422450117@qq.com>"
+    }
+  }
+}

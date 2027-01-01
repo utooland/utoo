@@ -1,0 +1,19 @@
+packages/utoo-web/src/utoo/index.d.ts
+  s_15e1637f6b017d::t_44445b996c2738 144,273-284,312,341,348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9b0300e4d1417bc1fbee2e2c3aee37648cad5fbe",
+  "prompts": {},
+  "sessions": {
+    "s_15e1637f6b017d": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "77721ad1-ce0c-4577-95f5-662f38b818a8",
+        "model": "gemini-4-carbon-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

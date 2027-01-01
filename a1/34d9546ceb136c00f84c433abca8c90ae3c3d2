@@ -1,0 +1,26 @@
+.github/workflows/utooweb-ci.yml
+  s_6ebc68e71711bb::t_588b1cbea942ef 86-88,90
+.github/scripts/test-utooweb-bench.mjs
+  s_6ebc68e71711bb::t_588b1cbea942ef 181
+  s_6ebc68e71711bb::t_29e591557de3c0 178-180,182-185,191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "a134d9546ceb136c00f84c433abca8c90ae3c3d2",
+  "prompts": {},
+  "sessions": {
+    "s_6ebc68e71711bb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc34-95de-7091-88ff-f12dd930b2d4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_29e591557de3c0": 3,
+    "t_588b1cbea942ef": 3
+  }
+}

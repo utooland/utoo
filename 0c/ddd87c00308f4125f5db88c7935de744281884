@@ -1,0 +1,69 @@
+crates/utoo-wasm/src/pack.rs
+  s_a3d400eeec9883::t_badcf99f7109c0 34-37,39,52-57,161-164,177-178,181-187,220-229,243-256,269-301,402,468,779-800,878-879,896,899,910-914,934-953,968-982,1001-1005,1092-1101,1106-1124,1128,1130-1171,1179-1193,1195-1212,1215,1218-1230,1340,1348,1375,1386-1393,1396,1413-1415,1426-1427,1434-1435,1490-1491,1508-1512,1521-1542,1548,1551-1558,1564-1601,1605-1609,1612,1617-1629,1639-1640,1648-1657,1675-1686,1706,1733,1740,1769-1775,1777-1786
+  s_a3d400eeec9883::t_331f51aacc320f 1791-1793
+.github/workflows/utooweb-ci.yml
+  s_a3d400eeec9883::t_f06c305b9af010 64-67
+Cargo.lock
+  s_a3d400eeec9883::t_b4907c8e5c61a6 8771,9687,9710,9715
+crates/utoo-wasm/Cargo.toml
+  s_a3d400eeec9883::t_297d18bbce2a7e 18,45,50-52,60-62,65
+crates/utoo-wasm/build.rs
+  s_a3d400eeec9883::t_c7176d62a43f0e 1-98
+crates/utoo-wasm/src/lib.rs
+  s_a3d400eeec9883::t_4e1ba2d91a895a 1-9,11-13,15,17-27,29-30,32,34-80,82-85,87,89,91,93,95,97,99,101,104,106,108,110
+crates/utoo-wasm/src/persistent_cache.rs
+  s_a3d400eeec9883::t_c4fad45819551a 1-689
+crates/utoo-wasm/src/persistent_cache_codec.rs
+  s_a3d400eeec9883::t_9061b4981ea1b4 1-354
+crates/utoo-wasm/src/persistent_cache_dev.rs
+  s_a3d400eeec9883::t_0bcec13a7a8c96 1-184
+crates/utoo-wasm/src/project.rs
+  s_a3d400eeec9883::t_b7136d29e993f3 131-132,141-148
+e2e/utoo-web/persistent-cache-stress.spec.ts
+  s_a3d400eeec9883::t_43569d4b645a74 1-1713
+e2e/utoo-web/persistent-cache.spec.ts
+  s_a3d400eeec9883::t_c451f83e7ae065 1-2262
+e2e/utoo-web/playwright.config.ts
+  s_a3d400eeec9883::t_0beb7b6ca3a237 5-12,15
+examples/utooweb-demo/src/services/utooService.ts
+  s_a3d400eeec9883::t_c0bc49bf524a52 110-114
+next.js
+  s_a3d400eeec9883::t_e87b5332d18c0a 1
+packages/pack-shared/src/config.ts
+  s_a3d400eeec9883::t_5eef4726c0f38d 476-481
+packages/utoo-web/src/project/ForkedProject.ts
+  s_a3d400eeec9883::t_dcbcd6f3cefbbe 10,16,41-48
+packages/utoo-web/src/project/InternalProject.ts
+  s_a3d400eeec9883::t_e5e8b80eb6d99b 5,12,29,86-90,112,114-115,135-136
+packages/utoo-web/src/project/Project.ts
+  s_a3d400eeec9883::t_bf393b7ca982d4 1,19,33-159,247-252,260,291-295,431-478,480-490,494,626-627,638-640
+packages/utoo-web/src/project/devTaskTracker.ts
+  s_a3d400eeec9883::t_4b8f3c0aca6eeb 37,55
+packages/utoo-web/src/types.ts
+  s_a3d400eeec9883::t_50dba5614eb2b3 141-150,155-158,161-170,225-241
+packages/utoo-web/src/utoo/index.d.ts
+  s_a3d400eeec9883::t_bbb3dc43d7b583 14-17,20-21,24-28,130,150-154,235,237,244,266,279-295,327-339
+packages/utoo-web/tests/ForkedProject.test.ts
+  s_a3d400eeec9883::t_12e4206865368e 1-108
+packages/utoo-web/tests/Project.test.ts
+  s_a3d400eeec9883::t_7e059b2a96509c 12-13,30-31,66-67,69-75,77-83,124-219,241-249,608-759
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.2",
+  "base_commit_sha": "0cddd87c00308f4125f5db88c7935de744281884",
+  "prompts": {},
+  "sessions": {
+    "s_a3d400eeec9883": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "e9792901-6e77-4897-a8b6-31c1c411ab14",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_badcf99f7109c0": 54
+  }
+}

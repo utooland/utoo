@@ -1,0 +1,25 @@
+e2e/utoo-web/hmr-pipeline.spec.ts
+  s_6b917a29e6694c::t_2b78cbac657d79 384-393
+packages/utoo-web/src/serviceWorker/index.ts
+  s_6b917a29e6694c::t_6782441c3f0d04 272-274,305-308
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "9a5e12a175786b87d928aa4ac67a13bd7c6c0099",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2b78cbac657d79": 5,
+    "t_6782441c3f0d04": 5
+  }
+}

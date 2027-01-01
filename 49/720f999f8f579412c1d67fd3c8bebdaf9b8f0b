@@ -1,0 +1,22 @@
+crates/utoo-wasm/src/opfs_offload.rs
+  s_4923a504d1ff0b::t_1881c658d7f699 125,168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "49720f999f8f579412c1d67fd3c8bebdaf9b8f0b",
+  "prompts": {},
+  "sessions": {
+    "s_4923a504d1ff0b": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "1c3a8204-9f5a-4a8f-95d8-539aa7b06ae8",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1881c658d7f699": 63
+  }
+}

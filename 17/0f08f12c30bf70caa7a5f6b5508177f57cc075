@@ -1,0 +1,26 @@
+crates/utoo-wasm/src/deps.rs
+  h_d7a261a277bab8 7,10,15,25-26,36,41,43-55
+crates/utoo-wasm/src/pm.rs
+  h_d7a261a277bab8 75-79,83-84
+crates/utoo-wasm/src/project.rs
+  h_d7a261a277bab8 78,80
+packages/utoo-web/src/project/ForkedProject.ts
+  h_d7a261a277bab8 24
+packages/utoo-web/src/project/InternalProject.ts
+  h_d7a261a277bab8 60-61
+packages/utoo-web/src/types.ts
+  h_d7a261a277bab8 110-111
+packages/utoo-web/src/utoo/index.d.ts
+  h_d7a261a277bab8 110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "170f08f12c30bf70caa7a5f6b5508177f57cc075",
+  "prompts": {},
+  "humans": {
+    "h_d7a261a277bab8": {
+      "author": "bshy522 <bshy522@gmail.com>"
+    }
+  }
+}

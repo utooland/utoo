@@ -1,0 +1,24 @@
+crates/pack-tests/tests/persistent_cache/mod.rs
+  s_6b917a29e6694c::t_2b8c49a8a94298 133-140
+crates/pack-tests/tests/snapshot.rs
+  s_6b917a29e6694c::t_2b8c49a8a94298 5-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8d9f38f5e043ee55db959225bddc4dec2bfc7964",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2b8c49a8a94298": 11
+  }
+}

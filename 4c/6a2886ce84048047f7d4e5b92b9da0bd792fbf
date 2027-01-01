@@ -1,0 +1,27 @@
+.github/workflows/utooweb-bench.yml
+  s_07d81b039a7021::t_bc39e9834098d1 1-118,121,123-179,181-187,193-200,202-204,206-210
+  s_07d81b039a7021::t_b9c5014e8b0c98 119-120,122,180,188-192,201,205
+.github/workflows/utooweb-ci.yml
+  s_07d81b039a7021::t_9900875b66f900 21-52,54-57,100-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "4c6a2886ce84048047f7d4e5b92b9da0bd792fbf",
+  "prompts": {},
+  "sessions": {
+    "s_07d81b039a7021": {
+      "agent_id": {
+        "tool": "antigravity",
+        "id": "c3980686-9f6d-4a52-be1f-3cc7a63844a4",
+        "model": "gemini-helium-high"
+      },
+      "human_author": "bshy522 <bshy522@gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9900875b66f900": 50,
+    "t_b9c5014e8b0c98": 50,
+    "t_bc39e9834098d1": 50
+  }
+}
