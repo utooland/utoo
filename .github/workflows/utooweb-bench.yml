@@ -2,7 +2,7 @@ name: utooweb-bench
 
 on:
   workflow_run:
-    workflows: ["utooweb-ci"]
+    workflows: ["utooweb-ci", "utooweb-build"]
     types: [completed]
   workflow_dispatch:
     inputs:
