@@ -12,12 +12,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 // Exercise the actual workflow scripts offline, including set -e and pipefail.
-function step(workflow, name) {
-  const yaml = readFileSync(
-    new URL(`../workflows/utooweb-${workflow}.yml`, import.meta.url),
+function workflow(name) {
+  return readFileSync(
+    new URL(`../workflows/utooweb-${name}.yml`, import.meta.url),
     "utf8",
   );
-  const block = yaml
+}
+
+function step(file, name) {
+  const block = workflow(file)
     .split(`      - name: ${name}\n`)[1]
     ?.split("\n      - ")[0];
   assert.ok(block, name);
@@ -126,6 +129,44 @@ test("creates a report only for the current PR head", (t) => {
   assert.equal(stale.writes, "");
 });
 
+test("label runs never own or replace the required Web check", () => {
+  const ci = workflow("ci");
+  assert.doesNotMatch(ci, /\blabeled\b/);
+  assert.match(ci, /  pull_request:\n    types: \[opened, synchronize, reopened\]/);
+  assert.match(ci, /^    name: utooweb-ci-success$/m);
+  assert.match(ci, /uses: \.\/\.github\/workflows\/utooweb-build\.yml/);
+
+  const build = workflow("build");
+  assert.match(build, /^  workflow_call:$/m);
+  assert.match(build, /  pull_request:\n    types: \[labeled\]/);
+  assert.doesNotMatch(build, /utooweb-ci-success|pull_request_target|: write/);
+  assert.match(build, /github\.event\.label\.name == 'bench:web-full'/);
+  assert.match(build, /needs\.web_changes\.outputs\.reused != 'true'/);
+  assert.match(build, /actions\/workflows\/utooweb-ci\.yml\/runs/);
+  assert.match(workflow("bench"), /workflows: \["utooweb-ci", "utooweb-build"\]/);
+});
+
+test("required Web check accepts only a passing build or an intentional no-code skip", (t) => {
+  const cwd = sandbox(t);
+  const check = step("ci", "Check success");
+  function passes(changes, code, build) {
+    return execute(cwd, check, {
+      CHANGES: changes,
+      CODE: code,
+      BUILD: build,
+    }).status === 0;
+  }
+  assert.ok(passes("success", "true", "success"));
+  assert.ok(passes("success", "false", "skipped"));
+  assert.ok(!passes("success", "true", "skipped"));
+  assert.ok(!passes("success", "", "skipped"));
+  for (const result of ["failure", "cancelled"]) {
+    assert.ok(!passes(result, "false", "skipped"));
+    assert.ok(!passes("success", "true", result));
+    assert.ok(!passes("success", "false", result));
+  }
+});
+
 const release = {
   pr_number: 17,
   head_sha: head,
@@ -146,7 +187,7 @@ test("the release candidate records the head and the actual merge being tested",
       local name="mock-$(basename "$4").tgz"
       echo tarball > "candidate-artifact/$name"
       echo "$name"
-    }\n` + step("ci", "Pack @utoo/web benchmark candidate"),
+    }\n` + step("build", "Pack @utoo/web benchmark candidate"),
     {
       PR_NUMBER: "17",
       HEAD_SHA: head,
@@ -170,7 +211,7 @@ test("a full benchmark can only reuse the same PR, head, base and release build"
     writeFileSync(join(dir, file), "tarball");
   }
   const metadata = join(dir, "metadata.json");
-  function reuse(changes) {
+  function reuse(changes, previousRun = "42") {
     writeFileSync(join(cwd, "outputs"), "");
     writeFileSync(metadata, JSON.stringify({ ...release, ...changes }));
     const result = execute(
@@ -178,14 +219,16 @@ test("a full benchmark can only reuse the same PR, head, base and release build"
       `gh() {
         case "$2" in
           */git/commits/*) echo "$MERGE_BASE" ;;
-          */runs*) echo 42 ;;
+          "repos/$GITHUB_REPOSITORY/actions/workflows/utooweb-ci.yml/runs?event=pull_request&status=success&head_sha=$HEAD_SHA&per_page=1")
+            echo "$PREVIOUS_RUN" ;;
           download) return 0 ;;
           *) return 9 ;;
         esac
       }\n` +
-        step("ci", "Reuse the tested release for a full benchmark"),
+        step("build", "Reuse the tested release for a full benchmark"),
       {
         GITHUB_REPOSITORY: "org/test",
+        PREVIOUS_RUN: previousRun,
         PR_NUMBER: "17",
         HEAD_SHA: head,
         MERGE_BASE: base,
@@ -197,6 +240,7 @@ test("a full benchmark can only reuse the same PR, head, base and release build"
   }
   assert.match(reuse({}), /^matched=true$/m);
   assert.equal(JSON.parse(readFileSync(metadata, "utf8")).is_full_bench, true);
+  assert.equal(reuse({}, ""), "");
   for (const changes of [
     { pr_number: 18 },
     { head_sha: base },
