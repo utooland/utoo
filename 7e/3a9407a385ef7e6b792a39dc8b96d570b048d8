@@ -1,0 +1,25 @@
+crates/utoo-wasm/Cargo.toml
+  s_6b917a29e6694c::t_286f571a3eb246 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "7e3a9407a385ef7e6b792a39dc8b96d570b048d8",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_286f571a3eb246": 12,
+    "t_47f691fa304b33": 12,
+    "t_6f015be448101f": 12,
+    "t_e03e496fbdb592": 12
+  }
+}
