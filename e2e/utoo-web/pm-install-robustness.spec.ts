@@ -1768,6 +1768,103 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
   });
 
   // ── D. OPFS Storage & Coherence ──────────────────────────────────────────
+  test("warm-install-bounds-large-pack-reads", async () => {
+    await runCase(
+      "warm-install-bounds-large-pack-reads",
+      "storage-coherence",
+      async ({ profileDir, timings }) => {
+        const payload = makeDeterministicBytes(2 * 1024 * 1024, 42);
+        const tgz = makeSimplePkgTgz("pkg-warm", "1.0.0", [
+          { path: "payload.bin", content: payload },
+        ]);
+        const resolved = server.registerPackage("pkg-warm", {
+          urlPath: "/registry/pkg-warm/pkg-warm-1.0.0.tgz",
+          tgz,
+        });
+        const lock = makeLockfile({
+          "node_modules/pkg-warm": {
+            version: "1.0.0",
+            resolved,
+            integrity: computeIntegrity(tgz),
+          },
+        });
+
+        await withTimedBrowser(profileDir, timings, async (page) => {
+          expect((await runInstall(page, timings, lock)).ok).toBe(true);
+          await disposeProject(page, timings);
+        });
+        const requests = server.getRequestCount("pkg-warm");
+        expect(requests).toBe(1);
+
+        // A fresh worker has no cached handles. Count actual OPFS reads
+        // instead of relying on a wall-clock threshold on shared runners.
+        const measureOfflineInstall = async (page: Page) => {
+          const [worker] = await Promise.all([
+            page.waitForEvent("worker"),
+            mountProject(page, timings),
+          ]);
+          await page.context().setOffline(true);
+          const counter = await worker.evaluateHandle(() => {
+            const stats = { bytes: 0 };
+            const read = Blob.prototype.arrayBuffer;
+            Blob.prototype.arrayBuffer = function () {
+              stats.bytes += this.size;
+              return read.call(this);
+            };
+            return stats;
+          });
+          const result = await runInstall(page, timings, lock, undefined, true);
+          expect(result.ok).toBe(true);
+          const bytes = await counter.evaluate((stats) => stats.bytes);
+          const file = await readFileSha256(
+            page,
+            "node_modules/pkg-warm/payload.bin",
+          );
+          expect(file.sha256).toBe(sha256Hex(payload));
+          expect(server.getRequestCount("pkg-warm")).toBe(requests);
+          await disposeProject(page, timings);
+          return bytes;
+        };
+        const readBytes = await withTimedBrowser(
+          profileDir,
+          timings,
+          measureOfflineInstall,
+        );
+        expect(readBytes).toBeGreaterThanOrEqual(32 * 1024);
+        expect(readBytes).toBeLessThan(256 * 1024);
+
+        // Losing the optimization must not strand an offline project. Verify
+        // the whole pack once, then reuse the rebuilt record on the next boot.
+        const recoveryBytes = await withTimedBrowser(
+          profileDir,
+          timings,
+          async (page) => {
+            await page.evaluate(async () => {
+              const root = await navigator.storage.getDirectory();
+              const store = await root.getDirectoryHandle("stores");
+              await store.removeEntry(".opfs-pack-checks-v1.json");
+            });
+            return measureOfflineInstall(page);
+          },
+        );
+        expect(recoveryBytes).toBeGreaterThanOrEqual(payload.length);
+        const restoredBytes = await withTimedBrowser(
+          profileDir,
+          timings,
+          measureOfflineInstall,
+        );
+        expect(restoredBytes).toBeGreaterThanOrEqual(32 * 1024);
+        expect(restoredBytes).toBeLessThan(256 * 1024);
+        return {
+          payloadBytes: payload.length,
+          readBytes,
+          recoveryBytes,
+          restoredBytes,
+        };
+      },
+    );
+  });
+
   test("store-corrupt-pack-crc-truncate-and-dangling-ref", async () => {
     await runCase(
       "store-corrupt-pack-crc-truncate-and-dangling-ref",
@@ -1778,6 +1875,7 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
           { key: "pkg-trunc-noint", withInt: false },
           { key: "pkg-bitflip-int", withInt: true },
           { key: "pkg-payload-bitflip", withInt: true },
+          { key: "pkg-payload-bitflip-large", withInt: true },
           { key: "pkg-dangling-ref", withInt: false },
           { key: "pkg-garbage-ref", withInt: false },
         ];
@@ -1785,6 +1883,10 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
         for (const s of specs) {
           const tgz = makeSimplePkgTgz(s.key, "1.0.0", [
             { path: "index.js", content: `${s.key}_OK` },
+            // Put the damaged entry outside the cached 32 KiB tail.
+            ...(s.key === "pkg-payload-bitflip-large"
+              ? [{ path: "padding.bin", content: Buffer.alloc(128 * 1024) }]
+              : []),
           ]);
           const url = server.registerPackage(s.key, {
             urlPath: `/registry/${s.key}/${s.key}-1.0.0.tgz`,
@@ -1864,9 +1966,10 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
                   ) {
                     const f = await handle.getFile();
                     const bytes = new Uint8Array(await f.arrayBuffer());
-                    const needle = new TextEncoder().encode(
-                      "pkg-payload-bitflip_OK",
-                    );
+                    const marker = full.includes("pkg-payload-bitflip-large")
+                      ? "pkg-payload-bitflip-large_OK"
+                      : "pkg-payload-bitflip_OK";
+                    const needle = new TextEncoder().encode(marker);
                     let pos = -1;
                     for (let i = 0; i <= bytes.length - needle.length; i += 1) {
                       let matched = true;
@@ -1883,7 +1986,7 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
                     }
                     if (pos < 0) {
                       throw new Error(
-                        "Failed to locate pkg-payload-bitflip_OK payload bytes inside .pack",
+                        `Failed to locate ${marker} payload bytes inside .pack`,
                       );
                     }
                     bytes[pos] ^= 0xff;
@@ -1915,7 +2018,8 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
           await disposeProject(p, timings);
         });
 
-        // Direct reinstall WITHOUT removing node_modules or reading first must detect payload bit-flip via Option 7A.
+        // Reinstall must repair changed packs before the first read, even
+        // if the size, index and tail still match the original package.
         const reqsBefore = Object.fromEntries(
           specs.map((s) => [s.key, server.getRequestCount(s.key)]),
         );
