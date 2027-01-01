@@ -1,0 +1,22 @@
+.github/workflows/utooweb-bench.yml
+  s_6b917a29e6694c::t_39913ceb64dd47 188-213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "b313f5313a7257c2eff7ed948a51db20667c6f33",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_39913ceb64dd47": 12
+  }
+}
