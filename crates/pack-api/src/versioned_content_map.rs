@@ -1,15 +1,15 @@
-use std::{fmt::Debug, mem::take, ops::Deref};
+use std::{mem::take, ops::Deref};
 
 use anyhow::{Result, bail};
 use bincode::{Decode, Encode};
 use pack_core::emit_assets;
 use parking_lot::{Mutex, MutexGuard};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use turbo_rcstr::RcStr;
 use turbo_tasks::{
-    FxIndexSet, GcRoot, Invalidator, NonLocalValue, OperationValue, OperationVc, ResolvedVc,
-    TraitRef, TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat, get_invalidator,
-    turbo_tasks,
+    FxIndexSet, GcRoot, Invalidator, NonLocalValue, OperationValue, OperationVc, OrderedAutoSet,
+    ResolvedVc, TraitRef, TryFlatJoinIterExt, TryJoinIterExt, Vc, debug::ValueDebugFormat,
+    get_invalidator, turbo_tasks,
 };
 use turbo_tasks_fs::{FileContent, FileSystemPath};
 use turbopack_browser::ecmascript::EcmascriptDevChunkList;
@@ -51,7 +51,7 @@ pub struct PathToOutputOperation(
     FxHashMap<FileSystemPath, ExpandedOutputAssetsOperationSet>,
 );
 
-/// The operations that produce the assets at one path, pinned against GC while retained in `State`.
+/// The operations that produce the assets at one path, pinned against GC while in the map.
 #[derive(Clone, Default, PartialEq, Eq, ValueDebugFormat, Debug, NonLocalValue)]
 struct ExpandedOutputAssetsOperationSet(FxIndexSet<GcRoot<ExpandedOutputAssets>>);
 
@@ -97,70 +97,37 @@ fn remember_version<T>(recent: &mut Vec<(RcStr, T)>, id: RcStr, version: T) {
     recent.push((id, version));
 }
 
-struct SessionStateInner<T> {
+#[derive(Debug, NonLocalValue)]
+struct SessionStateInner<T: NonLocalValue> {
     value: T,
-    invalidators: FxHashSet<Invalidator>,
+    invalidators: OrderedAutoSet<Invalidator>,
 }
 
-/// Session-only mutable state for `serialization = "skip"` values.
-///
-/// Unlike [`turbo_tasks::State`], this intentionally does not capture or trigger a
-/// `SerializationInvalidator`. `VersionedContentMap::new()` runs inside
-/// `ProjectContainer::new_operation`, so using `turbo_tasks::State` marks the host
-/// `ProjectContainer` task dirty for serialization on every `dev()` reload even
-/// though `VersionedContentMap` itself is never persisted.
-struct SessionState<T> {
+/// The asset maps are rebuilt on every session. Track readers like `State`,
+/// but avoid marking the enclosing `ProjectContainer::new_operation` dirty
+/// when this non-serialized value is repopulated.
+#[derive(Debug, NonLocalValue)]
+struct SessionState<T: NonLocalValue> {
     inner: Mutex<SessionStateInner<T>>,
 }
 
-struct SessionStateRef<'a, T> {
-    inner: MutexGuard<'a, SessionStateInner<T>>,
-}
-
-impl<T> Deref for SessionStateRef<'_, T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inner.value
-    }
-}
-
-impl<T: Debug> Debug for SessionState<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SessionState")
-            .field("value", &self.inner.lock().value)
-            .finish()
-    }
-}
-
-impl<T> PartialEq for SessionState<T> {
-    fn eq(&self, _other: &Self) -> bool {
-        false
-    }
-}
-
-impl<T> Eq for SessionState<T> {}
-
-// Matches `turbo_tasks::State<T>`: interior mutability holds only `NonLocalValue` data.
-unsafe impl<T: NonLocalValue> NonLocalValue for SessionState<T> {}
-
-impl<T> SessionState<T> {
+impl<T: NonLocalValue> SessionState<T> {
     fn new(value: T) -> Self {
         Self {
             inner: Mutex::new(SessionStateInner {
                 value,
-                invalidators: FxHashSet::default(),
+                invalidators: OrderedAutoSet::new(),
             }),
         }
     }
 
-    fn get(&self) -> SessionStateRef<'_, T> {
+    fn get(&self) -> impl Deref<Target = T> + '_ {
         let invalidator = get_invalidator();
         let mut inner = self.inner.lock();
         if let Some(invalidator) = invalidator {
             inner.invalidators.insert(invalidator);
         }
-        SessionStateRef { inner }
+        MutexGuard::map(inner, |state| &mut state.value)
     }
 
     fn update_conditionally(&self, update: impl FnOnce(&mut T) -> bool) {
