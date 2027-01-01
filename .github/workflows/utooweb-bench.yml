@@ -150,7 +150,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: utooland/utoo-ecosystem-ci/.github/workflows/web-bench.yml@f70ab6a8c6df1104fee8148a47db7d121a6a0c1b
+    uses: utooland/utoo-ecosystem-ci/.github/workflows/web-bench.yml@2915109c99694f398d1599d5317086ab61489eb4
     with:
       web_spec: ${{ github.event_name == 'workflow_dispatch' && inputs.web_spec || '' }}
       candidate_artifact_name: ${{ needs.check_candidate.outputs.candidate_artifact_name }}
@@ -162,7 +162,7 @@ jobs:
       install_mode: ${{ github.event_name == 'workflow_dispatch' && inputs.install_mode || 'cold,warm,warm-store' }}
       rounds: ${{ fromJSON(needs.check_candidate.outputs.rounds) }}
       report_artifact_name: utooweb-bench-report
-      harness_ref: f70ab6a8c6df1104fee8148a47db7d121a6a0c1b
+      harness_ref: 2915109c99694f398d1599d5317086ab61489eb4
 
   comment:
     name: Post sticky PR comment
