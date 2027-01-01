@@ -1798,11 +1798,12 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
 
         // A fresh worker has no cached handles. Count actual OPFS reads
         // instead of relying on a wall-clock threshold on shared runners.
-        const readBytes = await withTimedBrowser(profileDir, timings, async (page) => {
+        const measureOfflineInstall = async (page: Page) => {
           const [worker] = await Promise.all([
             page.waitForEvent("worker"),
             mountProject(page, timings),
           ]);
+          await page.context().setOffline(true);
           const counter = await worker.evaluateHandle(() => {
             const stats = { bytes: 0 };
             const read = Blob.prototype.arrayBuffer;
@@ -1815,8 +1816,6 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
           const result = await runInstall(page, timings, lock, undefined, true);
           expect(result.ok).toBe(true);
           const bytes = await counter.evaluate((stats) => stats.bytes);
-          expect(bytes).toBeGreaterThanOrEqual(32 * 1024);
-          expect(bytes).toBeLessThan(256 * 1024);
           const file = await readFileSha256(
             page,
             "node_modules/pkg-warm/payload.bin",
@@ -1825,8 +1824,43 @@ test.describe.serial("PM install robustness (persistent OPFS)", () => {
           expect(server.getRequestCount("pkg-warm")).toBe(requests);
           await disposeProject(page, timings);
           return bytes;
-        });
-        return { payloadBytes: payload.length, readBytes };
+        };
+        const readBytes = await withTimedBrowser(
+          profileDir,
+          timings,
+          measureOfflineInstall,
+        );
+        expect(readBytes).toBeGreaterThanOrEqual(32 * 1024);
+        expect(readBytes).toBeLessThan(256 * 1024);
+
+        // Losing the optimization must not strand an offline project. Verify
+        // the whole pack once, then reuse the rebuilt record on the next boot.
+        const recoveryBytes = await withTimedBrowser(
+          profileDir,
+          timings,
+          async (page) => {
+            await page.evaluate(async () => {
+              const root = await navigator.storage.getDirectory();
+              const store = await root.getDirectoryHandle("stores");
+              await store.removeEntry(".opfs-pack-checks-v1.json");
+            });
+            return measureOfflineInstall(page);
+          },
+        );
+        expect(recoveryBytes).toBeGreaterThanOrEqual(payload.length);
+        const restoredBytes = await withTimedBrowser(
+          profileDir,
+          timings,
+          measureOfflineInstall,
+        );
+        expect(restoredBytes).toBeGreaterThanOrEqual(32 * 1024);
+        expect(restoredBytes).toBeLessThan(256 * 1024);
+        return {
+          payloadBytes: payload.length,
+          readBytes,
+          recoveryBytes,
+          restoredBytes,
+        };
       },
     );
   });
