@@ -1,0 +1,42 @@
+crates/utoo-wasm/Cargo.toml
+  s_6b917a29e6694c::t_d38e7e9bdb8651 20
+e2e/utoo-web/pm-install-robustness.spec.ts
+  s_6b917a29e6694c::t_e7e7b568658935 1801-1811,1813,1817-1819,1827,1829
+  s_6b917a29e6694c::t_a8b5faad68b5d0 1771-1773,1775-1800,1812,1814,1824-1826,1828,1830-1833
+  s_6b917a29e6694c::t_3b0acca69faf14 1815-1816,1987-1988
+  s_6b917a29e6694c::t_103bb6328b715c 1774,1820-1823,1844,1852-1855,1935-1938,1955
+Cargo.lock
+  s_6b917a29e6694c::t_d7eb439ce67f5f 4250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "bef2c4b8bd06461d3e9fa20b88b892ff38a845b6",
+  "prompts": {},
+  "sessions": {
+    "s_6b917a29e6694c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ca66-38f5-7b23-97f6-0748d2470a14",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "zoomdong <1344492820@qq.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0894a453b02469": 12,
+    "t_0d98a5f68e27f6": 12,
+    "t_103bb6328b715c": 12,
+    "t_372e7552a76535": 12,
+    "t_3b0acca69faf14": 12,
+    "t_530779aff736a8": 12,
+    "t_6ef79f8ea76148": 12,
+    "t_7806a179aca43c": 8,
+    "t_8768bc733817ae": 12,
+    "t_a8b5faad68b5d0": 12,
+    "t_afddeafe9e6e14": 8,
+    "t_d38e7e9bdb8651": 12,
+    "t_e56de7f8b4878a": 12,
+    "t_e7e7b568658935": 12
+  }
+}
