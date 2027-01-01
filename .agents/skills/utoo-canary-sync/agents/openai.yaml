@@ -1,0 +1,4 @@
+interface:
+  display_name: "Utoo Canary Sync"
+  short_description: "Sync Turbopack canary tags with rolling fork and Utoo PRs"
+  default_prompt: "Use $utoo-canary-sync to inspect open sync PRs and new canary tags in read-only mode."
