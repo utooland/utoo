@@ -4247,7 +4247,7 @@ dependencies = [
 [[package]]
 name = "opfs-project"
 version = "0.2.6"
-source = "git+https://github.com/utooland/opfs-project?rev=6c65d8089998fd3ab61c387adffa5d09111a330c#6c65d8089998fd3ab61c387adffa5d09111a330c"
+source = "git+https://github.com/utooland/opfs-project?rev=e8fbdcb12127d39c9ca9db52c9a0146e8cc394f1#e8fbdcb12127d39c9ca9db52c9a0146e8cc394f1"
 dependencies = [
  "anyhow",
  "bytes",
